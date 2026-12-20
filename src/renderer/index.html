@@ -10,7 +10,7 @@
 <header>
   <div class="brand">
     <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect x="2" y="7" width="18" height="6" rx="3" fill="#3ecf8e"/><rect x="9" y="19" width="21" height="6" rx="3" fill="#5aa9ff"/><rect x="14.5" y="3" width="2" height="26" rx="1" fill="#fff"/></svg>
-    <div><div class="brand-name">AnySync</div><div class="brand-tag">Free, open-source multicam sync</div></div>
+    <div><div class="brand-name">AnySync</div><div class="brand-tag">Free, open-source multicam sync · <a id="versionLink" class="version-link" title="Check for updates">v…</a></div></div>
   </div>
   <input id="projectName" class="project-name" type="text" placeholder="Shoot name" spellcheck="false" aria-label="Shoot name">
   <div class="actions">
@@ -22,6 +22,21 @@
     <button id="btnDeliver" class="btn" disabled title="Send the footage and synced timelines to a client through Google Drive, Dropbox or any folder">Deliver</button>
   </div>
 </header>
+
+<div id="updateBar" class="update-bar hidden" role="status">
+  <span id="updateText"></span>
+  <a id="updateNotes" class="link hidden">What's new</a>
+  <span class="grow"></span>
+  <button id="btnUpdateGo" class="btn small primary hidden">Restart now</button>
+  <button id="btnUpdateLater" class="btn small">Later</button>
+</div>
+<div id="notesPanel" class="overlay hidden">
+  <div class="dialog wide">
+    <h2 id="notesTitle">What's new</h2>
+    <pre id="notesBody" class="notes"></pre>
+    <div class="dialog-actions"><button id="btnNotesClose" class="btn">Close</button></div>
+  </div>
+</div>
 
 <nav class="tabs" role="tablist">
   <button class="tab active" data-tab="tracks" role="tab">Tracks</button>

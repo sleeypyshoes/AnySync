@@ -936,4 +936,58 @@ window.addEventListener('drop', (e) => {
 $('#view-timeline').addEventListener('input', (e) => { if (e.target.id === 'zoom') { state.zoom = Number(e.target.value); renderTimeline(); $('#zoom').focus(); } });
 $('#view-report').addEventListener('click', (e) => { const f = e.target.dataset.filter; if (f) { state.filter = f; renderReport(); } });
 
+// ---------- updates
+let updateState = null;
+let updateHidden = null;   // version the user said "Later" to
+function renderUpdate() {
+  const u = updateState;
+  const link = $('#versionLink');
+  if (u) link.textContent = `v${u.current}`;
+  const bar = $('#updateBar');
+  const show = u && ['downloading', 'ready', 'available'].includes(u.status) && updateHidden !== `${u.status}${u.version}`;
+  bar.classList.toggle('hidden', !show);
+  if (!show) return;
+  $('#updateNotes').classList.toggle('hidden', !u.notes);
+  const go = $('#btnUpdateGo');
+  go.classList.toggle('hidden', u.status === 'downloading');
+  if (u.status === 'downloading') $('#updateText').textContent = `AnySync ${u.version} is downloading in the background · ${u.percent || 0}%`;
+  else if (u.status === 'ready') { $('#updateText').textContent = `AnySync ${u.version} is ready. It installs next time you close AnySync, or now.`; go.textContent = 'Restart now'; }
+  else { $('#updateText').textContent = `AnySync ${u.version} is out.`; go.textContent = 'Download'; }
+}
+api.onUpdateState((st) => { updateState = st; renderUpdate(); });
+api.updateState().then((st) => { updateState = st; renderUpdate(); });
+$('#versionLink').addEventListener('click', async () => {
+  if (!updateState || updateState.status === 'off') { toast('This copy does not update itself. Install AnySync with the installer to get automatic updates.', true); return; }
+  if (!updateState.selfUpdate && updateState.status !== 'available') toast('This copy does not update itself, but AnySync will tell you when a new version is out.', true);
+  updateHidden = null;
+  updateState.manual = true;
+  const st = await guard(() => api.checkForUpdates());
+  if (st) { updateState = { ...st, manual: true }; renderUpdate(); }
+  const until = Date.now() + 20000;
+  const poll = setInterval(async () => {
+    const now = await api.updateState();
+    if (now.status !== 'checking' || Date.now() > until) {
+      clearInterval(poll);
+      if (now.status === 'latest') toast(`You have the latest version, ${now.current}.`, true);
+      else if (now.status === 'error') toast(`Could not check for updates: ${now.error}`);
+      updateState = now; renderUpdate();
+    }
+  }, 700);
+});
+$('#btnUpdateLater').addEventListener('click', () => { if (updateState) updateHidden = `${updateState.status}${updateState.version}`; renderUpdate(); });
+$('#btnUpdateGo').addEventListener('click', async () => {
+  if (!updateState) return;
+  if (updateState.status === 'available') { api.openDownloadPage(); return; }
+  let r = await guard(() => api.installUpdate(false));
+  if (r && r.busy && confirm(`${r.reason}\n\nRestart anyway? They will stop, and you can start them again afterwards (finished proxies are kept).`)) r = await guard(() => api.installUpdate(true));
+  if (r && !r.ok && !r.busy) toast(r.reason);
+});
+$('#updateNotes').addEventListener('click', () => {
+  if (!updateState) return;
+  $('#notesTitle').textContent = `What's new in AnySync ${updateState.version}`;
+  $('#notesBody').textContent = updateState.notes || '';
+  $('#notesPanel').classList.remove('hidden');
+});
+$('#btnNotesClose').addEventListener('click', () => $('#notesPanel').classList.add('hidden'));
+
 render();

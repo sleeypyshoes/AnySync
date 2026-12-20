@@ -180,3 +180,10 @@ body.dropping::after { content: 'Drop a folder to scan it, or files to add them'
 .devs td.state { width: 100%; white-space: normal; }
 .devs .ok { color: var(--green); } .devs .bad { color: var(--orange); } .devs .now { color: var(--text); }
 .progress-foot { margin-top: 10px; display: flex; justify-content: space-between; }
+
+/* ---------- updates */
+.version-link { color: var(--muted); cursor: pointer; text-decoration: underline dotted; }
+.version-link:hover { color: var(--text); }
+.update-bar { display: flex; align-items: center; gap: 10px; padding: 7px 18px; background: #16283a; border-bottom: 1px solid #2f5580; color: #cfe5ff; font-size: 12.5px; }
+.update-bar .grow { flex: 1; }
+.notes { white-space: pre-wrap; font-family: inherit; font-size: 12.5px; max-height: 50vh; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }

@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
 const engine = require('../engine');
+const updates = require('./updates');
 
 let win = null;
 let lastSynced = null;
@@ -27,6 +28,7 @@ function createWindow() {
 
 app.whenReady().then(() => {
   createWindow();
+  updates.init({ onState: (st) => send('update-state', st), isBusy: () => !!(proxyJob || deliverJob || reviewJob) });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 app.on('before-quit', () => { if (proxyJob) proxyJob.cancel(); if (deliverJob) deliverJob.cancel(); if (reviewJob) reviewJob.cancel(); });
@@ -46,6 +48,14 @@ process.on('unhandledRejection', (err) => logProblem('unhandled rejection', err)
 ipcMain.handle('open-log', () => shell.showItemInFolder(path.join(app.getPath('userData'), 'anysync.log')));
 
 ipcMain.handle('version', () => app.getVersion());
+ipcMain.handle('update-state', () => updates.getState());
+ipcMain.handle('update-check', () => updates.checkNow());
+ipcMain.handle('update-install', (_e, force) => {
+  const r = updates.installNow(force);
+  if (r.ok) { if (proxyJob) proxyJob.cancel(); if (deliverJob) deliverJob.cancel(); if (reviewJob) reviewJob.cancel(); }
+  return r;
+});
+ipcMain.handle('update-download-page', () => updates.openDownloadPage());
 
 ipcMain.handle('pick-folder', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Choose the shoot folder', properties: ['openDirectory'] });
