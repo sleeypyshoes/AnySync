@@ -77,8 +77,60 @@ function busy(stage, detail, fraction) {
   if (fraction == null) { bar.classList.add('indeterminate'); bar.style.width = ''; }
   else { bar.classList.remove('indeterminate'); bar.style.width = `${Math.round(Math.min(1, fraction) * 100)}%`; }
 }
-const idle = () => $('#progress').classList.add('hidden');
-api.onProgress((p) => { if (!$('#progress').classList.contains('hidden')) busy(p.stage, p.detail, p.fraction); });
+const idle = () => { $('#progress').classList.add('hidden'); renderSyncDetail(null); };
+api.onProgress((p) => {
+  if ($('#progress').classList.contains('hidden')) return;
+  busy(p.stage, p.detail, p.fraction);
+  renderSyncDetail(p);
+});
+/** "+7:30:00.04", "-7:39.20": a clock difference, signed */
+function signedClock(sec) {
+  const sign = sec < 0 ? '-' : '+';
+  let t = Math.abs(sec);
+  const h = Math.floor(t / 3600); t -= h * 3600;
+  const m = Math.floor(t / 60); t -= m * 60;
+  const ss = t.toFixed(2).padStart(5, '0');
+  return h ? `${sign}${h}:${String(m).padStart(2, '0')}:${ss}` : `${sign}${m}:${ss}`;
+}
+function audioLength(sec) {
+  sec = Math.round(sec || 0);
+  const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+  return h ? `${h} h ${String(m).padStart(2, '0')} min` : `${Math.max(sec ? 1 : 0, m)} min`;
+}
+/** The sync waiting screen: steps, what has been heard, and each device's clock as it is found. */
+function renderSyncDetail(p) {
+  const box = $('#progressMore');
+  const card = $('#progress .progress-card');
+  if (!p || !p.steps) { box.innerHTML = ''; card.classList.remove('rich'); return; }
+  card.classList.add('rich');
+  let html = `<div class="steps">${p.steps.map((name, i) => `<div class="st ${i + 1 < p.step ? 'done' : i + 1 === p.step ? 'now' : ''}">${i + 1 < p.step ? '✓ ' : ''}${esc(name)}</div>`).join('')}</div>`;
+  const L = p.listen;
+  if (L) {
+    html += `<div class="stats"><span><b>${L.clipsDone}</b> of ${L.clips} clips heard</span><span><b>${audioLength(L.audioDone)}</b> of ${audioLength(L.audioTotal)} of sound</span>` +
+      (L.speed ? `<span>${Math.round(L.speed)}× real time</span>` : '') +
+      (p.step === 1 && L.etaSeconds != null ? `<span>${esc(timeLeft(L.etaSeconds))}</span>` : '') +
+      (L.fromCache ? `<span>${L.fromCache} remembered from an earlier sync</span>` : '') + `</div>`;
+    if (L.last && p.step === 1) {
+      const bars = (L.last.wave || []).map((v) => `<i style="height:${Math.max(6, Math.round(v * 100))}%"></i>`).join('');
+      html += `<div class="heard"><div class="wave ${L.last.usable ? '' : 'mute'}">${bars}</div><div class="what"><b>${esc(L.last.name)}</b> · ${dur(L.last.seconds)}<br>${L.last.usable ? 'good sound for matching' : esc((L.last.note || 'no usable sound') + ': it will be placed by its clock or timecode')}</div></div>`;
+    }
+  }
+  if (p.devices && p.devices.length && p.step > 1) {
+    const ref = p.devices.find((d) => d.state === 'reference');
+    html += `<table class="devs">${p.devices.map((d) => {
+      let st;
+      if (d.state === 'reference') st = `<span class="ok">Reference: every other device is lined up to this one</span>`;
+      else if (d.state === 'locked') st = `<span class="ok">Found: clock ${esc(signedClock(d.offset - 0))} against ${esc(ref ? ref.name : 'the reference')}</span> <span class="muted">· ${esc(d.method || '')}</span>`;
+      else if (d.state === 'searching') st = `<span class="now">Listening for a match…</span>`;
+      else if (d.state === 'not found') st = `<span class="bad">No match found yet</span>`;
+      else st = 'Waiting';
+      return `<tr><td>${d.type === 'audio' ? '🎙' : '🎥'} ${esc(d.name)}</td><td>${d.clips} clip${d.clips === 1 ? "" : "s"}</td><td class="state">${st}</td></tr>`;
+    }).join('')}</table>`;
+  }
+  const bg = state.proxy && state.proxy.running ? 'Proxies carry on in the background.' : '';
+  html += `<div class="progress-foot"><span>${esc(bg)}</span><span>Running for ${esc(took(p.elapsedMs || 0))}</span></div>`;
+  box.innerHTML = html;
+}
 
 async function guard(fn) {
   try { return await fn(); }

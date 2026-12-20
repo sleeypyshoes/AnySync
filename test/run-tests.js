@@ -114,6 +114,12 @@ function check(name, ok, detail) {
   const third = await E.sync({ name: 'TEST SHOOT', devices: scan3.devices, manualOffsets: { [other.id]: 12 } }, {});
   check('a typed-in offset places an unmatched device as estimated', third.result.clips.find((c) => c.name === 'ZOOM0001.WAV').status === 'estimated');
 
+  // ---- two audio matches for one clip that disagree must not stop the sync
+  const { agreeingGroup } = require('../src/engine/sync');
+  const mk = (start, score) => ({ start, m: { score } });
+  check('two disagreeing matches pick the stronger one instead of failing', agreeingGroup([mk(10, 0.3), mk(11, 0.5)]).map((g) => g.start).join() === '11');
+  check('the largest agreeing group wins over one strong outlier', agreeingGroup([mk(10, 0.3), mk(10.1, 0.2), mk(30, 0.9)]).length === 2);
+
   // ---- proxies: same name, frame rate, timecode and audio channels; linked in the Final Cut export
   const { execFileSync } = require('child_process');
   const pxDir = path.join(outDir, 'proxies');

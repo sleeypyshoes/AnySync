@@ -56,7 +56,15 @@ app.whenReady().then(async () => {
     console.log('after scan:', await js(`document.querySelector('#statusLine').textContent + ' | toast: ' + document.querySelector('#toast').textContent`));
     await js(`document.querySelector('[data-act=toggle]').click()`); await sleep(200);
     await shot('1-tracks');
-    await js(`document.querySelector('#btnSync').click()`); await sleep(500); await waitIdle(); await sleep(300);
+    await js(`document.querySelector('#btnSync').click()`);
+    // the waiting screen while it works
+    for (let i = 0; i < 12; i++) {
+      await sleep(350);
+      const t = await js(`document.querySelector('#progress').classList.contains('hidden') ? '' : document.querySelector('#progressStage').textContent + ' | ' + document.querySelector('#progressMore').textContent.replace(/\\s+/g, ' ').slice(0, 160)`);
+      if (!t) break;
+      if (i === 2 || /offset|Placing|Checking/.test(t)) { await shot(/Listening/.test(t) ? '1b-sync-listening' : '1c-sync-devices'); console.log('waiting screen:', t); }
+    }
+    await waitIdle(); await sleep(300);
     await js(`document.querySelector('[data-tab=timeline]').click()`); await sleep(200); await shot('2-timeline');
     await js(`document.querySelector('[data-tab=report]').click()`); await sleep(200); await shot('3-report');
     await js(`document.querySelector('#view-report').scrollTop = 620`); await sleep(200); await shot('4-report-clips');

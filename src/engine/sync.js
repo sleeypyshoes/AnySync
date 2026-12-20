@@ -81,9 +81,57 @@ function buildTimeBase(device) {
   }
 }
 
+/** A 48-point loudness outline of a clip, for the waiting screen. */
+function waveOf(f) {
+  if (!f || !f.energy || !f.frames) return null;
+  const n = 48, out = [];
+  for (let i = 0; i < n; i++) {
+    const a = Math.floor((i * f.frames) / n), b = Math.max(a + 1, Math.floor(((i + 1) * f.frames) / n));
+    out.push((f.energy[Math.min(b, f.frames)] - f.energy[a]) / (b - a));
+  }
+  const max = Math.max(...out) || 1;
+  return out.map((v) => Math.round((v / max) * 100) / 100);
+}
+
+/**
+ * From several matches of parts of one clip ({ start, m: { score } }), the largest
+ * group that agree within a quarter second; ties go to the group with the strongest match.
+ */
+function agreeingGroup(found, tolerance = 0.25) {
+  let good = [];
+  const top = (list) => Math.max(...list.map((g) => g.m.score));
+  for (const f of found) {
+    const group = found.filter((g) => Math.abs(g.start - f.start) < tolerance);
+    if (group.length > good.length || (group.length === good.length && top(group) > top(good))) good = group;
+  }
+  return good;
+}
+
 async function runSync(project, options = {}) {
   const opt = Object.assign({}, DEFAULTS, options);
-  const progress = opt.onProgress || (() => {});
+  const report = opt.onProgress || (() => {});
+  const STEPS = ['Listening to audio', 'Finding each device\'s clock offset', 'Placing clips', 'Checking every clip against the long recordings'];
+  let devicesForReport = [];
+  let referenceForReport = null;
+  let listenInfo = null;
+  // Every progress message carries the whole picture for the waiting screen:
+  // which step, how far, how long, and what has been found for each device so far.
+  const progress = (p) => {
+    try {
+      const step = Math.max(0, STEPS.indexOf(p.stage));
+      const { device: current, ...rest } = p;
+      report({
+        ...rest, step: step + 1, steps: STEPS, elapsedMs: Date.now() - tStart,
+        listen: listenInfo,
+        devices: devicesForReport.map((d) => ({
+          name: d.name, type: d.type, clips: d.clips.length,
+          state: d === referenceForReport ? 'reference' : d.locked ? 'locked' : d.lockFailed ? 'not found' : d === current ? 'searching' : 'waiting',
+          offset: d.locked && d !== referenceForReport ? d.offset : null, method: d.lockMethod || null,
+          confirmed: d.clips.filter((c) => c.status === 'confirmed').length,
+        })),
+      });
+    } catch (_) { /* the waiting screen must never stop a sync */ }
+  };
   const timings = {};
   const warnings = [];
   const tStart = Date.now();
@@ -111,6 +159,8 @@ async function runSync(project, options = {}) {
   const totalAudio = toRead.reduce((s, c) => s + c.duration, 0);
   let doneAudio = 0;
   let cachedCount = 0;
+  let heard = 0;
+  const tListen = Date.now();
   await mapLimit(toRead, Math.max(2, Math.min(4, os.cpus().length - 1)), async (c) => {
     try {
       c.feats = await loadFeatures(c.path, { cacheDir: opt.cacheDir, durationHint: c.duration });
@@ -122,6 +172,15 @@ async function runSync(project, options = {}) {
       warnings.push(`${c.name}: ${e.message}`);
     }
     doneAudio += c.duration;
+    heard++;
+    const secs = (Date.now() - tListen) / 1000;
+    const freshDone = Math.max(0, doneAudio);
+    listenInfo = {
+      clipsDone: heard, clips: toRead.length, audioDone: doneAudio, audioTotal: totalAudio, fromCache: cachedCount,
+      speed: secs > 1 ? freshDone / secs : null,
+      etaSeconds: secs > 2 && freshDone > 0 ? ((totalAudio - doneAudio) / freshDone) * secs : null,
+      last: { name: c.name, seconds: c.duration, usable: c.usableAudio, note: c.audioNote || null, wave: waveOf(c.feats) },
+    };
     progress({ stage: 'Listening to audio', detail: c.name, fraction: totalAudio ? doneAudio / totalAudio : 1 });
   });
   timings.fingerprints = Date.now() - t0;
@@ -135,7 +194,10 @@ async function runSync(project, options = {}) {
   const reference = ranked[0];
   const placed = []; // { clip, deviceId }
   const deviceById = new Map(devices.map((d) => [d.id, d]));
+  devicesForReport = devices;
+  referenceForReport = reference;
   for (const d of devices) {
+    d.lockFailed = false;
     d.locked = false; d.isClockMaster = false; d.offset = null; d.lockMethod = null; d.probes = []; d.lockStage = null; d.lockMs = 0; d.isReference = false;
   }
 
@@ -297,7 +359,7 @@ async function runSync(project, options = {}) {
         for (const g of group) d.probes[g.i].agreed = true;
         return finish(true);
       }
-      progress({ stage: 'Finding each device\'s clock offset', detail: `${d.name}: nothing ${opt.stageNames[s]}, searching wider` });
+      progress({ stage: 'Finding each device\'s clock offset', detail: `${d.name}: nothing ${opt.stageNames[s]}, searching wider`, device: d });
     }
     return finish(false);
   }
@@ -314,9 +376,8 @@ async function runSync(project, options = {}) {
       if (m && m.strong) found.push({ s, start: m.time - s / FRAME_RATE, m });
     }
     if (!found.length) return false;
-    const mid = median(found.map((f) => f.start));
-    const good = found.filter((f) => Math.abs(f.start - mid) < 0.25);
-    const best = good.reduce((a, b) => (b.m.score > a.m.score ? b : a));
+    const good = agreeingGroup(found);
+    const best = good.reduce((a, b) => (b.m.score > a.m.score ? b : a), good[0]);
     c.start = median(good.map((f) => f.start));
     c.score = best.m.score; c.z = best.m.z; c.matchedTo = best.m.to.name; c.matchedDevice = deviceById.get(best.m.to.deviceId).name;
     if (good.length >= 2) {
@@ -360,9 +421,9 @@ async function runSync(project, options = {}) {
   while (pending.length && moved) {
     moved = false;
     for (const d of [...pending]) {
-      progress({ stage: 'Finding each device\'s clock offset', detail: d.name });
+      progress({ stage: 'Finding each device\'s clock offset', detail: d.name, device: d });
       if (tryLock(d)) {
-        progress({ stage: 'Placing clips', detail: d.name });
+        progress({ stage: 'Placing clips', detail: d.name, device: d });
         placeDevice(d);
         pending = pending.filter((x) => x !== d);
         moved = true;
@@ -370,6 +431,7 @@ async function runSync(project, options = {}) {
     }
   }
   for (const d of pending) {
+    d.lockFailed = true;
     for (const c of d.clips) {
       if (c.status === 'slowmo') continue;
       c.status = 'unsynced'; c.method = 'not placed';
@@ -503,4 +565,4 @@ function secondsOfDay(t) {
   return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000;
 }
 
-module.exports = { runSync, secondsOfDay, median, DEFAULTS };
+module.exports = { agreeingGroup, runSync, secondsOfDay, median, DEFAULTS };
