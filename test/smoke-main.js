@@ -29,6 +29,29 @@ app.whenReady().then(async () => {
     await js(`location.reload()`); await sleep(1500);
     await js(`document.querySelector('#btnProxies').click()`); await sleep(300); await shot('0-proxy-settings');
     await js(`document.querySelector('#btnProxyClose').click()`); await sleep(200);
+    // a folder dropped on the window is scanned; its proxy job shows a live still and time left, and can be paused
+    const longDir = path.join(__dirname, 'out', 'long');
+    if (fs.existsSync(longDir)) {
+      await js(`proxySettings.resolution = '720'; proxySettings.quality = 'high'; addDropped({ dirs: [${JSON.stringify(longDir)}], files: [] }, null)`); await sleep(500); await waitIdle();
+      console.log('after drop:', await js(`document.querySelector('#statusLine').textContent`));
+      for (let i = 0; i < 200; i++) { await sleep(250); if (await js(`!document.querySelector('#proxyStill').classList.contains('hidden') && /left/.test(document.querySelector('#proxyDetail').textContent)`)) break; }
+      console.log('proxy bar running:', await js(`document.querySelector('#proxyText').textContent + ' | ' + document.querySelector('#proxyDetail').textContent`));
+      await shot('0b-proxy-running');
+      await js(`document.querySelector('#btnProxyPause').click()`); await sleep(1500);
+      const p1 = await js(`document.querySelector('#proxyText').textContent`); await sleep(1500);
+      const p2 = await js(`document.querySelector('#proxyText').textContent`);
+      console.log('paused:', p2, '| button:', await js(`document.querySelector('#btnProxyPause').textContent`));
+      await shot('0c-proxy-paused');
+      if (!/Proxies paused/.test(p2) || p1 !== p2) errors.push('pause did not hold');
+      await js(`document.querySelector('#btnProxyPause').click()`); await sleep(1200);
+      const p3 = await js(`document.querySelector('#proxyText').textContent`);
+      if (!/Making proxies/.test(p3)) errors.push('resume failed: ' + p3);
+      await js(`document.querySelector('#btnProxyCancel').click()`); await sleep(1500);
+      const p4 = await js(`document.querySelector('#proxyText').textContent`);
+      console.log('stopped:', p4);
+      if (!/Proxies stopped/.test(p4)) errors.push('stop failed: ' + p4);
+      await js(`proxySettings = loadProxySettings()`);
+    }
     await js(`document.querySelector('#btnScan').click()`); await sleep(500); await waitIdle();
     console.log('after scan:', await js(`document.querySelector('#statusLine').textContent + ' | toast: ' + document.querySelector('#toast').textContent`));
     await js(`document.querySelector('[data-act=toggle]').click()`); await sleep(200);

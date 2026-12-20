@@ -132,9 +132,21 @@ td.mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
 select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
 .check.tight { margin: 3px 0; }
 .small-text { font-size: 12px; }
-.proxy-bar { display: flex; align-items: center; gap: 12px; padding: 8px 18px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--muted); }
-.proxy-bar .bar { flex: 1; max-width: 420px; }
-.proxy-bar.done .bar-fill { background: var(--blue); }
+.job { display: flex; align-items: center; gap: 12px; padding: 8px 18px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--muted); }
+.job-still { width: 96px; height: 54px; object-fit: cover; border-radius: 4px; background: #000; flex: none; }
+.job-main { flex: 1; min-width: 0; }
+.job-title { color: var(--text); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job-detail { font-size: 11.5px; margin: 2px 0 6px; min-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.job .bar.thin { height: 3px; margin-top: 3px; }
+.job .bar.thin .bar-fill { background: var(--blue); }
+.job.done .bar-fill { background: var(--blue); }
+.job.done .bar.thin, .job.done .job-detail:empty { display: none; }
+.job.paused .bar-fill { background: var(--orange); animation: none; }
+.job-buttons { display: flex; gap: 6px; flex: none; }
+.link { color: var(--blue); cursor: pointer; text-decoration: underline; }
+body.dropping::after { content: 'Drop a folder to scan it, or files to add them'; position: fixed; inset: 8px; z-index: 30; display: flex; align-items: center; justify-content: center;
+  border: 2px dashed var(--green); border-radius: 14px; background: rgba(20, 22, 26, .78); color: var(--text); font-size: 18px; font-weight: 600; pointer-events: none; }
+.drop-hint { color: var(--muted); text-align: center; margin: 4px 0 14px; }
 .px { display: inline-block; font-size: 10px; font-weight: 700; border-radius: 4px; padding: 0 4px; margin-left: 6px; background: #1b2a3a; color: var(--blue); vertical-align: 1px; }
 .px.failed { background: #3a1f22; color: var(--red); }
 

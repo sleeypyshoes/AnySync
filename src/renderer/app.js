@@ -25,7 +25,7 @@ const state = {
   cloud: [],
   deliverDest: null,  // chosen destination folder
 };
-const PROXY_DEFAULTS = { auto: true, resolution: '1080', codec: 'h264', quality: 'balanced', location: 'beside', folder: null, hardware: true };
+const PROXY_DEFAULTS = { auto: true, resolution: '1080', codec: 'h264', quality: 'balanced', location: 'beside', folder: null, hardware: true, useExisting: true, existingFolder: null };
 function loadProxySettings() {
   try { return Object.assign({}, PROXY_DEFAULTS, JSON.parse(localStorage.getItem('anysync.proxy') || '{}')); } catch (_) { return { ...PROXY_DEFAULTS }; }
 }
@@ -146,23 +146,48 @@ async function scanFolder() {
   state.devices = [];
   state.synced = null; state.stale = false; state.selected.clear();
   addDevices(res.devices);
-  if (!state.name) { state.name = root.replace(/[\\/]+$/, '').split(/[\\/]/).pop(); $('#projectName').value = state.name; }
+  if (!state.name || state.nameAuto) { state.name = root.replace(/[\\/]+$/, '').split(/[\\/]/).pop(); state.nameAuto = true; $('#projectName').value = state.name; }
   render();
   if (proxySettings.auto) startProxies();
   if (!res.devices.length) toast('No video or audio files were found in that folder.');
   else if (res.skipped.length) toast(`${res.skipped.length} file${res.skipped.length > 1 ? 's were' : ' was'} skipped (too short, empty or unreadable).`, true);
 }
 
-async function dropFiles(fileList, type) {
-  const paths = [...fileList].map((f) => api.pathFor(f)).filter(Boolean);
-  if (!paths.length) return;
-  busy('Reading files', '', 0);
-  const res = await guard(() => api.probePaths(paths));
+/** Sorts what was dropped into folders and loose files (as paths on disk). */
+function splitDrop(dt) {
+  const dirs = [], files = [];
+  const items = dt.items ? [...dt.items].filter((it) => it.kind === 'file') : [];
+  [...(dt.files || [])].forEach((f, i) => {
+    const p = api.pathFor(f);
+    if (!p) return;
+    const entry = items[i] && items[i].webkitGetAsEntry ? items[i].webkitGetAsEntry() : null;
+    (entry && entry.isDirectory ? dirs : files).push(p);
+  });
+  return { dirs, files };
+}
+/** A dropped folder is scanned like Scan folder; loose files join the column they were dropped on. */
+async function addDropped({ dirs, files }, type) {
+  if (!dirs.length && !files.length) return;
+  const fresh = !clipCount();
+  let added = 0, skipped = 0;
+  for (const dir of dirs) {
+    busy('Reading files', dir, 0);
+    const res = await guard(() => api.scan(dir));
+    if (!res) continue;
+    addDevices(res.devices);
+    added += res.devices.length; skipped += res.skipped.length;
+    if (!state.root) state.root = dir;
+    if (fresh && (!state.name || state.nameAuto)) { state.name = dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop(); state.nameAuto = true; $('#projectName').value = state.name; }
+  }
+  if (files.length) {
+    busy('Reading files', '', 0);
+    const res = await guard(() => api.probePaths(files));
+    if (res) { addDevices(res.devices, type || undefined); added += res.devices.length; skipped += res.skipped.length; }
+  }
   idle();
-  if (!res) return;
-  if (!res.devices.length) { toast('Nothing usable was found in what you dropped.'); return; }
-  addDevices(res.devices, type);
+  if (!added) { toast('No video or audio files were found in what you dropped.'); return; }
   changed();
+  if (skipped) toast(`${skipped} file${skipped > 1 ? 's were' : ' was'} skipped (too short, empty or unreadable).`, true);
   if (proxySettings.auto) startProxies();
 }
 
@@ -228,7 +253,7 @@ async function startProxies() {
   const clips = allVideoClips();
   if (!clips.length) { toast('There are no camera clips to make proxies for yet.', true); return; }
   if (proxySettings.location === 'folder' && !proxySettings.folder) { toast('Choose a folder for the proxies first.'); return; }
-  state.proxy = { running: true, fraction: 0, done: 0, total: clips.length, encoder: null, summary: null };
+  state.proxy = { running: true, checking: { done: 0, total: clips.length }, fraction: 0, done: 0, total: clips.length, encoder: null, summary: null };
   renderProxyBar();
   await guard(() => api.startProxies(clips, proxySettings));
 }
@@ -240,35 +265,93 @@ function encoderLabel(enc) {
   if (/videotoolbox/.test(enc)) return 'Apple media engine';
   return 'processor (no graphics card encoder found)';
 }
+// ---------- background jobs: one bar each, with a live still, time left, Pause and Stop
+function timeLeft(sec) {
+  if (sec == null || !isFinite(sec)) return '';
+  if (sec < 50) return 'under a minute left';
+  if (sec < 3600) return `about ${Math.max(1, Math.round(sec / 60))} min left`;
+  return `about ${Math.floor(sec / 3600)} h ${Math.round((sec % 3600) / 60)} min left`;
+}
+const pct = (f) => `${Math.round(Math.min(1, f || 0) * 100)}%`;
+const bits = (list) => list.filter(Boolean).join(' · ');
+/** Draws one job bar. m: null to hide, or { title, detail, fraction, sub, still, running, paused, busy }. */
+function paintJob(kind, m) {
+  const bar = $(`#${kind}Bar`);
+  if (!m) { bar.classList.add('hidden'); return; }
+  const K = kind[0].toUpperCase() + kind.slice(1);
+  bar.classList.remove('hidden');
+  bar.classList.toggle('done', !m.running);
+  bar.classList.toggle('paused', !!m.running && !!m.paused);
+  $(`#${kind}Text`).textContent = m.title || '';
+  $(`#${kind}Detail`).textContent = m.detail || '';
+  const fill = $(`#${kind}Fill`);
+  fill.classList.toggle('indeterminate', !!m.busy && !m.paused);
+  fill.style.width = m.busy ? '' : pct(m.fraction);
+  $(`#${kind}SubFill`).style.width = m.sub == null ? '0%' : pct(m.sub);
+  const img = $(`#${kind}Still`);
+  const show = !!m.running && !!m.still;
+  img.classList.toggle('hidden', !show);
+  if (show && img.dataset.src !== m.still) { img.src = m.still; img.dataset.src = m.still; }
+  if (show) img.title = m.stillName || '';
+  const pause = $(`#btn${K}Pause`);
+  pause.classList.toggle('hidden', !m.running);
+  pause.textContent = m.paused ? 'Resume' : 'Pause';
+  $(`#btn${K}Cancel`).textContent = m.running ? 'Stop' : 'Hide';
+}
+async function togglePause(job, call, what) {
+  if (!job || !job.running || job.pausing) return;
+  job.pausing = true;
+  const want = !job.paused;
+  const ok = await guard(() => call(want));
+  job.pausing = false;
+  if (ok) job.paused = want;
+  else if (ok === false) toast(`${what} could not be ${want ? 'paused' : 'resumed'} on this computer. Stop still works.`);
+}
+
 api.onProxyEvent((ev) => {
   const p = state.proxy || (state.proxy = { running: true, fraction: 0, done: 0, total: 0 });
-  if (ev.type === 'start') { p.encoder = ev.encoder; p.total = ev.total; }
-  else if (ev.type === 'progress') { p.fraction = ev.fraction; p.done = ev.done; p.total = ev.total; }
+  if (ev.type === 'checking') p.checking = { done: ev.done, total: ev.total };
+  else if (ev.type === 'start') {
+    p.checking = null; p.encoder = ev.encoder; p.total = ev.total; p.toMake = ev.toMake; p.reused = ev.reused; p.found = ev.found; p.made = 0;
+    if (ev.found) toast(`Found ${ev.found} prox${ev.found > 1 ? 'ies' : 'y'} already made by your editor or camera. ${ev.found > 1 ? 'They' : 'It'} will be used as ${ev.found > 1 ? 'they are' : 'it is'}${ev.toMake ? `, and ${ev.toMake} will be made` : ''}.`, true);
+  } else if (ev.type === 'progress') { p.fraction = ev.fraction; p.done = ev.done; p.total = ev.total; p.made = ev.made; p.toMake = ev.toMake; p.current = ev.current; p.speed = ev.speed; p.eta = ev.etaSeconds; p.paused = ev.paused; }
+  else if (ev.type === 'still') { p.still = ev.data; p.stillName = ev.name; }
+  else if (ev.type === 'paused') p.paused = true;
+  else if (ev.type === 'resumed') p.paused = false;
   else if (ev.type === 'clip') {
     state.proxyStatus.set(ev.result.path, ev.result);
     renderTracks();
   } else if (ev.type === 'done') {
-    p.running = false; p.summary = ev.summary; p.fraction = 1;
+    p.running = false; p.paused = false; p.summary = ev.summary; p.fraction = 1; p.checking = null;
     if (ev.summary.failed) toast(`${ev.summary.failed} prox${ev.summary.failed > 1 ? 'ies' : 'y'} could not be made. See the Report tab.`);
     renderReport();
-  } else if (ev.type === 'error') { p.running = false; toast('Proxies stopped: ' + ev.message); }
+  } else if (ev.type === 'error') { p.running = false; p.error = ev.message; toast('Proxies stopped: ' + ev.message); }
   renderProxyBar();
 });
 function renderProxyBar() {
   const p = state.proxy;
-  const bar = $('#proxyBar');
-  if (!p) { bar.classList.add('hidden'); return; }
-  bar.classList.remove('hidden');
-  bar.classList.toggle('done', !p.running);
-  $('#proxyFill').classList.remove('indeterminate');
-  $('#proxyFill').style.width = `${Math.round((p.fraction || 0) * 100)}%`;
-  $('#btnProxyCancel').textContent = p.running ? 'Stop' : 'Hide';
-  const via = p.encoder ? ` · using the ${encoderLabel(p.encoder)}` : '';
-  if (p.running) $('#proxyText').textContent = `Making proxies: ${p.done} of ${p.total} clips · ${Math.round((p.fraction || 0) * 100)}%${via}`;
-  else if (p.summary) {
-    const s = p.summary;
-    $('#proxyText').textContent = `${s.cancelled ? 'Proxies stopped' : 'Proxies ready'}: ${s.made} made, ${s.reused} already there${s.failed ? `, ${s.failed} failed` : ''} · ${took(s.ms)}${via}`;
+  if (!p) return paintJob('proxy', null);
+  const via = p.encoder ? `using the ${encoderLabel(p.encoder)}` : '';
+  const had = (p.reused || 0) + (p.found || 0);
+  if (p.running && p.checking) {
+    return paintJob('proxy', { running: true, busy: !p.checking.done, fraction: p.checking.total ? p.checking.done / p.checking.total : 0,
+      title: `Proxies: checking which already exist · ${p.checking.done} of ${p.checking.total} clips`, detail: 'Proxies run in the background. You can press Sync at any time.' });
   }
+  if (p.running) {
+    const cur = (p.current || []).map((c) => (c.stage === 'finishing' ? `${c.name} finishing file${c.fraction ? ' ' + pct(c.fraction) : ''}` : `${c.name} ${pct(c.fraction)}`)).join(', ');
+    return paintJob('proxy', { running: true, paused: p.paused, fraction: p.fraction, sub: p.current && p.current[0] ? p.current[0].fraction : null, still: p.still, stillName: p.stillName,
+      title: `${p.paused ? 'Proxies paused' : 'Making proxies in the background'} · ${p.made || 0} of ${p.toMake != null ? p.toMake : p.total} made · ${pct(p.fraction)}`,
+      detail: bits([cur, p.paused ? '' : p.speed ? `${p.speed >= 10 ? Math.round(p.speed) : p.speed.toFixed(1)}× real time` : '', p.paused ? '' : timeLeft(p.eta),
+        had ? `${had} already existed` : '', via, state.synced ? '' : 'you can Sync while this runs']) });
+  }
+  if (p.summary) {
+    const s = p.summary;
+    const there = s.reused + (s.found || 0);
+    return paintJob('proxy', { running: false, fraction: 1,
+      title: s.cancelled ? `Proxies stopped: ${s.made} made, ${there} already there, ${s.remaining || 0} still to do. Make proxies again to carry on.`
+        : `Proxies ready: ${s.made} made, ${there} already there${s.found ? ` (${s.found} from your editor or camera)` : ''}${s.failed ? `, ${s.failed} failed` : ''} · ${took(s.ms)}${s.made && via ? ' · ' + via : ''}` });
+  }
+  paintJob('proxy', { running: false, fraction: 0, title: 'Proxies stopped' + (p.error ? ': ' + p.error : '') });
 }
 function openProxyPanel() {
   $('#pxAuto').checked = proxySettings.auto;
@@ -276,6 +359,8 @@ function openProxyPanel() {
   $('#pxCodec').value = proxySettings.codec;
   $('#pxQuality').value = proxySettings.quality;
   $('#pxHardware').checked = proxySettings.hardware;
+  $('#pxExisting').checked = proxySettings.useExisting !== false;
+  showExistingFolder();
   $$('input[name=pxLoc]').forEach((r) => { r.checked = r.value === proxySettings.location; });
   $('#pxFolder').textContent = proxySettings.folder || '';
   const hevc = $('#pxCodec option[value=hevc]');
@@ -283,6 +368,10 @@ function openProxyPanel() {
   $('#pxNote').textContent = canPlayHevc ? 'Proxies keep each clip\'s file name, frame rate, timecode and audio channels, so editors can attach them.'
     : 'H.265 is turned off because this computer cannot play it in the viewer. Proxies keep each clip\'s file name, frame rate, timecode and audio channels, so editors can attach them.';
   $('#proxyPanel').classList.remove('hidden');
+}
+function showExistingFolder() {
+  $('#pxExistingFolder').textContent = proxySettings.existingFolder || '';
+  $('#pxClearExisting').classList.toggle('hidden', !proxySettings.existingFolder);
 }
 function readProxyPanel() {
   proxySettings = {
@@ -293,6 +382,8 @@ function readProxyPanel() {
     hardware: $('#pxHardware').checked,
     location: ($$('input[name=pxLoc]').find((r) => r.checked) || {}).value || 'beside',
     folder: proxySettings.folder,
+    useExisting: $('#pxExisting').checked,
+    existingFolder: proxySettings.existingFolder || null,
   };
   saveProxySettings();
 }
@@ -357,10 +448,12 @@ async function startDelivery() {
 api.onDeliverEvent((ev) => {
   const d = state.delivery || (state.delivery = { running: true, fraction: 0 });
   if (ev.type === 'start') { d.root = ev.root; d.totalBytes = ev.totalBytes; }
-  else if (ev.type === 'progress') { d.fraction = ev.fraction; d.bytes = ev.bytes; d.totalBytes = ev.totalBytes; }
-  else if (ev.type === 'file') d.current = ev.name;
+  else if (ev.type === 'progress') { d.fraction = ev.fraction; d.bytes = ev.bytes; d.totalBytes = ev.totalBytes; d.current = ev.current; d.bps = ev.bytesPerSecond; d.eta = ev.etaSeconds; d.paused = ev.paused; d.copied = ev.copied; d.skipped = ev.skipped; d.files = ev.files; }
+  else if (ev.type === 'still') { d.still = ev.data; d.stillName = ev.name; }
+  else if (ev.type === 'paused') d.paused = true;
+  else if (ev.type === 'resumed') d.paused = false;
   else if (ev.type === 'done') {
-    d.running = false; d.summary = ev.summary; d.fraction = 1;
+    d.running = false; d.paused = false; d.summary = ev.summary; d.fraction = 1;
     if (ev.summary.failed.length) toast(`${ev.summary.failed.length} file${ev.summary.failed.length > 1 ? 's' : ''} could not be copied: ${ev.summary.failed[0].error}`);
     else if (!ev.summary.cancelled) toast(shareHint(d.service), true);
     if (!ev.summary.cancelled && state.pendingReview) { startReview(ev.summary.root, state.pendingReview.sequence, state.pendingReview.size); state.pendingReview = null; }
@@ -375,20 +468,21 @@ function shareHint(service) {
 }
 function renderDeliverBar() {
   const d = state.delivery;
-  const bar = $('#deliverBar');
-  if (!d) { bar.classList.add('hidden'); return; }
-  bar.classList.remove('hidden');
-  bar.classList.toggle('done', !d.running);
-  $('#deliverFill').style.width = `${Math.round((d.fraction || 0) * 100)}%`;
-  $('#btnDeliverCancel').textContent = d.running ? 'Stop' : 'Hide';
+  if (!d) return paintJob('deliver', null);
   $('#btnDeliverOpen').classList.toggle('hidden', d.running || !d.root);
   const where = d.service ? ` to ${d.service}` : '';
-  if (d.running) $('#deliverText').textContent = `Delivering${where}: ${gb(d.bytes || 0)} of ${gb(d.totalBytes || 0)} · ${Math.round((d.fraction || 0) * 100)}%${d.current ? ' · ' + d.current : ''}`;
-  else if (d.summary) {
+  if (d.running) {
+    return paintJob('deliver', { running: true, paused: d.paused, fraction: d.fraction, sub: d.current ? d.current.fraction : null, still: d.still, stillName: d.stillName,
+      title: `${d.paused ? 'Delivery paused' : 'Delivering' + where} · ${gb(d.bytes || 0)} of ${gb(d.totalBytes || 0)} · ${pct(d.fraction)}`,
+      detail: bits([d.current ? `${d.current.name} ${pct(d.current.fraction)}` : '', d.files ? `file ${Math.min(d.files, (d.copied || 0) + (d.skipped || 0) + 1)} of ${d.files}` : '',
+        d.paused || !d.bps ? '' : `${gb(d.bps)}/s`, d.paused ? '' : timeLeft(d.eta)]) });
+  }
+  if (d.summary) {
     const s = d.summary;
-    $('#deliverText').textContent = s.cancelled ? `Delivery stopped after ${gb(s.bytes)}. Deliver again to carry on where it left off.`
-      : `Delivery ready${where}: ${s.copied} copied, ${s.skipped} already there${s.failed.length ? `, ${s.failed.length} failed` : ''} · ${took(s.ms)}${d.service ? ` · ${d.service} is uploading it` : ''}`;
-  } else if (d.error) $('#deliverText').textContent = 'Delivery stopped: ' + d.error;
+    return paintJob('deliver', { running: false, fraction: 1, title: s.cancelled ? `Delivery stopped after ${gb(s.bytes)}. Deliver again to carry on where it left off.`
+      : `Delivery ready${where}: ${s.copied} copied, ${s.skipped} already there${s.failed.length ? `, ${s.failed.length} failed` : ''} · ${took(s.ms)}${d.service ? ` · ${d.service} is uploading it` : ''}` });
+  }
+  paintJob('deliver', { running: false, fraction: 0, title: 'Delivery stopped: ' + (d.error || '') });
 }
 
 // ---------- review video
@@ -402,23 +496,27 @@ async function startReview(dir, sequence, size) {
 api.onReviewEvent((ev) => {
   const r = state.review || (state.review = { running: true, fraction: 0 });
   if (ev.type === 'start') { r.seconds = ev.seconds; r.sequence = ev.sequence; }
-  else if (ev.type === 'progress') { r.fraction = ev.fraction; r.joining = !!ev.joining; }
-  else if (ev.type === 'done') { r.running = false; r.summary = ev.summary; r.out = ev.summary.out; r.fraction = 1; }
+  else if (ev.type === 'progress') { r.fraction = ev.fraction; r.joining = !!ev.joining; if (ev.position) { r.position = ev.position; r.length = ev.length; r.piece = ev.piece; r.pieces = ev.pieces; r.speed = ev.speed; r.eta = ev.etaSeconds; } if (ev.paused != null) r.paused = ev.paused; }
+  else if (ev.type === 'still') { r.still = ev.data; r.stillName = ev.name; }
+  else if (ev.type === 'paused') r.paused = true;
+  else if (ev.type === 'resumed') r.paused = false;
+  else if (ev.type === 'done') { r.running = false; r.paused = false; r.summary = ev.summary; r.out = ev.summary.out; r.fraction = 1; }
   else if (ev.type === 'error') { r.running = false; r.error = ev.message; if (ev.message !== 'cancelled') toast('Review video stopped: ' + ev.message); }
   renderReviewBar();
 });
 function renderReviewBar() {
   const r = state.review;
-  const bar = $('#reviewBar');
-  if (!r) { bar.classList.add('hidden'); return; }
-  bar.classList.remove('hidden');
-  bar.classList.toggle('done', !r.running);
-  $('#reviewFill').style.width = `${Math.round((r.fraction || 0) * 100)}%`;
-  $('#btnReviewCancel').textContent = r.running ? 'Stop' : 'Hide';
+  if (!r) return paintJob('review', null);
   $('#btnReviewOpen').classList.toggle('hidden', r.running || !r.summary);
-  if (r.running) $('#reviewText').textContent = r.joining ? 'Review video: joining the pieces' : `Rendering review video${r.sequence ? ' of ' + r.sequence : ''}: ${Math.round((r.fraction || 0) * 100)}%`;
-  else if (r.summary) $('#reviewText').textContent = `Review video ready: ${r.summary.out.split(/[\\/]/).pop()} · ${dur(r.summary.seconds)} long · rendered in ${took(r.summary.ms)}`;
-  else $('#reviewText').textContent = r.error === 'cancelled' ? 'Review video stopped.' : `Review video stopped: ${r.error || ''}`;
+  if (r.running) {
+    const name = `review video${r.sequence ? ' of ' + r.sequence : ''}`;
+    if (r.joining) return paintJob('review', { running: true, paused: r.paused, busy: true, title: `Review video: joining the pieces`, detail: 'Nearly done.' });
+    return paintJob('review', { running: true, paused: r.paused, fraction: r.fraction, still: r.still, stillName: r.stillName,
+      title: `${r.paused ? 'Paused: ' + name : 'Rendering ' + name} · ${r.position ? `${r.position} of ${r.length} · ` : ''}${pct(r.fraction)}`,
+      detail: bits([r.pieces ? `piece ${r.piece} of ${r.pieces}` : '', r.paused || !r.speed ? '' : `${r.speed >= 10 ? Math.round(r.speed) : r.speed.toFixed(1)}× real time`, r.paused ? '' : timeLeft(r.eta)]) });
+  }
+  if (r.summary) return paintJob('review', { running: false, fraction: 1, title: `Review video ready: ${r.summary.out.split(/[\\/]/).pop()} · ${dur(r.summary.seconds)} long · rendered in ${took(r.summary.ms)}` });
+  paintJob('review', { running: false, fraction: 0, title: r.error === 'cancelled' ? 'Review video stopped.' : `Review video stopped: ${r.error || ''}` });
 }
 
 // ---------- rendering
@@ -464,7 +562,8 @@ function renderTracks() {
   };
   const a = state.anchors;
   const anchorNote = a ? `<div class="anchor-note"><div class="grow"><b>Using your synced timeline.</b> ${a.pairs.length} pair${a.pairs.length > 1 ? 's' : ''} of clips from ${esc(a.source.split(/[\\/]/).pop())} will stay exactly where you put them, and the rest is worked out from them.</div><button class="btn small" data-act="clear-anchors">Remove</button></div>` : '';
-  view.innerHTML = anchorNote + `<div class="zones">` +
+  const dropHint = clipCount() ? '' : '<div class="drop-hint">Drop your whole shoot folder anywhere on this window, or press Scan folder.</div>';
+  view.innerHTML = anchorNote + dropHint + `<div class="zones">` +
     zone('camera', 'Cameras', 'One track per camera. V1 is the first camera in this list, V2 the second, and so on.') +
     zone('audio', 'Audio', 'One track per recorder or microphone, below the camera audio.') + `</div>`;
   view.scrollTop = scroll;
@@ -515,7 +614,7 @@ function card(d, n, type) {
 function proxyMark(c) {
   const p = state.proxyStatus.get(c.path);
   if (!p) return '';
-  if (p.proxy) return `<span class="px" title="Proxy: ${esc(p.proxy)}">PROXY</span>`;
+  if (p.proxy) return `<span class="px" title="${p.status === 'found' ? 'Existing proxy found' : 'Proxy'}: ${esc(p.proxy)}">PROXY</span>`;
   if (p.status === 'failed') return `<span class="px failed" title="${esc(p.error || '')}">NO PROXY</span>`;
   return '';
 }
@@ -596,6 +695,7 @@ function renderReport() {
     html += `<h3 class="sec">Proxies</h3><table>
       <tr><td>Made</td><td class="num">${ps.made}</td><td class="muted">${esc(st.codec === 'hevc' ? 'H.265' : 'H.264')}, ${esc($(`#pxRes option[value="${st.resolution}"]`).textContent)}, ${esc(st.quality)}</td></tr>
       <tr><td>Already there, reused</td><td class="num">${ps.reused}</td><td></td></tr>
+      <tr><td>Found from your editor or camera</td><td class="num">${ps.found || 0}</td><td class="muted">${ps.results.filter((r) => r.status === 'found').slice(0, 3).map((r) => esc(r.proxy)).join('<br>')}</td></tr>
       <tr><td>Failed</td><td class="num">${ps.failed}</td><td class="muted">${failed.map((r) => esc(r.name + ': ' + r.error)).join('<br>')}</td></tr>
       <tr><td>Time taken</td><td class="num">${esc(took(ps.ms))}</td><td class="muted">using the ${esc(encoderLabel(ps.encoder))}</td></tr></table>`;
   }
@@ -665,12 +765,24 @@ $('#pxPickFolder').addEventListener('click', async () => {
   $('#pxFolder').textContent = dir;
   $$('input[name=pxLoc]').forEach((r) => { r.checked = r.value === 'folder'; });
 });
+$('#btnProxyPause').addEventListener('click', async () => { await togglePause(state.proxy, api.pauseProxies, 'Proxies'); renderProxyBar(); });
+$('#btnDeliverPause').addEventListener('click', async () => { await togglePause(state.delivery, api.pauseDelivery, 'The delivery'); renderDeliverBar(); });
+$('#btnReviewPause').addEventListener('click', async () => { await togglePause(state.review, api.pauseReview, 'The review video'); renderReviewBar(); });
+$('#pxPickExisting').addEventListener('click', async () => {
+  const dir = await api.pickProxyFolder('Which folder holds proxies you already made?');
+  if (!dir) return;
+  proxySettings.existingFolder = dir;
+  $('#pxExisting').checked = true;
+  showExistingFolder();
+});
+$('#pxClearExisting').addEventListener('click', () => { proxySettings.existingFolder = null; showExistingFolder(); });
+api.onProblem((ev) => toast('Something went wrong, but AnySync is still running: ' + ev.message));
 $('#btnProxyCancel').addEventListener('click', () => {
   if (state.proxy && state.proxy.running) api.cancelProxies();
   else { state.proxy = null; renderProxyBar(); }
 });
 $('#exportResult').addEventListener('click', (e) => { const f = e.target.dataset && e.target.dataset.file; if (f) api.showInFolder(f); });
-$('#projectName').addEventListener('input', (e) => { state.name = e.target.value.trim(); if (state.synced) { state.stale = true; render(); } });
+$('#projectName').addEventListener('input', (e) => { state.name = e.target.value.trim(); state.nameAuto = false; if (state.synced) { state.stale = true; render(); } });
 $$('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
 
 const tracks = $('#view-tracks');
@@ -746,7 +858,7 @@ tracks.addEventListener('drop', (e) => {
   const type = zoneEl.dataset.zone;
   const drag = dragging;
   dragging = null;
-  if (!drag) { if (e.dataTransfer.files && e.dataTransfer.files.length) dropFiles(e.dataTransfer.files, type); return; }
+  if (!drag) { e.anysyncHandled = true; document.body.classList.remove('dropping'); addDropped(splitDrop(e.dataTransfer), type); return; }
   if (drag.kind === 'device') {
     if (cardEl && cardEl.dataset.device !== drag.id) mergeDevices(drag.id, cardEl.dataset.device);
     else if (!cardEl) { const d = deviceById(drag.id); if (d && d.type !== type) { d.type = type; state.devices = state.devices.filter((x) => x !== d).concat(d); } }
@@ -756,8 +868,18 @@ tracks.addEventListener('drop', (e) => {
   }
   changed();
 });
-window.addEventListener('dragover', (e) => e.preventDefault());
-window.addEventListener('drop', (e) => e.preventDefault());
+// anything from the desktop can be dropped anywhere on the window
+const fromDesktop = (e) => !dragging && e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+const dialogOpen = () => $$('.overlay').some((o) => !o.classList.contains('hidden'));
+window.addEventListener('dragover', (e) => { e.preventDefault(); if (fromDesktop(e) && !dialogOpen()) document.body.classList.add('dropping'); });
+window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+window.addEventListener('drop', (e) => {
+  e.preventDefault();
+  document.body.classList.remove('dropping');
+  if (e.anysyncHandled || dragging || dialogOpen() || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+  showTab('tracks');
+  addDropped(splitDrop(e.dataTransfer), null);
+});
 
 $('#view-timeline').addEventListener('input', (e) => { if (e.target.id === 'zoom') { state.zoom = Number(e.target.value); renderTimeline(); $('#zoom').focus(); } });
 $('#view-report').addEventListener('click', (e) => { const f = e.target.dataset.filter; if (f) { state.filter = f; renderReport(); } });

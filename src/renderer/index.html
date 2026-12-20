@@ -95,6 +95,9 @@
         <div id="pxFolder" class="muted small-text"></div>
       </div>
     </div>
+    <label class="check"><input type="checkbox" id="pxExisting" checked> Use proxies that already exist instead of making them again</label>
+    <div class="review-opts muted small-text">AnySync looks for proxies made by Premiere, Resolve or the camera in Proxies, Proxy and SUB folders next to the footage, and matches them by name and length.
+      <div><button id="pxPickExisting" class="btn small">Also look in a folder</button> <span id="pxExistingFolder"></span> <a id="pxClearExisting" class="link hidden">Remove</a></div></div>
     <label class="check"><input type="checkbox" id="pxHardware" checked> Use the graphics card when possible (much faster)</label>
     <div id="pxNote" class="muted small-text"></div>
     <div class="dialog-actions">
@@ -133,24 +136,48 @@
   </div>
 </div>
 
-<div id="deliverBar" class="proxy-bar hidden">
-  <span id="deliverText">Delivering</span>
-  <div class="bar"><div id="deliverFill" class="bar-fill"></div></div>
-  <button id="btnDeliverOpen" class="btn small hidden">Open folder</button>
-  <button id="btnDeliverCancel" class="btn small">Stop</button>
+<div id="deliverBar" class="job hidden">
+  <img id="deliverStill" class="job-still hidden" alt="">
+  <div class="job-main">
+    <div id="deliverText" class="job-title">Delivering</div>
+    <div id="deliverDetail" class="job-detail"></div>
+    <div class="bar"><div id="deliverFill" class="bar-fill"></div></div>
+    <div class="bar thin"><div id="deliverSubFill" class="bar-fill"></div></div>
+  </div>
+  <div class="job-buttons">
+    <button id="btnDeliverOpen" class="btn small hidden">Open folder</button>
+    <button id="btnDeliverPause" class="btn small">Pause</button>
+    <button id="btnDeliverCancel" class="btn small">Stop</button>
+  </div>
 </div>
 
-<div id="reviewBar" class="proxy-bar hidden">
-  <span id="reviewText">Rendering review video</span>
-  <div class="bar"><div id="reviewFill" class="bar-fill"></div></div>
-  <button id="btnReviewOpen" class="btn small hidden">Open</button>
-  <button id="btnReviewCancel" class="btn small">Stop</button>
+<div id="reviewBar" class="job hidden">
+  <img id="reviewStill" class="job-still hidden" alt="">
+  <div class="job-main">
+    <div id="reviewText" class="job-title">Rendering review video</div>
+    <div id="reviewDetail" class="job-detail"></div>
+    <div class="bar"><div id="reviewFill" class="bar-fill"></div></div>
+    <div class="bar thin"><div id="reviewSubFill" class="bar-fill"></div></div>
+  </div>
+  <div class="job-buttons">
+    <button id="btnReviewOpen" class="btn small hidden">Open</button>
+    <button id="btnReviewPause" class="btn small">Pause</button>
+    <button id="btnReviewCancel" class="btn small">Stop</button>
+  </div>
 </div>
 
-<div id="proxyBar" class="proxy-bar hidden">
-  <span id="proxyText">Proxies</span>
-  <div class="bar"><div id="proxyFill" class="bar-fill"></div></div>
-  <button id="btnProxyCancel" class="btn small">Stop</button>
+<div id="proxyBar" class="job hidden">
+  <img id="proxyStill" class="job-still hidden" alt="">
+  <div class="job-main">
+    <div id="proxyText" class="job-title">Proxies</div>
+    <div id="proxyDetail" class="job-detail"></div>
+    <div class="bar"><div id="proxyFill" class="bar-fill"></div></div>
+    <div class="bar thin"><div id="proxySubFill" class="bar-fill"></div></div>
+  </div>
+  <div class="job-buttons">
+    <button id="btnProxyPause" class="btn small">Pause</button>
+    <button id="btnProxyCancel" class="btn small">Stop</button>
+  </div>
 </div>
 
 <div id="toast" class="toast hidden" role="alert"></div>

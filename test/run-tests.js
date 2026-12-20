@@ -145,6 +145,108 @@ function check(name, ok, detail) {
   const again2 = E.makeProxies(fxClips, { resolution: 'half', codec: 'h264', quality: 'small', location: 'folder', folder: pxDir }, () => {});
   const px2 = await again2.promise;
   check('existing proxies are reused, not remade', px2.reused === fxClips.length && px2.made === 0);
+  check('proxies leave no scratch files behind', !fs.readdirSync(pxDir, { recursive: true }).map(String).some((f) => /part|tmp/i.test(f)));
+
+  // ---- background jobs: pause, time left, live still, scratch files kept out of synced folders
+  const jobsLib = require('../src/engine/jobs');
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const until = async (fn, ms = 60000) => { const t = Date.now(); while (!fn()) { if (Date.now() - t > ms) throw new Error('timed out waiting'); await sleep(50); } };
+  const longDir = path.join(outDir, 'long', 'CAM9');
+  fs.rmSync(path.join(outDir, 'long'), { recursive: true, force: true });
+  fs.mkdirSync(longDir, { recursive: true });
+  const longFile = path.join(longDir, 'LONG0001.MP4');
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=25:d=240', '-f', 'lavfi', '-i', 'sine=f=440:d=240', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-shortest', longFile]);
+  const longClip = { ...(await E.probePaths([longFile])).clips[0], deviceName: 'CAM9' };
+  const boxPx = path.join(outDir, 'Dropbox', 'px-long');   // "Dropbox" in the path: scratch must go to the local disk instead
+  fs.rmSync(boxPx, { recursive: true, force: true });
+  const seen = { scratch: false, still: false, eta: false, clip: false, last: 0, paused: 0 };
+  const pj = E.makeProxies([longClip], { resolution: '720', quality: 'high', location: 'folder', folder: boxPx }, (ev) => {
+    if (ev.type === 'still' && /^data:image\/jpeg;base64,/.test(ev.data) && ev.name === longClip.name) seen.still = true;
+    if (ev.type === 'paused') seen.paused++;
+    if (ev.type !== 'progress') return;
+    seen.last = ev.fraction;
+    if (ev.etaSeconds > 0 && ev.speed > 0) seen.eta = true;
+    if (ev.current.some((c) => c.name === longClip.name && c.fraction > 0)) seen.clip = true;
+    try { if (fs.readdirSync(boxPx, { recursive: true }).map(String).some((f) => /\.(tmp|mp4)$/i.test(f)) && ev.fraction < 0.9) seen.scratch = true; } catch (_) { /* not made yet */ }
+  });
+  await until(() => seen.last > 0.08);
+  const pausedOk = await pj.pause();
+  await sleep(400);
+  const frozenAt = seen.last;
+  await sleep(1800);
+  check('Pause freezes a proxy encode', pausedOk && seen.paused === 1 && seen.last === frozenAt && frozenAt < 0.9, `at ${(frozenAt * 100).toFixed(0)}%`);
+  await pj.resume();
+  const pjs = await pj.promise;
+  const longProxy = pjs.results[0] && pjs.results[0].proxy;
+  const lp = longProxy ? probe(longProxy) : null;
+  check('Resume finishes the same proxy, complete', pjs.made === 1 && lp && Math.abs(Number(lp.format.duration) - longClip.duration) < 0.2 && Number(lp.streams.find((x) => x.codec_type === 'video').nb_frames) === Math.round(longClip.duration * 25),
+    lp ? `${lp.format.duration} s` : 'no proxy');
+  check('half-made proxies never appear inside a synced (Dropbox) folder', !seen.scratch);
+  check('proxy progress carries the clip name, speed and time left', seen.clip && seen.eta);
+  check('a live still of the frame being encoded arrives', seen.still);
+
+  // a clean-up that Windows or Dropbox refuses must not crash anything
+  const plainPx = path.join(outDir, 'px-plain');
+  fs.rmSync(plainPx, { recursive: true, force: true });
+  const realRm = fs.rmSync;
+  let refused = 0;
+  fs.rmSync = (target, opts) => { if (/anysync-part/.test(String(target))) { refused++; const e = new Error("EPERM: operation not permitted, lstat '" + target + "'"); e.code = 'EPERM'; throw e; } return realRm(target, opts); };
+  let crashed = null;
+  const onCrash = (e) => { crashed = e; };
+  process.on('uncaughtException', onCrash);
+  seen.last = 0;
+  const cj = E.makeProxies([longClip], { resolution: '720', quality: 'high', location: 'folder', folder: plainPx }, (ev) => { if (ev.type === 'progress') seen.last = ev.fraction; });
+  await until(() => seen.last > 0.05);
+  cj.cancel();
+  const cjs = await cj.promise.catch((e) => ({ error: e }));
+  await sleep(300);
+  fs.rmSync = realRm;
+  process.removeListener('uncaughtException', onCrash);
+  check('stopping while the scratch file cannot be deleted does not crash', !crashed && !cjs.error && cjs.cancelled === true && refused > 0, crashed ? crashed.message : `${refused} refused deletes`);
+  await sleep(2000);
+  check('the refused scratch file is removed on a later retry', !fs.readdirSync(plainPx, { recursive: true }).map(String).some((f) => /anysync-part/.test(f)));
+
+  // across disks the finished proxy is copied into place, and that shows as "finishing file"
+  const realRename = fs.renameSync;
+  let finishing = false;
+  fs.renameSync = (a, b) => { if (/anysync-part|proxy-work/.test(String(a))) { const e = new Error('EXDEV: cross-device link not permitted'); e.code = 'EXDEV'; throw e; } return realRename(a, b); };
+  const xj = await E.makeProxies(fxClips.slice(0, 2), { resolution: 'half', quality: 'small', location: 'folder', folder: path.join(outDir, 'px-xdev') },
+    (ev) => { if (ev.type === 'progress' && ev.current.some((c) => c.stage === 'finishing')) finishing = true; }).promise;
+  fs.renameSync = realRename;
+  check('a proxy made on another disk is copied into place with a finishing stage', xj.made === 2 && finishing && xj.results.every((r) => Math.abs(Number(probe(r.proxy).format.duration) - r.seconds) < 0.2));
+  fs.rmSync(path.join(outDir, 'px-xdev'), { recursive: true, force: true });
+
+  // ---- proxies somebody else already made: Premiere, the camera, or a folder of the user's own
+  const exRoot = path.join(outDir, 'exist');
+  fs.rmSync(exRoot, { recursive: true, force: true });
+  const exClipDir = path.join(exRoot, 'CARD', 'CLIP');
+  fs.mkdirSync(path.join(exClipDir, 'Proxies'), { recursive: true });
+  fs.mkdirSync(path.join(exRoot, 'CARD', 'SUB'), { recursive: true });
+  fs.mkdirSync(path.join(exRoot, 'mine', 'deep'), { recursive: true });
+  const four = fxClips.slice(0, 4);
+  for (const c of four) fs.copyFileSync(c.path, path.join(exClipDir, path.basename(c.path)));
+  const exClips = (await E.probePaths(four.map((c) => path.join(exClipDir, path.basename(c.path))))).clips.map((c) => ({ ...c, deviceName: 'CARD' }));
+  const stemOf = (c) => path.basename(c.path, path.extname(c.path));
+  const madeFor = (c) => map[four.find((f) => path.basename(f.path) === path.basename(c.path)).path];
+  const exPremiere = path.join(exClipDir, 'Proxies', stemOf(exClips[0]) + '_Proxy.mp4');
+  const exSony = path.join(exRoot, 'CARD', 'SUB', stemOf(exClips[1]) + 'S03.MP4');
+  const exMine = path.join(exRoot, 'mine', 'deep', stemOf(exClips[2]) + '.mp4');
+  fs.copyFileSync(madeFor(exClips[0]), exPremiere);
+  fs.copyFileSync(madeFor(exClips[1]), exSony);
+  fs.copyFileSync(madeFor(exClips[2]), exMine);
+  // right name, wrong clip: five seconds of something else must not be accepted
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-t', '5', '-i', madeFor(exClips[0]), '-c', 'copy', path.join(exClipDir, 'Proxies', stemOf(exClips[3]) + '_Proxy.mp4')]);
+  let startEv = null;
+  const exSettings = { resolution: 'half', quality: 'small', location: 'folder', folder: path.join(exRoot, 'out'), existingFolder: path.join(exRoot, 'mine') };
+  const ex = await E.makeProxies(exClips, exSettings, (ev) => { if (ev.type === 'start') startEv = ev; }).promise;
+  const exBy = (c) => ex.results.find((r) => r.path === c.path) || {};
+  check('finds a Premiere proxy (Proxies/name_Proxy)', exBy(exClips[0]).status === 'found' && exBy(exClips[0]).proxy === exPremiere, exBy(exClips[0]).status);
+  check('finds a camera proxy (SUB/nameS03)', exBy(exClips[1]).status === 'found' && exBy(exClips[1]).proxy === exSony, exBy(exClips[1]).status);
+  check('finds a proxy in the folder the user chose', exBy(exClips[2]).status === 'found' && exBy(exClips[2]).proxy === exMine, exBy(exClips[2]).status);
+  check('a file with the right name but the wrong length is not used', exBy(exClips[3]).status === 'made');
+  check('says what it found before making anything', startEv && startEv.found === 3 && startEv.toMake === 1 && ex.made === 1 && ex.found === 3, JSON.stringify(startEv));
+  const exOff = await E.makeProxies(exClips, { ...exSettings, folder: path.join(exRoot, 'out2'), useExisting: false }, () => {}).promise;
+  check('with "use existing" off, every proxy is made', exOff.made === 4 && exOff.found === 0);
 
   // ---- delivery to a client
   const cloud = require('../src/engine/cloud');
@@ -165,9 +267,37 @@ function check(name, ok, detail) {
   const dxml = fs.readFileSync(path.join(dlRoot, 'TEST SHOOT (Premiere - Resolve).xml'), 'utf8');
   const urls = [...dxml.matchAll(/<pathurl>([^<]+)<\/pathurl>/g)].map((m) => decodeURIComponent(m[1]));
   check('delivered timelines point only at the delivered copies', urls.length > 0 && urls.every((u) => u.includes('TEST SHOOT - delivery')));
-  check('no leftover partial files', !files.some((f) => f.endsWith('.anysync-part')));
+  check('no leftover partial files', !files.some((f) => /anysync-part/.test(f)));
   const dl2 = await E.deliver(synced, { media: 'proxies', destination: fakeBox, proxies: map }).promise;
   check('delivering again skips what is already there', dl2.copied === 0 && dl2.skipped === dl.copied);
+  // pause: nothing is copied while paused, and a copy in progress stops mid-file
+  const box2 = path.join(outDir, 'Dropbox2');
+  fs.rmSync(box2, { recursive: true, force: true }); fs.mkdirSync(box2);
+  const dlSeen = { stills: 0, named: false };
+  const dj = E.deliver(synced, { media: 'proxies', destination: box2, proxies: map }, (ev) => {
+    if (ev.type === "still") dlSeen.stills++;
+    if (ev.type === 'progress' && ev.current && ev.current.name) dlSeen.named = true;
+  });
+  const dPaused = await dj.pause();
+  await sleep(700);
+  const whilePaused = fs.readdirSync(box2, { recursive: true }).map(String).filter((f) => /\.(mp4|wav)$/i.test(f)).length;
+  await dj.resume();
+  const djs = await dj.promise;
+  check('Pause holds a delivery and Resume completes it', dPaused && whilePaused === 0 && djs.copied === dl.copied && !djs.failed.length, `${whilePaused} files while paused, ${djs.copied} copied`);
+  check('delivery progress names the file being copied', dlSeen.named);
+  const bigA = path.join(outDir, 'big-a.bin'), bigB = path.join(outDir, 'big-b.bin');
+  fs.writeFileSync(bigA, Buffer.alloc(96 * 1024 * 1024, 7));
+  const g = new jobsLib.Gate();
+  let moved = 0;
+  const cp = jobsLib.copyStream(bigA, bigB, (n) => { moved += n; if (moved === n) g.pause(); }, g, () => false);
+  await sleep(600);
+  const heldAt = moved;
+  await sleep(600);
+  const held = moved === heldAt && moved < 96 * 1024 * 1024;
+  await g.resume();
+  await cp;
+  check('a copy in progress pauses mid-file and resumes to the full size', held && fs.statSync(bigB).size === 96 * 1024 * 1024, `held at ${(heldAt / 1048576).toFixed(0)} MB`);
+  fs.rmSync(bigA); fs.rmSync(bigB);
   const tooBig = E.planDelivery(synced, { media: 'full', destination: fakeBox, proxies: map });
   check('delivery plan reports size and free space', tooBig.totalBytes > 0 && tooBig.freeBytes > 0);
 
@@ -177,7 +307,20 @@ function check(name, ok, detail) {
   const short = { ...timelines, sequences: [{ ...tight, items: tight.items.filter((it) => it.startF < 25 * 45).map((it) => ({ ...it, durF: Math.min(it.durF, 25 * 45 - it.startF) })) }] };
   const parts = stretches(short.sequences[0]);
   const reviewOut = path.join(outDir, 'review.mp4');
-  const rv = await renderReview(short, { sequence: 'tight', size: '540', out: reviewOut, proxies: map }, () => {}).promise;
+  const rs = { last: 0, still: false, eta: false, position: null };
+  const rj = renderReview(short, { sequence: 'tight', size: '540', out: reviewOut, proxies: map }, (ev) => {
+    if (ev.type === 'still') rs.still = true;
+    if (ev.type === 'progress' && !ev.joining) { rs.last = ev.fraction; rs.position = ev.position; if (ev.etaSeconds > 0) rs.eta = true; }
+  });
+  await until(() => rs.last > 0.1);
+  const rPaused = await rj.pause();
+  await sleep(400);
+  const rFrozen = rs.last;
+  await sleep(1500);
+  check('Pause freezes a review render', rPaused && rs.last === rFrozen && rFrozen < 1, `at ${(rFrozen * 100).toFixed(0)}%`);
+  await rj.resume();
+  const rv = await rj.promise;
+  check('review progress carries a position, time left and a live still', /^\d\d:\d\d:\d\d:\d\d$/.test(rs.position || '') && rs.still, `${rs.position}, still ${rs.still}, eta ${rs.eta}`);
   const rinfo = probe(reviewOut);
   const rvv = rinfo.streams.find((x) => x.codec_type === 'video');
   const wantFrames = parts.reduce((a, q) => a + q.durF, 0);

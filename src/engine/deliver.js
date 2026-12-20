@@ -11,6 +11,7 @@ const { buildReport, reportCsv, reportText } = require('./report');
 const { exportXmeml } = require('./export-xmeml');
 const { exportFcpxml } = require('./export-fcpxml');
 const { freeBytes } = require('./cloud');
+const { removeQuietly, copyStream, moveFile, cleanLeftovers, Gate, Meter, grabStill } = require('./jobs');
 
 const safe = (s) => String(s).replace(/[\\/:*?"<>|]+/g, '_').trim() || 'AnySync';
 
@@ -71,29 +72,22 @@ function planDelivery(synced, options) {
   return { root, files, timelinePath, totalBytes: total, alreadyBytes: already, freeBytes: free, warnings, media };
 }
 
-function copyFile(from, to, onBytes, isCancelled) {
-  return new Promise((resolve, reject) => {
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    const tmp = to + '.anysync-part';
-    const rs = fs.createReadStream(from, { highWaterMark: 4 * 1024 * 1024 });
-    const ws = fs.createWriteStream(tmp);
-    rs.on('data', (chunk) => {
-      if (isCancelled()) { rs.destroy(); ws.destroy(); fs.rmSync(tmp, { force: true }); reject(new Error('cancelled')); return; }
-      onBytes(chunk.length);
-    });
-    rs.on('error', (e) => { ws.destroy(); fs.rmSync(tmp, { force: true }); reject(e); });
-    ws.on('error', (e) => { rs.destroy(); fs.rmSync(tmp, { force: true }); reject(e); });
-    ws.on('finish', () => {
-      if (isCancelled()) { fs.rmSync(tmp, { force: true }); return reject(new Error('cancelled')); }
-      try {
-        fs.renameSync(tmp, to);
-        const st = fs.statSync(from);
-        fs.utimesSync(to, st.atime, st.mtime);
-        resolve();
-      } catch (e) { reject(e); }
-    });
-    rs.pipe(ws);
-  });
+let partCounter = 0;
+/**
+ * Copies one file under a scratch name ("~name.tmp", which sync apps leave alone)
+ * and renames it when complete, so the client never sees a half-copied file.
+ */
+async function copyFile(from, to, onBytes, isCancelled, gate) {
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  const tmp = path.join(path.dirname(to), `~${path.basename(to)}.${process.pid}-${++partCounter}.anysync-part.tmp`);
+  try {
+    await copyStream(from, tmp, onBytes, gate, isCancelled);
+    await moveFile(tmp, to, { gate, isCancelled });
+    try { const st = fs.statSync(from); fs.utimesSync(to, st.atime, st.mtime); } catch (_) { /* dates are a nicety */ }
+  } catch (e) {
+    removeQuietly(tmp);
+    throw e;
+  }
 }
 
 /** Copies the timeline's clips to their delivered paths, swapping in proxy sizes where needed. */
@@ -158,13 +152,19 @@ function readMe(name, plan, report, sequences) {
 
 /**
  * Copies the delivery. Files already copied are skipped, so running it again after a
- * stop or a dropped drive carries on where it left off. Returns { promise, cancel }.
+ * stop or a dropped drive carries on where it left off. Returns { promise, cancel, pause, resume }.
  */
-function deliver(synced, options, onEvent = () => {}) {
+function deliver(synced, options, onEventRaw = () => {}) {
   let cancelled = false;
+  const gate = new Gate();
+  const onEvent = (ev) => { try { onEventRaw(ev); } catch (_) { /* a listener must never stop the job */ } };
   const promise = (async () => {
     const t0 = Date.now();
     const plan = planDelivery(synced, options);
+    for (const d of new Set(plan.files.map((f) => path.dirname(f.to)))) cleanLeftovers(d, /\.anysync-part(\.tmp)?$/i);
+    const meter = new Meter(Math.max(1, plan.totalBytes - plan.alreadyBytes));
+    let fresh = 0;          // bytes copied in this run (files already there do not count towards the speed)
+    let currentFile = null; // { name, bytes, done }
     const name = synced.timelines.projectName;
     onEvent({ type: 'start', root: plan.root, files: plan.files.length, totalBytes: plan.totalBytes, alreadyBytes: plan.alreadyBytes, warnings: plan.warnings });
     if (plan.warnings.some((w) => w.startsWith('Not enough space'))) throw new Error(plan.warnings.find((w) => w.startsWith('Not enough space')));
@@ -176,21 +176,33 @@ function deliver(synced, options, onEvent = () => {}) {
       const now = Date.now();
       if (!force && now - lastReport < 250) return;
       lastReport = now;
-      onEvent({ type: 'progress', bytes: done, totalBytes: plan.totalBytes, fraction: plan.totalBytes ? done / plan.totalBytes : 1, copied, skipped, files: plan.files.length });
+      const m = meter.update(fresh, gate.activeMs(t0));
+      onEvent({ type: 'progress', bytes: done, totalBytes: plan.totalBytes, fraction: plan.totalBytes ? done / plan.totalBytes : 1, copied, skipped, files: plan.files.length,
+        current: currentFile ? { name: currentFile.name, fraction: currentFile.bytes ? Math.min(1, currentFile.done / currentFile.bytes) : 1 } : null,
+        bytesPerSecond: m.rate, etaSeconds: m.etaSeconds, paused: gate.paused });
     };
     for (const f of plan.files) {
+      await gate.wait();
       if (cancelled) break;
       let existing = -1;
       try { existing = fs.statSync(f.to).size; } catch (_) { /* not there yet */ }
       if (existing === f.bytes) { done += f.bytes; skipped++; tick(); continue; }
       onEvent({ type: 'file', name: path.basename(f.to), role: f.role });
+      currentFile = { name: path.basename(f.to), bytes: f.bytes, done: 0 };
+      if (f.role !== 'audio' && options.stills !== false) {
+        const label = currentFile.name;
+        grabStill((options.proxies && options.proxies[f.clip]) || f.from, 1).then((data) => { if (data && currentFile && currentFile.name === label) onEvent({ type: 'still', data, name: label }); });
+      }
+      const before = done;
       try {
-        await copyFile(f.from, f.to, (n) => { done += n; tick(); }, () => cancelled);
+        await copyFile(f.from, f.to, (n) => { done += n; fresh += n; currentFile.done += n; tick(); }, () => cancelled, gate);
         copied++;
       } catch (e) {
         if (cancelled) break;
+        fresh -= done - before; done = before;   // a failed file does not count as delivered
         failed.push({ file: f.from, error: e.message });
       }
+      currentFile = null;
       tick(true);
     }
     if (!cancelled) {
@@ -210,7 +222,12 @@ function deliver(synced, options, onEvent = () => {}) {
     onEvent({ type: 'done', summary });
     return summary;
   })();
-  return { promise, cancel: () => { cancelled = true; } };
+  return {
+    promise,
+    cancel: () => { cancelled = true; gate.release(); },
+    pause: async () => { const ok = await gate.pause(); if (ok) onEvent({ type: 'paused' }); return ok; },
+    resume: async () => { const ok = await gate.resume(); if (ok) onEvent({ type: 'resumed' }); return ok; },
+  };
 }
 
 module.exports = { planDelivery, deliver, gb };

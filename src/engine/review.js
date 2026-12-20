@@ -14,6 +14,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { tools } = require('./tools');
+const { workRoot, removeQuietly, cleanLeftovers, moveFile, Gate, Meter, stillOutput, stillWatcher } = require('./jobs');
 
 const SIZES = { '720': [1280, 720], '540': [960, 540], '1080': [1920, 1080] };
 
@@ -72,12 +73,13 @@ function stretches(seq) {
   return merged;
 }
 
-function run(args, onTime, isCancelled) {
+function run(args, onTime, isCancelled, gate) {
   return new Promise((resolve, reject) => {
     const proc = spawn(tools().ffmpeg, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    if (gate) gate.track(proc);
     let err = '';
     let buf = '';
-    const timer = setInterval(() => { if (isCancelled()) proc.kill(); }, 200);
+    const timer = setInterval(() => { if (isCancelled()) { try { proc.kill('SIGKILL'); } catch (_) { /* already gone */ } } }, 200);
     proc.stdout.on('data', (d) => {
       buf += d;
       let i;
@@ -101,10 +103,14 @@ function run(args, onTime, isCancelled) {
 /**
  * Renders one sequence of the timelines to an .mp4.
  * options: { sequence: 'tight'|'full', size: '720'|'540'|'1080', proxies: {orig: proxy}, out }
- * Returns { promise, cancel }.
+ * Returns { promise, cancel, pause, resume }.
  */
-function renderReview(timelines, options, onEvent = () => {}) {
+function renderReview(timelines, options, onEventRaw = () => {}) {
   let cancelled = false;
+  const gate = new Gate();
+  const onEvent = (ev) => { try { onEventRaw(ev); } catch (_) { /* a listener must never stop the job */ } };
+  let work = null;
+  let stills = null;
   const promise = (async () => {
     const t0 = Date.now();
     const seq = timelines.sequences.find((s) => s.key === (options.sequence || 'tight')) || timelines.sequences[0];
@@ -154,17 +160,32 @@ function renderReview(timelines, options, onEvent = () => {}) {
 
     const parts = stretches(seq);
     const totalF = parts.reduce((s, p) => s + p.durF, 0);
-    const work = fs.mkdtempSync(path.join(os.tmpdir(), 'anysync-review-'));
+    const root = path.join(workRoot(), 'review-work');
+    fs.mkdirSync(root, { recursive: true });
+    cleanLeftovers(root, null, 6 * 60 * 60 * 1000);
+    work = fs.mkdtempSync(path.join(root, 'r-'));
+    const stillDir = path.join(work, 'stills');
+    fs.mkdirSync(stillDir, { recursive: true });
+    stills = stillWatcher(stillDir, (st) => onEvent({ type: 'still', data: st.data, name: st.label }));
     onEvent({ type: 'start', stretches: parts.length, seconds: totalF / fps, sequence: seq.name });
     let doneF = 0;
+    let doneParts = 0;
     const live = new Map();
-    const report = () => {
+    const meter = new Meter(totalF);
+    let lastReport = 0;
+    const report = (force) => {
+      const now = Date.now();
+      if (!force && now - lastReport < 250) return;
+      lastReport = now;
       let partial = 0;
       for (const v of live.values()) partial += v;
-      onEvent({ type: 'progress', fraction: Math.min(1, (doneF + partial) / totalF) });
+      const d = doneF + partial;
+      const m = meter.update(d, gate.activeMs(t0));
+      onEvent({ type: 'progress', fraction: Math.min(1, d / totalF), position: tcString(Math.min(totalF, Math.round(d)), fps), length: tcString(totalF, fps),
+        piece: Math.min(parts.length, doneParts + live.size), pieces: parts.length, speed: m.rate ? m.rate / fps : null, etaSeconds: m.etaSeconds, paused: gate.paused });
     };
 
-    async function renderPart(p, idx) {
+    async function renderPart(p, idx, withStill = true) {
       const out = path.join(work, `part${String(idx).padStart(5, '0')}.mkv`);
       const dur = p.durF / fps;
       const args = ['-v', 'error', '-nostdin', '-y', '-progress', 'pipe:1', '-nostats'];
@@ -200,7 +221,11 @@ function renderReview(timelines, options, onEvent = () => {}) {
       });
       const assFile = path.join(work, `t${idx}.ass`);
       fs.writeFileSync(assFile, overlayAss(p, labels, positions));
-      filters.push(`[grid]ass=filename='${filterPath(assFile)}':fontsdir='${filterPath(path.dirname(fontPath()))}',format=yuv420p[v]`);
+      const stillName = `s${idx}`;
+      const so = stillOutput(stillDir, stillName, 1);
+      const subs = `[grid]ass=filename='${filterPath(assFile)}':fontsdir='${filterPath(path.dirname(fontPath()))}',format=yuv420p`;
+      if (withStill) filters.push(`${subs},split[v][vs]`, `[vs]${so.filter}[still]`);
+      else filters.push(`${subs}[v]`);
 
       // sound: every recorder playing here, else the first camera with sound
       let sounds = p.active.filter((it) => recorderIds.has(it.deviceId) && it.clip.hasAudio);
@@ -223,11 +248,22 @@ function renderReview(timelines, options, onEvent = () => {}) {
       args.push('-filter_complex', filters.join(';'), '-map', '[v]', '-map', '[aout]',
         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-g', String(Math.round(fps) * 2), '-frames:v', String(p.durF),
         '-c:a', 'pcm_s16le', '-ar', '48000', out);
+      if (withStill) args.push('-map', '[still]', ...so.args);
       live.set(idx, 0);
-      await run(args, (t) => { live.set(idx, Math.min(p.durF, t * fps)); report(); }, () => cancelled);
-      live.delete(idx);
+      if (withStill) stills.add(stillName, tcString(p.startF, fps));
+      try {
+        await run(args, (t) => { live.set(idx, Math.min(p.durF, t * fps)); report(); }, () => cancelled, gate);
+      } catch (e) {
+        // the still preview must never cost the render: try this piece once more without it
+        if (withStill && !cancelled) { live.delete(idx); stills.remove(stillName); return renderPart(p, idx, false); }
+        throw e;
+      } finally {
+        live.delete(idx);
+        if (withStill) stills.remove(stillName);
+      }
       doneF += p.durF;
-      report();
+      doneParts++;
+      report(true);
       return out;
     }
 
@@ -236,25 +272,35 @@ function renderReview(timelines, options, onEvent = () => {}) {
     const workers = Math.max(1, Math.min(3, os.cpus().length - 1));
     await Promise.all(Array.from({ length: Math.min(workers, parts.length) }, async () => {
       while (!cancelled && next < parts.length) {
+        await gate.wait();
+        if (cancelled) break;
         const i = next++;
         outputs[i] = await renderPart(parts[i], i);
       }
     }));
     if (cancelled) throw new Error('cancelled');
 
-    onEvent({ type: 'progress', fraction: 1, joining: true });
+    stills.stop();
+    onEvent({ type: 'progress', fraction: 1, joining: true, paused: gate.paused });
     const list = path.join(work, 'list.txt');
     fs.writeFileSync(list, outputs.map((o) => `file '${o.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n'));
-    fs.mkdirSync(path.dirname(options.out), { recursive: true });
+    // joined on the local disk first, so a sync app never sees a half-written video
+    const joined = path.join(work, 'joined.mp4');
     await run(['-v', 'error', '-nostdin', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k',
-      '-metadata', `title=${seq.name}`, '-movflags', '+faststart', options.out], null, () => cancelled);
-    fs.rmSync(work, { recursive: true, force: true });
+      '-metadata', `title=${seq.name}`, '-movflags', '+faststart', '-f', 'mp4', joined], null, () => cancelled, gate);
+    await moveFile(joined, options.out, { gate, isCancelled: () => cancelled });
+    removeQuietly(work);
     const summary = { out: options.out, sequence: seq.name, seconds: totalF / fps, stretches: parts.length, ms: Date.now() - t0, size: `${W}x${H}` };
     onEvent({ type: 'done', summary });
     return summary;
   })();
-  promise.catch(() => {});
-  return { promise, cancel: () => { cancelled = true; } };
+  promise.catch(() => { if (stills) stills.stop(); if (work) removeQuietly(work); });
+  return {
+    promise,
+    cancel: () => { cancelled = true; gate.release(); },
+    pause: async () => { const ok = await gate.pause(); if (ok) onEvent({ type: 'paused' }); return ok; },
+    resume: async () => { const ok = await gate.resume(); if (ok) onEvent({ type: 'resumed' }); return ok; },
+  };
 }
 
 module.exports = { renderReview, stretches, SIZES };

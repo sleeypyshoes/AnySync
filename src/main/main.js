@@ -1,5 +1,6 @@
 'use strict';
 const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
 const engine = require('../engine');
@@ -31,7 +32,18 @@ app.whenReady().then(() => {
 app.on('before-quit', () => { if (proxyJob) proxyJob.cancel(); if (deliverJob) deliverJob.cancel(); if (reviewJob) reviewJob.cancel(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
-const send = (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); };
+const send = (channel, payload) => { try { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); } catch (_) { /* window is closing */ } };
+
+// A problem in a background job must never take the whole app down: note it in the
+// log, tell the user in the window and carry on.
+function logProblem(kind, err) {
+  const text = err && err.stack ? err.stack : String(err);
+  try { fs.appendFileSync(path.join(app.getPath('userData'), 'anysync.log'), `[${new Date().toISOString()}] ${kind}: ${text}\n`); } catch (_) { /* no log, no problem */ }
+  send('app-problem', { message: String(err && err.message ? err.message : err).slice(0, 300) });
+}
+process.on('uncaughtException', (err) => logProblem('uncaught exception', err));
+process.on('unhandledRejection', (err) => logProblem('unhandled rejection', err));
+ipcMain.handle('open-log', () => shell.showItemInFolder(path.join(app.getPath('userData'), 'anysync.log')));
 
 ipcMain.handle('version', () => app.getVersion());
 
@@ -108,6 +120,7 @@ ipcMain.handle('deliver-start', (_e, options) => {
   return true;
 });
 ipcMain.handle('deliver-cancel', () => { if (deliverJob) deliverJob.cancel(); return true; });
+ipcMain.handle('deliver-pause', (_e, paused) => (deliverJob ? (paused ? deliverJob.pause() : deliverJob.resume()) : false));
 ipcMain.handle('open-path', (_e, p) => shell.openPath(p));
 
 // ---------- review video (low-res render with burned-in timecode and clip names)
@@ -125,25 +138,31 @@ ipcMain.handle('review-start', (_e, opts) => {
   return out;
 });
 ipcMain.handle('review-cancel', () => { if (reviewJob) reviewJob.cancel(); return true; });
+ipcMain.handle('review-pause', (_e, paused) => (reviewJob ? (paused ? reviewJob.pause() : reviewJob.resume()) : false));
 
-ipcMain.handle('pick-proxy-folder', async () => {
-  const r = await dialog.showOpenDialog(win, { title: 'Where should proxies go?', properties: ['openDirectory', 'createDirectory'] });
+ipcMain.handle('pick-proxy-folder', async (_e, title) => {
+  const r = await dialog.showOpenDialog(win, { title: title || 'Where should proxies go?', properties: ['openDirectory', 'createDirectory'] });
   return r.canceled ? null : r.filePaths[0];
 });
 
 // Proxies run in the background while you arrange tracks and sync. Starting again
 // replaces the current run; finished proxies are kept and reused.
-ipcMain.handle('proxies-start', (_e, clips, settings) => {
-  if (proxyJob) proxyJob.cancel();
+ipcMain.handle('proxies-start', async (_e, clips, settings) => {
+  if (proxyJob) {
+    const old = proxyJob;
+    old.cancel();
+    await old.promise.catch(() => {});   // let it let go of its files before the next run starts
+  }
   const job = engine.makeProxies(clips, settings, (ev) => {
     if (ev.type === 'clip' && ev.result.proxy) proxyMap[ev.result.path] = ev.result.proxy;
     if (proxyJob === job) send('proxy-event', ev);
   });
   proxyJob = job;
-  job.promise.catch((e) => send('proxy-event', { type: 'error', message: e.message })).finally(() => { if (proxyJob === job) proxyJob = null; });
+  job.promise.catch((e) => { if (proxyJob === job) send('proxy-event', { type: 'error', message: e.message }); }).finally(() => { if (proxyJob === job) proxyJob = null; });
   return true;
 });
 
 ipcMain.handle('proxies-cancel', () => { if (proxyJob) proxyJob.cancel(); return true; });
+ipcMain.handle('proxies-pause', (_e, paused) => (proxyJob ? (paused ? proxyJob.pause() : proxyJob.resume()) : false));
 
 ipcMain.handle('show-in-folder', (_e, file) => shell.showItemInFolder(file));
