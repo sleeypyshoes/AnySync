@@ -53,7 +53,11 @@ app.whenReady().then(async () => {
     console.log('proxy playback in app:', JSON.stringify(play));
     if (!play.ok || !/Proxies ready: 13 made/.test(proxyText)) errors.push('proxy check failed');
     nextDir = out;
-    await js(`document.querySelector('#btnExport').click(); document.querySelector('#btnExportGo').click()`); await sleep(1500); await shot('5-export');
+    await js(`document.querySelector('#btnExport').click(); document.querySelector('#fmtReview').checked = true; document.querySelector('#fmtReviewSize').value = '540'; document.querySelector('#btnExportGo').click()`); await sleep(1500); await shot('5-export');
+    for (let i = 0; i < 400; i++) { await sleep(500); if (await js(`/ready|stopped/.test(document.querySelector('#reviewText').textContent)`)) break; }
+    const rText = await js(`document.querySelector('#reviewText').textContent`);
+    console.log('review bar:', rText);
+    if (!/Review video ready/.test(rText)) errors.push('review video failed');
     // deliver to a (fake) Dropbox folder found through the Dropbox app's settings file
     await js(`document.querySelector('#btnExportClose').click(); document.querySelector('#btnDeliver').click()`); await sleep(1500);
     await shot('7-deliver');
@@ -66,7 +70,7 @@ app.whenReady().then(async () => {
     await shot('8-delivered');
     if (!/Delivery ready to Dropbox/.test(dText)) errors.push('delivery failed');
     const status = await js(`document.querySelector('#statusLine').textContent`);
-    const files = fs.readdirSync(out).filter((f) => !f.endsWith('.png') && f !== 'proxies');
+    const files = fs.readdirSync(out).filter((f) => !f.endsWith('.png') && f !== 'proxies' && !f.endsWith('.mp4'));
     console.log(JSON.stringify({ status, files, errors }, null, 1));
     app.exit(errors.length || files.length !== 4 ? 1 : 0);
   } catch (e) { console.error(e, errors); app.exit(1); }

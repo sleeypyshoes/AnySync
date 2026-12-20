@@ -20,6 +20,8 @@ const state = {
   proxy: null,        // { running, fraction, done, total, encoder, hardware, summary }
   proxyStatus: new Map(), // original path -> { status, proxy, error }
   delivery: null,     // { running, fraction, summary, root }
+  review: null,       // { running, fraction, out, summary }
+  pendingReview: null, // review to render once a delivery finishes
   cloud: [],
   deliverDest: null,  // chosen destination folder
 };
@@ -200,12 +202,13 @@ async function runSync() {
 
 async function runExport() {
   const formats = { premiere: $('#fmtPremiere').checked, finalcut: $('#fmtFinalCut').checked, report: $('#fmtReport').checked };
-  if (!formats.premiere && !formats.finalcut && !formats.report) { toast('Tick at least one thing to export.'); return; }
+  if (!formats.premiere && !formats.finalcut && !formats.report && !$('#fmtReview').checked) { toast('Tick at least one thing to export.'); return; }
   const dir = await api.pickOutDir(state.lastOutDir || state.root);
   if (!dir) return;
   const res = await guard(() => api.exportAll(dir, formats));
   if (!res) return;
   state.lastOutDir = dir;
+  if ($('#fmtReview').checked) startReview(dir, $('#fmtReviewSeq').value, $('#fmtReviewSize').value);
   const box = $('#exportResult');
   box.innerHTML = `<div>Wrote ${res.files.length} file${res.files.length > 1 ? 's' : ''} in ${res.ms} ms:</div>` +
     res.files.map((f) => `<div><a data-file="${esc(f)}">${esc(f.split(/[\\/]/).pop())}</a></div>`).join('');
@@ -346,6 +349,7 @@ async function startDelivery() {
   const opts = deliveryOptions();
   if (!opts.destination) { toast('Choose where to upload to.'); return; }
   $('#deliverPanel').classList.add('hidden');
+  state.pendingReview = $('#dlReview').checked ? { sequence: $('#dlReviewSeq').value, size: $('#dlReviewSize').value } : null;
   state.delivery = { running: true, fraction: 0, summary: null, root: null, service: (state.cloud.find((c) => c.path === opts.destination) || {}).service || null };
   renderDeliverBar();
   await guard(() => api.startDelivery(opts));
@@ -359,6 +363,7 @@ api.onDeliverEvent((ev) => {
     d.running = false; d.summary = ev.summary; d.fraction = 1;
     if (ev.summary.failed.length) toast(`${ev.summary.failed.length} file${ev.summary.failed.length > 1 ? 's' : ''} could not be copied: ${ev.summary.failed[0].error}`);
     else if (!ev.summary.cancelled) toast(shareHint(d.service), true);
+    if (!ev.summary.cancelled && state.pendingReview) { startReview(ev.summary.root, state.pendingReview.sequence, state.pendingReview.size); state.pendingReview = null; }
   } else if (ev.type === 'error') { d.running = false; d.error = ev.message; toast('Delivery stopped: ' + ev.message); }
   renderDeliverBar();
 });
@@ -384,6 +389,36 @@ function renderDeliverBar() {
     $('#deliverText').textContent = s.cancelled ? `Delivery stopped after ${gb(s.bytes)}. Deliver again to carry on where it left off.`
       : `Delivery ready${where}: ${s.copied} copied, ${s.skipped} already there${s.failed.length ? `, ${s.failed.length} failed` : ''} · ${took(s.ms)}${d.service ? ` · ${d.service} is uploading it` : ''}`;
   } else if (d.error) $('#deliverText').textContent = 'Delivery stopped: ' + d.error;
+}
+
+// ---------- review video
+async function startReview(dir, sequence, size) {
+  state.review = { running: true, fraction: 0, out: null, summary: null };
+  renderReviewBar();
+  const out = await guard(() => api.startReview({ dir, sequence, size }));
+  if (out) state.review.out = out; else state.review = null;
+  renderReviewBar();
+}
+api.onReviewEvent((ev) => {
+  const r = state.review || (state.review = { running: true, fraction: 0 });
+  if (ev.type === 'start') { r.seconds = ev.seconds; r.sequence = ev.sequence; }
+  else if (ev.type === 'progress') { r.fraction = ev.fraction; r.joining = !!ev.joining; }
+  else if (ev.type === 'done') { r.running = false; r.summary = ev.summary; r.out = ev.summary.out; r.fraction = 1; }
+  else if (ev.type === 'error') { r.running = false; r.error = ev.message; if (ev.message !== 'cancelled') toast('Review video stopped: ' + ev.message); }
+  renderReviewBar();
+});
+function renderReviewBar() {
+  const r = state.review;
+  const bar = $('#reviewBar');
+  if (!r) { bar.classList.add('hidden'); return; }
+  bar.classList.remove('hidden');
+  bar.classList.toggle('done', !r.running);
+  $('#reviewFill').style.width = `${Math.round((r.fraction || 0) * 100)}%`;
+  $('#btnReviewCancel').textContent = r.running ? 'Stop' : 'Hide';
+  $('#btnReviewOpen').classList.toggle('hidden', r.running || !r.summary);
+  if (r.running) $('#reviewText').textContent = r.joining ? 'Review video: joining the pieces' : `Rendering review video${r.sequence ? ' of ' + r.sequence : ''}: ${Math.round((r.fraction || 0) * 100)}%`;
+  else if (r.summary) $('#reviewText').textContent = `Review video ready: ${r.summary.out.split(/[\\/]/).pop()} · ${dur(r.summary.seconds)} long · rendered in ${took(r.summary.ms)}`;
+  else $('#reviewText').textContent = r.error === 'cancelled' ? 'Review video stopped.' : `Review video stopped: ${r.error || ''}`;
 }
 
 // ---------- rendering
@@ -615,6 +650,11 @@ $('#btnDeliverCancel').addEventListener('click', () => {
   if (state.delivery && state.delivery.running) api.cancelDelivery();
   else { state.delivery = null; renderDeliverBar(); }
 });
+$('#btnReviewCancel').addEventListener('click', () => {
+  if (state.review && state.review.running) api.cancelReview();
+  else { state.review = null; renderReviewBar(); }
+});
+$('#btnReviewOpen').addEventListener('click', () => { if (state.review && state.review.out) api.openPath(state.review.out); });
 $('#btnDeliverOpen').addEventListener('click', () => { if (state.delivery && state.delivery.root) api.openPath(state.delivery.root); });
 $('#btnProxyClose').addEventListener('click', () => { readProxyPanel(); $('#proxyPanel').classList.add('hidden'); });
 $('#btnProxyGo').addEventListener('click', () => { readProxyPanel(); $('#proxyPanel').classList.add('hidden'); startProxies(); });

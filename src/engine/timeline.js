@@ -98,7 +98,7 @@ function buildTimelines(result, projectName) {
       cursor += segF;
     }
     trimOverlaps(items);
-    sequences.unshift({ key: 'tight', name: `${projectName} - Tight`, startTod: 3600, items });
+    sequences.unshift({ key: 'tight', name: `${projectName} - Tight`, startTod: 0, items });
   }
 
   // ---- Slow Motion and Unsynced: end to end, in the order they were shot

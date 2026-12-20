@@ -144,3 +144,6 @@ select { background: var(--bg); color: var(--text); border: 1px solid var(--line
 .plan { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-height: 40px; }
 .plan .warn { color: var(--orange); }
 .dest-path { color: var(--muted); font-size: 11px; margin-left: 22px; word-break: break-all; }
+
+.review-opts { margin: -4px 0 8px 24px; }
+.review-opts select { margin: 4px 6px 0 0; padding: 3px 6px; font-size: 12px; }

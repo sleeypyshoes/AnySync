@@ -12,6 +12,7 @@ const { buildReport, reportCsv, reportText } = require('./report');
 const proxy = require('./proxy');
 const { deliver, planDelivery } = require('./deliver');
 const { findCloudFolders } = require('./cloud');
+const { renderReview } = require('./review');
 
 /** Syncs and returns { result, report, timelines }. */
 async function sync(project, options) {
@@ -42,4 +43,4 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   return { files: written, ms: Date.now() - t0 };
 }
 
-module.exports = { deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };
+module.exports = { renderReview, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };

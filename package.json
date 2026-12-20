@@ -1,7 +1,7 @@
 {
   "name": "anysync",
   "productName": "AnySync",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Free, open-source multicam sync for Premiere Pro, DaVinci Resolve and Final Cut Pro",
   "main": "src/main/main.js",
   "license": "MIT",
@@ -27,7 +27,8 @@
     "productName": "AnySync",
     "asarUnpack": [
       "node_modules/ffmpeg-static/**",
-      "node_modules/ffprobe-static/**"
+      "node_modules/ffprobe-static/**",
+      "src/assets/**"
     ],
     "directories": {
       "output": "dist"

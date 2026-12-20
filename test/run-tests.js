@@ -171,6 +171,20 @@ function check(name, ok, detail) {
   const tooBig = E.planDelivery(synced, { media: 'full', destination: fakeBox, proxies: map });
   check('delivery plan reports size and free space', tooBig.totalBytes > 0 && tooBig.freeBytes > 0);
 
+  // ---- review video: exact length, every frame, timecode overlay text present
+  const { renderReview, stretches } = require('../src/engine/review');
+  const tight = timelines.sequences.find((q) => q.key === 'tight');
+  const short = { ...timelines, sequences: [{ ...tight, items: tight.items.filter((it) => it.startF < 25 * 45).map((it) => ({ ...it, durF: Math.min(it.durF, 25 * 45 - it.startF) })) }] };
+  const parts = stretches(short.sequences[0]);
+  const reviewOut = path.join(outDir, 'review.mp4');
+  const rv = await renderReview(short, { sequence: 'tight', size: '540', out: reviewOut, proxies: map }, () => {}).promise;
+  const rinfo = probe(reviewOut);
+  const rvv = rinfo.streams.find((x) => x.codec_type === 'video');
+  const wantFrames = parts.reduce((a, q) => a + q.durF, 0);
+  check('review video has every frame of the timeline', Number(rvv.nb_frames) === wantFrames && rvv.width === 960, `${rvv.nb_frames} of ${wantFrames} frames, ${rvv.width}x${rvv.height}`);
+  check('review video has sound', rinfo.streams.some((x) => x.codec_type === 'audio'));
+  check('Tight timeline starts at 00:00:00:00 so notes match the review video', tight.startTod === 0);
+
   console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

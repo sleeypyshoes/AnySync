@@ -49,6 +49,13 @@ folder. AnySync finds your Google Drive, Dropbox and OneDrive folders, so their 
 apps upload it; share the folder link from there. Stopping and delivering again picks up
 where it left off.
 
+## Review video
+
+Tick "Review video" in Export or Deliver for a low-res .mp4 of the Tight or Full day
+timeline: every camera in a grid, each clip's name and its own timecode burned in, and a
+running timecode from 00:00:00:00 that matches the Tight sequence in the exported XML, so
+producers' notes line up with the edit.
+
 ## Run it from source
 
 ```

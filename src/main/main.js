@@ -28,7 +28,7 @@ app.whenReady().then(() => {
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
-app.on('before-quit', () => { if (proxyJob) proxyJob.cancel(); if (deliverJob) deliverJob.cancel(); });
+app.on('before-quit', () => { if (proxyJob) proxyJob.cancel(); if (deliverJob) deliverJob.cancel(); if (reviewJob) reviewJob.cancel(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 const send = (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); };
@@ -109,6 +109,22 @@ ipcMain.handle('deliver-start', (_e, options) => {
 });
 ipcMain.handle('deliver-cancel', () => { if (deliverJob) deliverJob.cancel(); return true; });
 ipcMain.handle('open-path', (_e, p) => shell.openPath(p));
+
+// ---------- review video (low-res render with burned-in timecode and clip names)
+let reviewJob = null;
+ipcMain.handle('review-start', (_e, opts) => {
+  if (!lastSynced) throw new Error('Sync first.');
+  if (reviewJob) reviewJob.cancel();
+  const name = String(lastSynced.timelines.projectName).replace(/[\\/:*?"<>|]+/g, '_').trim() || 'AnySync';
+  const label = opts.sequence === 'full' ? 'Full day' : 'Tight';
+  const out = path.join(opts.dir, `${name} - ${label} review.mp4`);
+  let job = null;
+  job = engine.renderReview(lastSynced.timelines, { ...opts, out, proxies: proxyMap }, (ev) => { if (!job || reviewJob === job) send('review-event', ev); });
+  reviewJob = job;
+  job.promise.catch((e) => { if (reviewJob === job) send('review-event', { type: 'error', message: e.message }); }).finally(() => { if (reviewJob === job) reviewJob = null; });
+  return out;
+});
+ipcMain.handle('review-cancel', () => { if (reviewJob) reviewJob.cancel(); return true; });
 
 ipcMain.handle('pick-proxy-folder', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Where should proxies go?', properties: ['openDirectory', 'createDirectory'] });
