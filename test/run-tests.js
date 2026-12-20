@@ -92,6 +92,14 @@ function check(name, ok, detail) {
   const assetIds = new Set(fall.filter((n) => n.name === 'asset').map((n) => n.attrs.id));
   check('fcpxml: four projects', fall.filter((n) => n.name === 'project').length === 4);
   check('fcpxml: every clip points at an asset', fall.filter((n) => n.name === 'asset-clip').every((n) => assetIds.has(n.attrs.ref)));
+  check('exports are named after the shoot', path.basename(out.files[0]) === synced.timelines.projectName + '.xml' && path.basename(out.files[1]) === synced.timelines.projectName + '.fcpxml', out.files.map((f) => path.basename(f)).join('|'));
+  {
+    const lib = path.join(syncsDir, 'TEST SHOOT.fcpbundle');
+    const withLib = parseXml(require('../src/engine/export-fcpxml').exportFcpxml(synced.timelines, result, { libraryPath: lib }));
+    const opt = [...walk(withLib)].find((n) => n.name === 'option' && n.attrs.key === 'library location');
+    const ev = [...walk(withLib)].find((n) => n.name === 'event');
+    check('fcpxml: Final Cut library and event named after the shoot', opt && opt.attrs.value === require('url').pathToFileURL(lib).href && withLib.children[0].children[0].name === 'import-options' && ev.attrs.name === synced.timelines.projectName, opt && opt.attrs.value);
+  }
 
   // ---- anchors: a clip the user lined up by hand is kept exactly there
   const tone = byName.get(truth.tone), lav = anchorClip;
@@ -274,8 +282,8 @@ function check(name, ok, detail) {
   const listing = (d) => fs.readdirSync(d, { recursive: true }).map(String);
   const files = listing(dlRoot);
   check('delivery copies proxies for the clips that have them, full files for the rest', fxClips.every((c) => files.includes(path.join('Media', 'CAM2_FX30', path.basename(map[c.path])))) && files.includes(path.join('Media', 'CAM1_A7IV', 'C20260824_0001.MP4')));
-  check('delivery includes sound, timelines, report and read-me', ['READ ME FIRST.txt', 'TEST SHOOT (Premiere - Resolve).xml', 'TEST SHOOT (Final Cut Pro).fcpxml', 'TEST SHOOT sync report.csv'].every((f) => files.includes(f)) && files.some((f) => f.startsWith(path.join('Audio', 'MIC1'))));
-  const dxml = fs.readFileSync(path.join(dlRoot, 'TEST SHOOT (Premiere - Resolve).xml'), 'utf8');
+  check('delivery includes sound, timelines, report and read-me', ['READ ME FIRST.txt', 'TEST SHOOT.xml', 'TEST SHOOT.fcpxml', 'TEST SHOOT sync report.csv'].every((f) => files.includes(f)) && files.some((f) => f.startsWith(path.join('Audio', 'MIC1'))));
+  const dxml = fs.readFileSync(path.join(dlRoot, 'TEST SHOOT.xml'), 'utf8');
   const urls = [...dxml.matchAll(/<pathurl>([^<]+)<\/pathurl>/g)].map((m) => decodeURIComponent(m[1]));
   check('delivered timelines point only at the delivered copies', urls.length > 0 && urls.every((u) => u.includes('TEST SHOOT - delivery')));
   check('no leftover partial files', !files.some((f) => /anysync-part/.test(f)));

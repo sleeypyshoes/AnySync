@@ -5,7 +5,7 @@
 const { esc, fileUrl } = require('./xml');
 const { rateInfo } = require('./timeline');
 
-function exportFcpxml(tl, result) {
+function exportFcpxml(tl, result, opts = {}) {
   const seqRate = tl.rate;
   // every time is a whole number of sequence frames, written as a fraction of a second
   const unit = seqRate.ntsc ? { num: 1001, den: seqRate.timebase * 1000 } : { num: 1, den: seqRate.timebase };
@@ -87,7 +87,10 @@ function exportFcpxml(tl, result) {
     (mics.length ? `      <collection-folder name="Audio">${kc(mics.map((t) => t.name))}</collection-folder>\n` : '') +
     `      <collection-folder name="Status">${kc(['Estimated', 'Slow Motion', 'Unsynced'])}</collection-folder>\n`;
 
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n<fcpxml version="1.10">\n  <resources>\n` +
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n<fcpxml version="1.10">\n` +
+    // Final Cut creates (or opens) this library and adds the event to it
+    (opts.libraryPath ? `  <import-options>\n    <option key="library location" value="${esc(require('url').pathToFileURL(opts.libraryPath).href)}"/>\n  </import-options>\n` : '') +
+    `  <resources>\n` +
     [...formats.values()].map((f) => '    ' + f.xml + '\n').join('') + assetXml +
     `  </resources>\n  <library>\n    <event name="${esc(tl.projectName)}">\n${browser}${folders}${projects}    </event>\n  </library>\n</fcpxml>\n`;
 }

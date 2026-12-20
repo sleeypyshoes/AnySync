@@ -67,8 +67,11 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   fs.mkdirSync(outDir, { recursive: true });
   const base = safeName(timelines.projectName);
   const plan = [];
-  if (formats.premiere) plan.push([path.join(outDir, `${base} (Premiere - Resolve).xml`), () => exportXmeml(timelines, result)]);
-  if (formats.finalcut) plan.push([path.join(outDir, `${base} (Final Cut Pro).fcpxml`), () => exportFcpxml(timelines, result)]);
+  if (formats.premiere) plan.push([path.join(outDir, `${base}.xml`), () => exportXmeml(timelines, result)]);
+  if (formats.finalcut) plan.push([path.join(outDir, `${base}.fcpxml`), () => exportFcpxml(timelines, result, {
+    // Only on a Mac: a library path written on Windows means nothing to Final Cut
+    libraryPath: formats.fcpLibrary !== false && process.platform === 'darwin' ? path.join(outDir, `${base}.fcpbundle`) : null,
+  })]);
   if (formats.report) {
     plan.push([path.join(outDir, 'Reports', `${base} sync report.csv`), () => reportCsv(report)]);
     plan.push([path.join(outDir, 'Reports', `${base} sync report.txt`), () => reportText(report, timelines.projectName)]);

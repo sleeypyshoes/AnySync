@@ -120,8 +120,8 @@ function readMe(name, plan, report, sequences) {
     L.push('  Originals/   the full camera files, for the final export');
   } else L.push(`  Media/       ${usesProxies ? 'small proxy copies of every camera clip, for editing' : 'the full camera files'}`);
   if (plan.files.some((f) => f.role === 'audio')) L.push('  Audio/       the separate sound recordings');
-  L.push(`  ${name} (Premiere - Resolve).xml   timelines for Premiere Pro and DaVinci Resolve`);
-  L.push(`  ${name} (Final Cut Pro).fcpxml     timelines for Final Cut Pro`);
+  L.push(`  ${name}.xml      timelines for Premiere Pro and DaVinci Resolve`);
+  L.push(`  ${name}.fcpxml   timelines for Final Cut Pro`);
   L.push(`  ${name} sync report.csv / .txt     how every clip was synced, with timecodes`, '');
   L.push('THE TIMELINES');
   for (const s of sequences) L.push(`  ${s.name.padEnd(Math.max(...sequences.map((x) => x.name.length)) + 2)}${s.items.length} clip${s.items.length === 1 ? "" : "s"}`);
@@ -212,8 +212,8 @@ function deliver(synced, options, onEventRaw = () => {}) {
       const report = buildReport(result, timelines.rate.fps);
       const base = safe(name);
       fs.mkdirSync(plan.root, { recursive: true });
-      fs.writeFileSync(path.join(plan.root, `${base} (Premiere - Resolve).xml`), exportXmeml(timelines, result));
-      fs.writeFileSync(path.join(plan.root, `${base} (Final Cut Pro).fcpxml`), exportFcpxml(timelines, result));
+      fs.writeFileSync(path.join(plan.root, `${base}.xml`), exportXmeml(timelines, result));
+      fs.writeFileSync(path.join(plan.root, `${base}.fcpxml`), exportFcpxml(timelines, result));
       fs.writeFileSync(path.join(plan.root, `${base} sync report.csv`), reportCsv(report));
       fs.writeFileSync(path.join(plan.root, `${base} sync report.txt`), reportText(report, name));
       fs.writeFileSync(path.join(plan.root, 'READ ME FIRST.txt'), readMe(name, plan, report, timelines.sequences));
