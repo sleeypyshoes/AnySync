@@ -28,7 +28,7 @@ app.whenReady().then(() => {
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
-app.on('before-quit', () => { if (proxyJob) proxyJob.cancel(); });
+app.on('before-quit', () => { if (proxyJob) proxyJob.cancel(); if (deliverJob) deliverJob.cancel(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 const send = (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); };
@@ -88,6 +88,27 @@ ipcMain.handle('export', (_e, outDir, formats) => {
 });
 
 ipcMain.handle('proxy-options', () => engine.proxyOptions);
+
+// ---------- delivery to a client (via a Google Drive / Dropbox / OneDrive folder, or anywhere)
+let deliverJob = null;
+ipcMain.handle('cloud-folders', () => engine.findCloudFolders());
+ipcMain.handle('deliver-plan', (_e, options) => {
+  if (!lastSynced) throw new Error('Sync first, then deliver.');
+  const plan = engine.planDelivery(lastSynced, { ...options, proxies: proxyMap });
+  const count = (role) => plan.files.filter((f) => f.role === role).length;
+  return { root: plan.root, files: plan.files.length, totalBytes: plan.totalBytes, alreadyBytes: plan.alreadyBytes, freeBytes: plan.freeBytes,
+    warnings: plan.warnings, proxies: count('proxy'), originals: count('original'), audio: count('audio') };
+});
+ipcMain.handle('deliver-start', (_e, options) => {
+  if (!lastSynced) throw new Error('Sync first, then deliver.');
+  if (deliverJob) throw new Error('A delivery is already running.');
+  const job = engine.deliver(lastSynced, { ...options, proxies: proxyMap }, (ev) => send('deliver-event', ev));
+  deliverJob = job;
+  job.promise.catch((e) => send('deliver-event', { type: 'error', message: e.message })).finally(() => { deliverJob = null; });
+  return true;
+});
+ipcMain.handle('deliver-cancel', () => { if (deliverJob) deliverJob.cancel(); return true; });
+ipcMain.handle('open-path', (_e, p) => shell.openPath(p));
 
 ipcMain.handle('pick-proxy-folder', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Where should proxies go?', properties: ['openDirectory', 'createDirectory'] });

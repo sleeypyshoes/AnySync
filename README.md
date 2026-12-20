@@ -41,6 +41,14 @@ Plus a sync report as `.csv` and `.txt`.
 
 Tick "Make proxies automatically" (on by default) and AnySync makes H.264 or H.265 proxies in the background while you arrange tracks and sync. They keep each clip's name, frame rate, timecode and audio channels. Final Cut links them from the export; in Resolve use Link Proxy Media; in Premiere use Proxy > Attach Proxies.
 
+## Delivering to a client
+
+Deliver puts the footage (proxies, full camera files or both), the sound, the synced
+timelines for Premiere, Resolve and Final Cut, the timecode report and a read-me in one
+folder. AnySync finds your Google Drive, Dropbox and OneDrive folders, so their desktop
+apps upload it; share the folder link from there. Stopping and delivering again picks up
+where it left off.
+
 ## Run it from source
 
 ```

@@ -19,6 +19,9 @@ const state = {
   lastOutDir: null,
   proxy: null,        // { running, fraction, done, total, encoder, hardware, summary }
   proxyStatus: new Map(), // original path -> { status, proxy, error }
+  delivery: null,     // { running, fraction, summary, root }
+  cloud: [],
+  deliverDest: null,  // chosen destination folder
 };
 const PROXY_DEFAULTS = { auto: true, resolution: '1080', codec: 'h264', quality: 'balanced', location: 'beside', folder: null, hardware: true };
 function loadProxySettings() {
@@ -291,6 +294,98 @@ function readProxyPanel() {
   saveProxySettings();
 }
 
+// ---------- delivery
+function gb(bytes) {
+  if (bytes == null) return '?';
+  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(0.1, bytes / 1e6).toFixed(1)} MB`;
+}
+function deliveryOptions() {
+  return {
+    media: ($$('input[name=dlMedia]').find((r) => r.checked) || {}).value || 'proxies',
+    audio: $('#dlAudio').checked,
+    destination: state.deliverDest,
+    folderName: $('#dlName').value.trim() || `${state.name || 'Shoot'} - delivery`,
+  };
+}
+function renderDestinations() {
+  const box = $('#dlDest');
+  const rows = state.cloud.map((c) => `<label class="check tight"><input type="radio" name="dlDest" value="${esc(c.path)}" ${state.deliverDest === c.path ? 'checked' : ''}> ${esc(c.label)}</label><div class="dest-path">${esc(c.path)}</div>`);
+  const custom = state.deliverDest && !state.cloud.some((c) => c.path === state.deliverDest) ? state.deliverDest : null;
+  rows.push(`<label class="check tight"><input type="radio" name="dlDest" value="__other" ${custom ? 'checked' : ''}> Another folder <button class="btn small" id="dlPick">Choose</button></label>${custom ? `<div class="dest-path">${esc(custom)}</div>` : ''}`);
+  if (!state.cloud.length) rows.unshift('<div class="muted small-text" style="margin-bottom:6px">No Google Drive, Dropbox or OneDrive folder was found. Install Google Drive for desktop or the Dropbox app and sign in, or pick any folder.</div>');
+  box.innerHTML = rows.join('');
+}
+let planTimer = null;
+async function refreshPlan() {
+  clearTimeout(planTimer);
+  planTimer = setTimeout(async () => {
+    const box = $('#dlPlan');
+    if (!state.deliverDest) { box.textContent = 'Choose where to upload to.'; $('#btnDeliverGo').disabled = true; return; }
+    const plan = await guard(() => api.planDelivery(deliveryOptions()));
+    if (!plan) return;
+    const parts = [];
+    if (plan.proxies) parts.push(`${plan.proxies} proxies`);
+    if (plan.originals) parts.push(`${plan.originals} full camera files`);
+    if (plan.audio) parts.push(`${plan.audio} sound files`);
+    box.innerHTML = `<div><b>${plan.files} files, ${gb(plan.totalBytes)}</b>: ${parts.join(', ')}, plus timelines, report and read-me.</div>` +
+      (plan.alreadyBytes ? `<div>${gb(plan.alreadyBytes)} is already there from an earlier delivery and will be skipped.</div>` : '') +
+      `<div>Goes to ${esc(plan.root)}${plan.freeBytes != null ? ` (${gb(plan.freeBytes)} free)` : ''}</div>` +
+      plan.warnings.map((w) => `<div class="warn">${esc(w)}</div>`).join('');
+    $('#btnDeliverGo').disabled = plan.warnings.some((w) => w.startsWith('Not enough space'));
+  }, 120);
+}
+async function openDeliverPanel() {
+  state.cloud = (await guard(() => api.cloudFolders())) || [];
+  if (!state.deliverDest && state.cloud.length) state.deliverDest = state.cloud[0].path;
+  if (!$('#dlName').value) $('#dlName').value = `${state.name || 'Shoot'} - delivery`;
+  renderDestinations();
+  $('#deliverPanel').classList.remove('hidden');
+  refreshPlan();
+}
+async function startDelivery() {
+  const opts = deliveryOptions();
+  if (!opts.destination) { toast('Choose where to upload to.'); return; }
+  $('#deliverPanel').classList.add('hidden');
+  state.delivery = { running: true, fraction: 0, summary: null, root: null, service: (state.cloud.find((c) => c.path === opts.destination) || {}).service || null };
+  renderDeliverBar();
+  await guard(() => api.startDelivery(opts));
+}
+api.onDeliverEvent((ev) => {
+  const d = state.delivery || (state.delivery = { running: true, fraction: 0 });
+  if (ev.type === 'start') { d.root = ev.root; d.totalBytes = ev.totalBytes; }
+  else if (ev.type === 'progress') { d.fraction = ev.fraction; d.bytes = ev.bytes; d.totalBytes = ev.totalBytes; }
+  else if (ev.type === 'file') d.current = ev.name;
+  else if (ev.type === 'done') {
+    d.running = false; d.summary = ev.summary; d.fraction = 1;
+    if (ev.summary.failed.length) toast(`${ev.summary.failed.length} file${ev.summary.failed.length > 1 ? 's' : ''} could not be copied: ${ev.summary.failed[0].error}`);
+    else if (!ev.summary.cancelled) toast(shareHint(d.service), true);
+  } else if (ev.type === 'error') { d.running = false; d.error = ev.message; toast('Delivery stopped: ' + ev.message); }
+  renderDeliverBar();
+});
+function shareHint(service) {
+  if (service === 'Google Drive') return 'Delivery is in your Google Drive folder and uploading now. To send it, right-click the folder in Google Drive, choose Share, then Copy link.';
+  if (service === 'Dropbox') return 'Delivery is in your Dropbox folder and uploading now. To send it, right-click the folder and choose Copy Dropbox link.';
+  if (service === 'OneDrive') return 'Delivery is in your OneDrive folder and uploading now. To send it, right-click the folder and choose Share.';
+  return 'Delivery is ready.';
+}
+function renderDeliverBar() {
+  const d = state.delivery;
+  const bar = $('#deliverBar');
+  if (!d) { bar.classList.add('hidden'); return; }
+  bar.classList.remove('hidden');
+  bar.classList.toggle('done', !d.running);
+  $('#deliverFill').style.width = `${Math.round((d.fraction || 0) * 100)}%`;
+  $('#btnDeliverCancel').textContent = d.running ? 'Stop' : 'Hide';
+  $('#btnDeliverOpen').classList.toggle('hidden', d.running || !d.root);
+  const where = d.service ? ` to ${d.service}` : '';
+  if (d.running) $('#deliverText').textContent = `Delivering${where}: ${gb(d.bytes || 0)} of ${gb(d.totalBytes || 0)} · ${Math.round((d.fraction || 0) * 100)}%${d.current ? ' · ' + d.current : ''}`;
+  else if (d.summary) {
+    const s = d.summary;
+    $('#deliverText').textContent = s.cancelled ? `Delivery stopped after ${gb(s.bytes)}. Deliver again to carry on where it left off.`
+      : `Delivery ready${where}: ${s.copied} copied, ${s.skipped} already there${s.failed.length ? `, ${s.failed.length} failed` : ''} · ${took(s.ms)}${d.service ? ` · ${d.service} is uploading it` : ''}`;
+  } else if (d.error) $('#deliverText').textContent = 'Delivery stopped: ' + d.error;
+}
+
 // ---------- rendering
 function showTab(name) {
   $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
@@ -301,6 +396,7 @@ function render() {
   $('#btnSync').disabled = !clipCount();
   $('#btnSync').textContent = state.synced && !state.stale ? 'Sync again' : 'Sync';
   $('#btnExport').disabled = !state.synced || state.stale;
+  $('#btnDeliver').disabled = !state.synced || state.stale;
   const s = $('#statusLine');
   if (!clipCount()) s.textContent = '';
   else if (state.stale) s.innerHTML = '<span class="warn">Tracks changed since the last sync. Sync again before exporting.</span>';
@@ -498,6 +594,28 @@ $('#btnExport').addEventListener('click', () => { $('#exportResult').innerHTML =
 $('#btnExportClose').addEventListener('click', () => $('#exportPanel').classList.add('hidden'));
 $('#btnExportGo').addEventListener('click', runExport);
 $('#btnProxies').addEventListener('click', openProxyPanel);
+$('#btnDeliver').addEventListener('click', openDeliverPanel);
+$('#btnDeliverClose').addEventListener('click', () => $('#deliverPanel').classList.add('hidden'));
+$('#btnDeliverGo').addEventListener('click', startDelivery);
+$('#deliverPanel').addEventListener('change', (e) => {
+  if (e.target.name === 'dlDest' && e.target.value !== '__other') state.deliverDest = e.target.value;
+  refreshPlan();
+});
+$('#dlName').addEventListener('input', refreshPlan);
+$('#deliverPanel').addEventListener('click', async (e) => {
+  if (e.target.id !== 'dlPick') return;
+  e.preventDefault();
+  const dir = await api.pickOutDir(state.deliverDest);
+  if (!dir) return;
+  state.deliverDest = dir;
+  renderDestinations();
+  refreshPlan();
+});
+$('#btnDeliverCancel').addEventListener('click', () => {
+  if (state.delivery && state.delivery.running) api.cancelDelivery();
+  else { state.delivery = null; renderDeliverBar(); }
+});
+$('#btnDeliverOpen').addEventListener('click', () => { if (state.delivery && state.delivery.root) api.openPath(state.delivery.root); });
 $('#btnProxyClose').addEventListener('click', () => { readProxyPanel(); $('#proxyPanel').classList.add('hidden'); });
 $('#btnProxyGo').addEventListener('click', () => { readProxyPanel(); $('#proxyPanel').classList.add('hidden'); startProxies(); });
 $('#pxPickFolder').addEventListener('click', async () => {

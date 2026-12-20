@@ -137,3 +137,10 @@ select { background: var(--bg); color: var(--text); border: 1px solid var(--line
 .proxy-bar.done .bar-fill { background: var(--blue); }
 .px { display: inline-block; font-size: 10px; font-weight: 700; border-radius: 4px; padding: 0 4px; margin-left: 6px; background: #1b2a3a; color: var(--blue); vertical-align: 1px; }
 .px.failed { background: #3a1f22; color: var(--red); }
+
+/* ---------- delivery */
+.dialog.wide { width: 600px; }
+.text-input { background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 6px 8px; font-size: 13px; width: 100%; }
+.plan { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-height: 40px; }
+.plan .warn { color: var(--orange); }
+.dest-path { color: var(--muted); font-size: 11px; margin-left: 22px; word-break: break-all; }

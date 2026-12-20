@@ -146,6 +146,31 @@ function check(name, ok, detail) {
   const px2 = await again2.promise;
   check('existing proxies are reused, not remade', px2.reused === fxClips.length && px2.made === 0);
 
+  // ---- delivery to a client
+  const cloud = require('../src/engine/cloud');
+  const fakeHome = path.join(outDir, 'home');
+  const fakeBox = path.join(outDir, 'Dropbox');
+  fs.mkdirSync(path.join(fakeHome, '.dropbox'), { recursive: true });
+  fs.mkdirSync(fakeBox, { recursive: true });
+  fs.writeFileSync(path.join(fakeHome, '.dropbox', 'info.json'), JSON.stringify({ personal: { path: fakeBox } }));
+  const found = cloud.dropboxFolders({}, fakeHome);
+  check('finds the Dropbox folder from the Dropbox app settings', found.length === 1 && found[0].path === fakeBox);
+  fs.rmSync(path.join(fakeBox), { recursive: true, force: true }); fs.mkdirSync(fakeBox);
+  const dl = await E.deliver(synced, { media: 'proxies', destination: fakeBox, proxies: map }).promise;
+  const dlRoot = dl.root;
+  const listing = (d) => fs.readdirSync(d, { recursive: true }).map(String);
+  const files = listing(dlRoot);
+  check('delivery copies proxies for the clips that have them, full files for the rest', fxClips.every((c) => files.includes(path.join('Media', 'CAM2_FX30', path.basename(map[c.path])))) && files.includes(path.join('Media', 'CAM1_A7IV', 'C20260824_0001.MP4')));
+  check('delivery includes sound, timelines, report and read-me', ['READ ME FIRST.txt', 'TEST SHOOT (Premiere - Resolve).xml', 'TEST SHOOT (Final Cut Pro).fcpxml', 'TEST SHOOT sync report.csv'].every((f) => files.includes(f)) && files.some((f) => f.startsWith(path.join('Audio', 'MIC1'))));
+  const dxml = fs.readFileSync(path.join(dlRoot, 'TEST SHOOT (Premiere - Resolve).xml'), 'utf8');
+  const urls = [...dxml.matchAll(/<pathurl>([^<]+)<\/pathurl>/g)].map((m) => decodeURIComponent(m[1]));
+  check('delivered timelines point only at the delivered copies', urls.length > 0 && urls.every((u) => u.includes('TEST SHOOT - delivery')));
+  check('no leftover partial files', !files.some((f) => f.endsWith('.anysync-part')));
+  const dl2 = await E.deliver(synced, { media: 'proxies', destination: fakeBox, proxies: map }).promise;
+  check('delivering again skips what is already there', dl2.copied === 0 && dl2.skipped === dl.copied);
+  const tooBig = E.planDelivery(synced, { media: 'full', destination: fakeBox, proxies: map });
+  check('delivery plan reports size and free space', tooBig.totalBytes > 0 && tooBig.freeBytes > 0);
+
   console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

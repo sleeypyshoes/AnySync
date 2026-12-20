@@ -19,6 +19,7 @@
     <button id="btnProxies" class="btn" title="Proxy settings">Proxies</button>
     <button id="btnSync" class="btn primary" disabled>Sync</button>
     <button id="btnExport" class="btn" disabled>Export</button>
+    <button id="btnDeliver" class="btn" disabled title="Send the footage and synced timelines to a client through Google Drive, Dropbox or any folder">Deliver</button>
   </div>
 </header>
 
@@ -97,6 +98,38 @@
       <button id="btnProxyGo" class="btn primary">Make proxies now</button>
     </div>
   </div>
+</div>
+
+<div id="deliverPanel" class="overlay hidden">
+  <div class="dialog wide">
+    <h2>Deliver to a client</h2>
+    <p class="muted">Puts the footage, the synced timelines for Premiere, Resolve and Final Cut, the timecode report and a read-me in one folder. Choose your Google Drive or Dropbox folder and their app uploads it.</p>
+    <div class="form-grid">
+      <label>Send</label>
+      <div>
+        <label class="check tight"><input type="radio" name="dlMedia" value="proxies" checked> Proxies only (small, quick to upload)</label>
+        <label class="check tight"><input type="radio" name="dlMedia" value="full"> Full camera files</label>
+        <label class="check tight"><input type="radio" name="dlMedia" value="both"> Proxies and full camera files</label>
+        <label class="check tight"><input type="checkbox" id="dlAudio" checked> Include the sound recordings</label>
+      </div>
+      <label>Upload to</label>
+      <div id="dlDest"></div>
+      <label for="dlName">Folder name</label>
+      <input type="text" id="dlName" class="text-input" spellcheck="false">
+    </div>
+    <div id="dlPlan" class="plan muted small-text"></div>
+    <div class="dialog-actions">
+      <button id="btnDeliverClose" class="btn">Close</button>
+      <button id="btnDeliverGo" class="btn primary">Deliver</button>
+    </div>
+  </div>
+</div>
+
+<div id="deliverBar" class="proxy-bar hidden">
+  <span id="deliverText">Delivering</span>
+  <div class="bar"><div id="deliverFill" class="bar-fill"></div></div>
+  <button id="btnDeliverOpen" class="btn small hidden">Open folder</button>
+  <button id="btnDeliverCancel" class="btn small">Stop</button>
 </div>
 
 <div id="proxyBar" class="proxy-bar hidden">
