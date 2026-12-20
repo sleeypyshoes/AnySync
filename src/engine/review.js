@@ -1,10 +1,9 @@
 'use strict';
 // Review video: a low-res render of a synced timeline for producers and directors.
 //
-// Every camera is shown at once in a grid. Each picture carries its clip's name
-// and that clip's own timecode (counting from 00:00:00:00 at the start of the
-// clip), and a running timecode for the whole video sits at the top, also starting
-// at 00:00:00:00. Sound comes from the recorders (lavs), or the first camera when
+// Every camera is shown at once in a grid with its camera and clip name, and the
+// video's own timecode, starting at 00:00:00:00, sits at the top so notes like
+// "at 00:02:36 cut the dialogue" point at an exact moment. Sound comes from the recorders (lavs), or the first camera when
 // no recorder was running.
 //
 // The timeline is cut into stretches where the same clips are playing, each stretch
@@ -123,7 +122,7 @@ function renderReview(timelines, options, onEvent = () => {}) {
     const y0 = TOP + Math.floor((H - TOP - gridH) / 2);
     const fsName = Math.max(12, Math.round(th * 0.06));
     const fsTc = Math.max(14, Math.round(th * 0.075));
-    const fsMain = Math.max(18, Math.round(TOP * 0.62));
+    const fsMain = Math.max(20, Math.round(TOP * 0.72));
     const src = (clip) => (options.proxies && options.proxies[clip.path] && fs.existsSync(options.proxies[clip.path]) ? options.proxies[clip.path] : clip.path);
 
     // Text is drawn with an ASS subtitle file per stretch (libass is in every ffmpeg build
@@ -144,16 +143,11 @@ function renderReview(timelines, options, onEvent = () => {}) {
       for (const lb of labels) {
         const [x, y] = positions[lb.ci].split('_').map(Number);
         if (lb.idle) { L.push(`Dialogue: 0,0:00:00.00,${endAll},Idle,,0,0,0,,{\\pos(${x + tw / 2},${y + th / 2})}${assEsc(lb.name)}`); continue; }
-        L.push(`Dialogue: 0,0:00:00.00,${endAll},Name,,0,0,0,,{\\pos(${x + 8},${y + th - fsTc - fsName - 22})}${assEsc(lb.name)}`);
+        L.push(`Dialogue: 0,0:00:00.00,${endAll},Name,,0,0,0,,{\\pos(${x + 8},${y + th - fsName - 14})}${assEsc(lb.name)}`);
       }
       for (let f = 0; f < p.durF; f++) {
         const a = cs(f / fps), b = cs((f + 1) / fps);
         L.push(`Dialogue: 0,${a},${b},MainTC,,0,0,0,,{\\pos(${W / 2},${Math.round((TOP - fsMain) / 2)})}${tcString(p.startF + f, fps)}`);
-        for (const lb of labels) {
-          if (lb.idle) continue;
-          const [x, y] = positions[lb.ci].split('_').map(Number);
-          L.push(`Dialogue: 0,${a},${b},ClipTC,,0,0,0,,{\\pos(${x + 8},${y + th - 8})}${tcString(lb.clipStartF + f, fps)}`);
-        }
       }
       return L.join('\n') + '\n';
     }

@@ -52,8 +52,8 @@ where it left off.
 ## Review video
 
 Tick "Review video" in Export or Deliver for a low-res .mp4 of the Tight or Full day
-timeline: every camera in a grid, each clip's name and its own timecode burned in, and a
-running timecode from 00:00:00:00 that matches the Tight sequence in the exported XML, so
+timeline: every camera in a grid with each clip's name burned in, and its own timecode from
+00:00:00:00 that matches the Tight sequence in the exported XML, so
 producers' notes line up with the edit.
 
 ## Run it from source
