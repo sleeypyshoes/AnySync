@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' file: blob:">
 <title>AnySync</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -16,6 +16,7 @@
   <div class="actions">
     <button id="btnScan" class="btn">Scan folder</button>
     <button id="btnAnchors" class="btn" title="Use a timeline you already synced by hand in Premiere, Resolve or Final Cut">Import synced XML</button>
+    <button id="btnProxies" class="btn" title="Proxy settings">Proxies</button>
     <button id="btnSync" class="btn primary" disabled>Sync</button>
     <button id="btnExport" class="btn" disabled>Export</button>
   </div>
@@ -55,6 +56,53 @@
       <button id="btnExportGo" class="btn primary">Choose folder and export</button>
     </div>
   </div>
+</div>
+
+<div id="proxyPanel" class="overlay hidden">
+  <div class="dialog">
+    <h2>Proxies</h2>
+    <p class="muted">Small copies of every camera clip, made in the background while you arrange tracks and sync. They play in AnySync's viewer, and Premiere, Resolve and Final Cut can use them for smooth editing.</p>
+    <label class="check"><input type="checkbox" id="pxAuto"> Make proxies automatically when footage is added</label>
+    <div class="form-grid">
+      <label for="pxRes">Resolution</label>
+      <select id="pxRes">
+        <option value="1080">1080p</option>
+        <option value="720">720p</option>
+        <option value="540">540p</option>
+        <option value="half">Half of the original</option>
+        <option value="quarter">Quarter of the original</option>
+      </select>
+      <label for="pxCodec">Codec</label>
+      <select id="pxCodec">
+        <option value="h264">H.264 (plays everywhere)</option>
+        <option value="hevc">H.265 / HEVC (smaller files)</option>
+      </select>
+      <label for="pxQuality">Quality</label>
+      <select id="pxQuality">
+        <option value="small">Small files</option>
+        <option value="balanced">Balanced</option>
+        <option value="high">High quality</option>
+      </select>
+      <label>Save to</label>
+      <div>
+        <label class="check tight"><input type="radio" name="pxLoc" value="beside" checked> A Proxies folder inside each camera folder</label>
+        <label class="check tight"><input type="radio" name="pxLoc" value="folder"> One folder of my choice <button id="pxPickFolder" class="btn small">Choose</button></label>
+        <div id="pxFolder" class="muted small-text"></div>
+      </div>
+    </div>
+    <label class="check"><input type="checkbox" id="pxHardware" checked> Use the graphics card when possible (much faster)</label>
+    <div id="pxNote" class="muted small-text"></div>
+    <div class="dialog-actions">
+      <button id="btnProxyClose" class="btn">Close</button>
+      <button id="btnProxyGo" class="btn primary">Make proxies now</button>
+    </div>
+  </div>
+</div>
+
+<div id="proxyBar" class="proxy-bar hidden">
+  <span id="proxyText">Proxies</span>
+  <div class="bar"><div id="proxyFill" class="bar-fill"></div></div>
+  <button id="btnProxyCancel" class="btn small">Stop</button>
 </div>
 
 <div id="toast" class="toast hidden" role="alert"></div>

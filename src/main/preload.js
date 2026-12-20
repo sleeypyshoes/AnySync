@@ -14,6 +14,11 @@ contextBridge.exposeInMainWorld('anysync', {
   exportAll: call('export'),
   showInFolder: call('show-in-folder'),
   version: call('version'),
+  proxyOptions: call('proxy-options'),
+  pickProxyFolder: call('pick-proxy-folder'),
+  startProxies: call('proxies-start'),
+  cancelProxies: call('proxies-cancel'),
+  onProxyEvent: (fn) => ipcRenderer.on('proxy-event', (_e, ev) => fn(ev)),
   pathFor: (file) => webUtils.getPathForFile(file),
   onProgress: (fn) => ipcRenderer.on('progress', (_e, p) => fn(p)),
 });

@@ -25,6 +25,10 @@ app.whenReady().then(async () => {
   const errors = [];
   win.webContents.on('console-message', (_e, level, message) => { if (level >= 2) errors.push(message); });
   try {
+    await js(`localStorage.setItem('anysync.proxy', JSON.stringify({ auto: true, resolution: '540', codec: 'h264', quality: 'small', location: 'folder', folder: ${JSON.stringify(path.join(out, 'proxies'))} }))`);
+    await js(`location.reload()`); await sleep(1500);
+    await js(`document.querySelector('#btnProxies').click()`); await sleep(300); await shot('0-proxy-settings');
+    await js(`document.querySelector('#btnProxyClose').click()`); await sleep(200);
     await js(`document.querySelector('#btnScan').click()`); await sleep(500); await waitIdle();
     console.log('after scan:', await js(`document.querySelector('#statusLine').textContent + ' | toast: ' + document.querySelector('#toast').textContent`));
     await js(`document.querySelector('[data-act=toggle]').click()`); await sleep(200);
@@ -33,10 +37,25 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('[data-tab=timeline]').click()`); await sleep(200); await shot('2-timeline');
     await js(`document.querySelector('[data-tab=report]').click()`); await sleep(200); await shot('3-report');
     await js(`document.querySelector('#view-report').scrollTop = 620`); await sleep(200); await shot('4-report-clips');
+    // wait for the background proxies, then check one plays in the app's own player
+    for (let i = 0; i < 240; i++) { await sleep(500); if (await js(`document.querySelector('#proxyText').textContent.startsWith('Proxies ready')`)) break; }
+    const proxyText = await js(`document.querySelector('#proxyText').textContent`);
+    console.log('proxy bar:', proxyText);
+    await shot('6-proxies');
+    const proxyDir = path.join(out, 'proxies', 'CAM1_A7IV');
+    const proxyFile = path.join(proxyDir, fs.readdirSync(proxyDir).find((f) => f.endsWith('.mp4')));
+    const play = await js(`new Promise((resolve) => {
+      const v = document.createElement('video'); v.muted = true; v.src = ${JSON.stringify(require('url').pathToFileURL(proxyFile).href)};
+      v.onerror = () => resolve({ ok: false, error: v.error && v.error.code });
+      v.oncanplay = () => v.play().then(() => setTimeout(() => resolve({ ok: v.currentTime > 0, w: v.videoWidth, h: v.videoHeight, t: v.currentTime, audio: v.mozHasAudio || (v.webkitAudioDecodedByteCount > 0) }), 800), (e) => resolve({ ok: false, error: String(e) }));
+      setTimeout(() => resolve({ ok: false, error: 'timeout' }), 8000);
+    })`);
+    console.log('proxy playback in app:', JSON.stringify(play));
+    if (!play.ok || !/Proxies ready: 13 made/.test(proxyText)) errors.push('proxy check failed');
     nextDir = out;
     await js(`document.querySelector('#btnExport').click(); document.querySelector('#btnExportGo').click()`); await sleep(1500); await shot('5-export');
     const status = await js(`document.querySelector('#statusLine').textContent`);
-    const files = fs.readdirSync(out).filter((f) => !f.endsWith('.png'));
+    const files = fs.readdirSync(out).filter((f) => !f.endsWith('.png') && f !== 'proxies');
     console.log(JSON.stringify({ status, files, errors }, null, 1));
     app.exit(errors.length || files.length !== 4 ? 1 : 0);
   } catch (e) { console.error(e, errors); app.exit(1); }

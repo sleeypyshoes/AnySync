@@ -34,7 +34,8 @@ function exportFcpxml(tl, result) {
     const attrs = [`id="${id}"`, `name="${esc(c.name.replace(/\.[^.]+$/, ''))}"`, `start="${T(startF)}"`, `duration="${T(a.durF)}"`];
     if (c.kind === 'video') attrs.push('hasVideo="1"', `format="${formatId(c.width, c.height, rateInfo(c.fps || seqRate.fps))}"`);
     if (c.hasAudio) attrs.push('hasAudio="1"', 'audioSources="1"', `audioChannels="${c.audioChannels || 1}"`, `audioRate="${c.sampleRate || 48000}"`);
-    assetXml += `    <asset ${attrs.join(' ')}><media-rep kind="original-media" src="${esc(fileUrl(c.path, 'fcpx'))}"/></asset>\n`;
+    const proxyRep = c.proxyPath ? `<media-rep kind="proxy-media" src="${esc(fileUrl(c.proxyPath, 'fcpx'))}"/>` : '';
+    assetXml += `    <asset ${attrs.join(' ')}><media-rep kind="original-media" src="${esc(fileUrl(c.path, 'fcpx'))}"/>${proxyRep}</asset>\n`;
     return a;
   }
 

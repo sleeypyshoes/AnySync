@@ -17,7 +17,18 @@ const state = {
   filter: 'all',
   zoom: 1,
   lastOutDir: null,
+  proxy: null,        // { running, fraction, done, total, encoder, hardware, summary }
+  proxyStatus: new Map(), // original path -> { status, proxy, error }
 };
+const PROXY_DEFAULTS = { auto: true, resolution: '1080', codec: 'h264', quality: 'balanced', location: 'beside', folder: null, hardware: true };
+function loadProxySettings() {
+  try { return Object.assign({}, PROXY_DEFAULTS, JSON.parse(localStorage.getItem('anysync.proxy') || '{}')); } catch (_) { return { ...PROXY_DEFAULTS }; }
+}
+let proxySettings = loadProxySettings();
+const saveProxySettings = () => localStorage.setItem('anysync.proxy', JSON.stringify(proxySettings));
+// H.265 proxies are only offered when this computer's player can play them
+const canPlayHevc = !!document.createElement('video').canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"');
+if (!canPlayHevc && proxySettings.codec === 'hevc') proxySettings.codec = 'h264';
 let localId = 1;
 
 // ---------- helpers
@@ -132,6 +143,7 @@ async function scanFolder() {
   addDevices(res.devices);
   if (!state.name) { state.name = root.replace(/[\\/]+$/, '').split(/[\\/]/).pop(); $('#projectName').value = state.name; }
   render();
+  if (proxySettings.auto) startProxies();
   if (!res.devices.length) toast('No video or audio files were found in that folder.');
   else if (res.skipped.length) toast(`${res.skipped.length} file${res.skipped.length > 1 ? 's were' : ' was'} skipped (too short, empty or unreadable).`, true);
 }
@@ -146,6 +158,7 @@ async function dropFiles(fileList, type) {
   if (!res.devices.length) { toast('Nothing usable was found in what you dropped.'); return; }
   addDevices(res.devices, type);
   changed();
+  if (proxySettings.auto) startProxies();
 }
 
 async function importAnchors() {
@@ -193,6 +206,89 @@ async function runExport() {
   const box = $('#exportResult');
   box.innerHTML = `<div>Wrote ${res.files.length} file${res.files.length > 1 ? 's' : ''} in ${res.ms} ms:</div>` +
     res.files.map((f) => `<div><a data-file="${esc(f)}">${esc(f.split(/[\\/]/).pop())}</a></div>`).join('');
+  const ps = state.proxy && state.proxy.summary;
+  if (ps && (ps.made || ps.reused)) {
+    box.innerHTML += `<div class="muted" style="margin-top:8px">Proxies: Final Cut attaches them automatically. In Resolve, select the clips and use Link Proxy Media. In Premiere, select the clips, choose Proxy > Attach Proxies and point it at the first proxy.</div>`;
+  }
+}
+
+// ---------- proxies
+function allVideoClips() {
+  const out = [];
+  for (const d of state.devices) for (const c of d.clips) if (c.kind === 'video') out.push({ ...c, deviceName: d.name });
+  return out;
+}
+async function startProxies() {
+  const clips = allVideoClips();
+  if (!clips.length) { toast('There are no camera clips to make proxies for yet.', true); return; }
+  if (proxySettings.location === 'folder' && !proxySettings.folder) { toast('Choose a folder for the proxies first.'); return; }
+  state.proxy = { running: true, fraction: 0, done: 0, total: clips.length, encoder: null, summary: null };
+  renderProxyBar();
+  await guard(() => api.startProxies(clips, proxySettings));
+}
+function encoderLabel(enc) {
+  if (!enc) return '';
+  if (/nvenc/.test(enc)) return 'NVIDIA graphics card';
+  if (/qsv/.test(enc)) return 'Intel graphics';
+  if (/amf/.test(enc)) return 'AMD graphics card';
+  if (/videotoolbox/.test(enc)) return 'Apple media engine';
+  return 'processor (no graphics card encoder found)';
+}
+api.onProxyEvent((ev) => {
+  const p = state.proxy || (state.proxy = { running: true, fraction: 0, done: 0, total: 0 });
+  if (ev.type === 'start') { p.encoder = ev.encoder; p.total = ev.total; }
+  else if (ev.type === 'progress') { p.fraction = ev.fraction; p.done = ev.done; p.total = ev.total; }
+  else if (ev.type === 'clip') {
+    state.proxyStatus.set(ev.result.path, ev.result);
+    renderTracks();
+  } else if (ev.type === 'done') {
+    p.running = false; p.summary = ev.summary; p.fraction = 1;
+    if (ev.summary.failed) toast(`${ev.summary.failed} prox${ev.summary.failed > 1 ? 'ies' : 'y'} could not be made. See the Report tab.`);
+    renderReport();
+  } else if (ev.type === 'error') { p.running = false; toast('Proxies stopped: ' + ev.message); }
+  renderProxyBar();
+});
+function renderProxyBar() {
+  const p = state.proxy;
+  const bar = $('#proxyBar');
+  if (!p) { bar.classList.add('hidden'); return; }
+  bar.classList.remove('hidden');
+  bar.classList.toggle('done', !p.running);
+  $('#proxyFill').classList.remove('indeterminate');
+  $('#proxyFill').style.width = `${Math.round((p.fraction || 0) * 100)}%`;
+  $('#btnProxyCancel').textContent = p.running ? 'Stop' : 'Hide';
+  const via = p.encoder ? ` · using the ${encoderLabel(p.encoder)}` : '';
+  if (p.running) $('#proxyText').textContent = `Making proxies: ${p.done} of ${p.total} clips · ${Math.round((p.fraction || 0) * 100)}%${via}`;
+  else if (p.summary) {
+    const s = p.summary;
+    $('#proxyText').textContent = `${s.cancelled ? 'Proxies stopped' : 'Proxies ready'}: ${s.made} made, ${s.reused} already there${s.failed ? `, ${s.failed} failed` : ''} · ${took(s.ms)}${via}`;
+  }
+}
+function openProxyPanel() {
+  $('#pxAuto').checked = proxySettings.auto;
+  $('#pxRes').value = proxySettings.resolution;
+  $('#pxCodec').value = proxySettings.codec;
+  $('#pxQuality').value = proxySettings.quality;
+  $('#pxHardware').checked = proxySettings.hardware;
+  $$('input[name=pxLoc]').forEach((r) => { r.checked = r.value === proxySettings.location; });
+  $('#pxFolder').textContent = proxySettings.folder || '';
+  const hevc = $('#pxCodec option[value=hevc]');
+  hevc.disabled = !canPlayHevc;
+  $('#pxNote').textContent = canPlayHevc ? 'Proxies keep each clip\'s file name, frame rate, timecode and audio channels, so editors can attach them.'
+    : 'H.265 is turned off because this computer cannot play it in the viewer. Proxies keep each clip\'s file name, frame rate, timecode and audio channels, so editors can attach them.';
+  $('#proxyPanel').classList.remove('hidden');
+}
+function readProxyPanel() {
+  proxySettings = {
+    auto: $('#pxAuto').checked,
+    resolution: $('#pxRes').value,
+    codec: $('#pxCodec').value === 'hevc' && canPlayHevc ? 'hevc' : 'h264',
+    quality: $('#pxQuality').value,
+    hardware: $('#pxHardware').checked,
+    location: ($$('input[name=pxLoc]').find((r) => r.checked) || {}).value || 'beside',
+    folder: proxySettings.folder,
+  };
+  saveProxySettings();
 }
 
 // ---------- rendering
@@ -253,7 +349,7 @@ function card(d, n, type) {
       const st = statusOf(c.path);
       return `<div class="clip ${state.selected.has(c.path) ? 'sel' : ''}" draggable="true" data-clip="${esc(c.path)}" title="${esc(c.path)}">
         <input type="checkbox" data-act="select" ${state.selected.has(c.path) ? 'checked' : ''} aria-label="Select ${esc(c.name)}">
-        <span class="n">${esc(c.name)}</span>
+        <span class="n">${esc(c.name)}${proxyMark(c)}</span>
         <span class="m">${dur(c.duration)}</span>
         <span class="m">${timeOfDay(c.clockStart)}</span>
         <span class="m">${esc(c.timecode || '')}</span>
@@ -285,6 +381,13 @@ function card(d, n, type) {
     </div>${body}</div>`;
 }
 
+function proxyMark(c) {
+  const p = state.proxyStatus.get(c.path);
+  if (!p) return '';
+  if (p.proxy) return `<span class="px" title="Proxy: ${esc(p.proxy)}">PROXY</span>`;
+  if (p.status === 'failed') return `<span class="px failed" title="${esc(p.error || '')}">NO PROXY</span>`;
+  return '';
+}
 const labelOf = (s) => ({ confirmed: 'Confirmed', estimated: 'Estimated', slowmo: 'Slow motion', unsynced: 'Unsynced' }[s] || s);
 
 function renderTimeline() {
@@ -355,6 +458,16 @@ function renderReport() {
   html += `<h3 class="sec">Time taken</h3><table>${rep.timings.map((t) => `<tr><td>${esc(t.label)}</td><td class="num">${esc(t.text)}</td><td class="muted">${esc(t.note)}</td></tr>`).join('')}</table>`;
   html += `<h3 class="sec">Sequences in the export</h3><table><tr><th>Sequence</th><th class="num">Clips</th><th class="num">Length</th></tr>${state.synced.sequences.map((s) => `<tr><td>${esc(s.name)}</td><td class="num">${s.clips}</td><td class="num">${dur(s.seconds)}</td></tr>`).join('')}</table>`;
 
+  const ps = state.proxy && state.proxy.summary;
+  if (ps) {
+    const st = ps.settings;
+    const failed = ps.results.filter((r) => r.status === 'failed');
+    html += `<h3 class="sec">Proxies</h3><table>
+      <tr><td>Made</td><td class="num">${ps.made}</td><td class="muted">${esc(st.codec === 'hevc' ? 'H.265' : 'H.264')}, ${esc($(`#pxRes option[value="${st.resolution}"]`).textContent)}, ${esc(st.quality)}</td></tr>
+      <tr><td>Already there, reused</td><td class="num">${ps.reused}</td><td></td></tr>
+      <tr><td>Failed</td><td class="num">${ps.failed}</td><td class="muted">${failed.map((r) => esc(r.name + ': ' + r.error)).join('<br>')}</td></tr>
+      <tr><td>Time taken</td><td class="num">${esc(took(ps.ms))}</td><td class="muted">using the ${esc(encoderLabel(ps.encoder))}</td></tr></table>`;
+  }
   const filters = ['all', 'confirmed', 'estimated', 'slowmo', 'unsynced'];
   const rows = rep.clips.filter((x) => state.filter === 'all' || x.status === state.filter)
     .sort((a, b) => (a.start == null) - (b.start == null) || (a.start || 0) - (b.start || 0));
@@ -384,6 +497,20 @@ $('#btnSync').addEventListener('click', runSync);
 $('#btnExport').addEventListener('click', () => { $('#exportResult').innerHTML = ''; $('#exportPanel').classList.remove('hidden'); });
 $('#btnExportClose').addEventListener('click', () => $('#exportPanel').classList.add('hidden'));
 $('#btnExportGo').addEventListener('click', runExport);
+$('#btnProxies').addEventListener('click', openProxyPanel);
+$('#btnProxyClose').addEventListener('click', () => { readProxyPanel(); $('#proxyPanel').classList.add('hidden'); });
+$('#btnProxyGo').addEventListener('click', () => { readProxyPanel(); $('#proxyPanel').classList.add('hidden'); startProxies(); });
+$('#pxPickFolder').addEventListener('click', async () => {
+  const dir = await api.pickProxyFolder();
+  if (!dir) return;
+  proxySettings.folder = dir;
+  $('#pxFolder').textContent = dir;
+  $$('input[name=pxLoc]').forEach((r) => { r.checked = r.value === 'folder'; });
+});
+$('#btnProxyCancel').addEventListener('click', () => {
+  if (state.proxy && state.proxy.running) api.cancelProxies();
+  else { state.proxy = null; renderProxyBar(); }
+});
 $('#exportResult').addEventListener('click', (e) => { const f = e.target.dataset && e.target.dataset.file; if (f) api.showInFolder(f); });
 $('#projectName').addEventListener('input', (e) => { state.name = e.target.value.trim(); if (state.synced) { state.stale = true; render(); } });
 $$('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));

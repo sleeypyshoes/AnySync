@@ -125,3 +125,15 @@ td.mono { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .export-result a { color: var(--blue); cursor: pointer; text-decoration: underline; }
 .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #3a1f22; border: 1px solid #7a3438; color: #ffd0d0; padding: 10px 16px; border-radius: 10px; z-index: 20; max-width: 80vw; }
 .toast.info { background: #1b2a3a; border-color: #2f5580; color: #cfe5ff; }
+
+/* ---------- proxies */
+.form-grid { display: grid; grid-template-columns: 90px 1fr; gap: 10px 12px; align-items: center; margin: 12px 0; }
+.form-grid > label { color: var(--muted); }
+select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
+.check.tight { margin: 3px 0; }
+.small-text { font-size: 12px; }
+.proxy-bar { display: flex; align-items: center; gap: 12px; padding: 8px 18px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--muted); }
+.proxy-bar .bar { flex: 1; max-width: 420px; }
+.proxy-bar.done .bar-fill { background: var(--blue); }
+.px { display: inline-block; font-size: 10px; font-weight: 700; border-radius: 4px; padding: 0 4px; margin-left: 6px; background: #1b2a3a; color: var(--blue); vertical-align: 1px; }
+.px.failed { background: #3a1f22; color: var(--red); }

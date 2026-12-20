@@ -9,6 +9,7 @@ const { buildTimelines } = require('./timeline');
 const { exportXmeml } = require('./export-xmeml');
 const { exportFcpxml } = require('./export-fcpxml');
 const { buildReport, reportCsv, reportText } = require('./report');
+const proxy = require('./proxy');
 
 /** Syncs and returns { result, report, timelines }. */
 async function sync(project, options) {
@@ -21,8 +22,10 @@ async function sync(project, options) {
 const safeName = (s) => String(s).replace(/[\\/:*?"<>|]+/g, '_').trim() || 'AnySync';
 
 /** Writes the chosen files into outDir and returns their paths. */
-function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, report: true }) {
+function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, report: true }, proxies = null) {
   const { result, report, timelines } = synced;
+  // proxies: { [original path]: proxy path } for clips that have one
+  for (const c of result.clips) c.proxyPath = proxies && proxies[c.path] ? proxies[c.path] : null;
   const t0 = Date.now();
   fs.mkdirSync(outDir, { recursive: true });
   const base = safeName(timelines.projectName);
@@ -37,4 +40,4 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   return { files: written, ms: Date.now() - t0 };
 }
 
-module.exports = { scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };
+module.exports = { makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };

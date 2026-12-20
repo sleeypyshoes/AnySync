@@ -6,6 +6,8 @@ const engine = require('../engine');
 
 let win = null;
 let lastSynced = null;
+let proxyJob = null;
+const proxyMap = {}; // original path -> proxy path, for everything made this session
 
 function createWindow() {
   win = new BrowserWindow({
@@ -26,6 +28,7 @@ app.whenReady().then(() => {
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
+app.on('before-quit', () => { if (proxyJob) proxyJob.cancel(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 const send = (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); };
@@ -81,7 +84,29 @@ ipcMain.handle('sync', (_e, project) => new Promise((resolve, reject) => {
 
 ipcMain.handle('export', (_e, outDir, formats) => {
   if (!lastSynced) throw new Error('Sync first, then export.');
-  return engine.exportAll(lastSynced, outDir, formats);
+  return engine.exportAll(lastSynced, outDir, formats, proxyMap);
 });
+
+ipcMain.handle('proxy-options', () => engine.proxyOptions);
+
+ipcMain.handle('pick-proxy-folder', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Where should proxies go?', properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled ? null : r.filePaths[0];
+});
+
+// Proxies run in the background while you arrange tracks and sync. Starting again
+// replaces the current run; finished proxies are kept and reused.
+ipcMain.handle('proxies-start', (_e, clips, settings) => {
+  if (proxyJob) proxyJob.cancel();
+  const job = engine.makeProxies(clips, settings, (ev) => {
+    if (ev.type === 'clip' && ev.result.proxy) proxyMap[ev.result.path] = ev.result.proxy;
+    if (proxyJob === job) send('proxy-event', ev);
+  });
+  proxyJob = job;
+  job.promise.catch((e) => send('proxy-event', { type: 'error', message: e.message })).finally(() => { if (proxyJob === job) proxyJob = null; });
+  return true;
+});
+
+ipcMain.handle('proxies-cancel', () => { if (proxyJob) proxyJob.cancel(); return true; });
 
 ipcMain.handle('show-in-folder', (_e, file) => shell.showItemInFolder(file));

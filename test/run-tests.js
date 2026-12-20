@@ -114,6 +114,38 @@ function check(name, ok, detail) {
   const third = await E.sync({ name: 'TEST SHOOT', devices: scan3.devices, manualOffsets: { [other.id]: 12 } }, {});
   check('a typed-in offset places an unmatched device as estimated', third.result.clips.find((c) => c.name === 'ZOOM0001.WAV').status === 'estimated');
 
+  // ---- proxies: same name, frame rate, timecode and audio channels; linked in the Final Cut export
+  const { execFileSync } = require('child_process');
+  const pxDir = path.join(outDir, 'proxies');
+  fs.rmSync(pxDir, { recursive: true, force: true });
+  const fxClips = result.clips.filter((c) => c.deviceName === 'CAM2_FX30');
+  const job = E.makeProxies(fxClips, { resolution: 'half', codec: 'h264', quality: 'small', location: 'folder', folder: pxDir }, () => {});
+  const px = await job.promise;
+  check('a proxy for every camera clip', px.made === fxClips.length && px.failed === 0, `${px.made} made, ${px.failed} failed`);
+  const probe = (f) => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', f]).toString());
+  let mismatches = [];
+  for (const r of px.results) {
+    const src = fxClips.find((c) => c.path === r.path);
+    const info = probe(r.proxy);
+    const v = info.streams.find((x) => x.codec_type === 'video');
+    const a = info.streams.find((x) => x.codec_type === 'audio');
+    const tc = (v.tags && v.tags.timecode) || (info.format.tags && info.format.tags.timecode) || null;
+    if (path.basename(r.proxy, '.mp4') !== path.basename(src.path, path.extname(src.path))) mismatches.push(src.name + ' name');
+    if (Math.abs(eval(v.avg_frame_rate) - src.fps) > 0.01) mismatches.push(src.name + ' fps');
+    if ((a ? a.channels : 0) !== (src.audioChannels || 0)) mismatches.push(src.name + ' channels');
+    if (src.timecode && tc !== src.timecode) mismatches.push(src.name + ' timecode');
+    if (v.pix_fmt !== 'yuv420p') mismatches.push(src.name + ' pixel format');
+    if (Math.abs(Number(info.format.duration) - src.duration) > 0.2) mismatches.push(src.name + ' length');
+  }
+  check('proxies match their originals (name, frame rate, timecode, audio channels, length)', !mismatches.length, mismatches.join(', '));
+  const map = Object.fromEntries(px.results.map((r) => [r.path, r.proxy]));
+  const out2 = E.exportAll(synced, path.join(outDir, 'with-proxies'), { finalcut: true }, map);
+  const fx2 = fs.readFileSync(out2.files[0], 'utf8');
+  check('Final Cut export links the proxies', (fx2.match(/kind="proxy-media"/g) || []).length === fxClips.length);
+  const again2 = E.makeProxies(fxClips, { resolution: 'half', codec: 'h264', quality: 'small', location: 'folder', folder: pxDir }, () => {});
+  const px2 = await again2.promise;
+  check('existing proxies are reused, not remade', px2.reused === fxClips.length && px2.made === 0);
+
   console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

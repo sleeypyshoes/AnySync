@@ -37,6 +37,10 @@ Pro, each with Footage / Audio / Sequences folders and four sequences:
 
 Plus a sync report as `.csv` and `.txt`.
 
+## Proxies
+
+Tick "Make proxies automatically" (on by default) and AnySync makes H.264 or H.265 proxies in the background while you arrange tracks and sync. They keep each clip's name, frame rate, timecode and audio channels. Final Cut links them from the export; in Resolve use Link Proxy Media; in Premiere use Proxy > Attach Proxies.
+
 ## Run it from source
 
 ```
