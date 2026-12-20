@@ -65,8 +65,13 @@ function check(name, ok, detail) {
     }
     check(`${seq.key}: no overlaps on any track`, !overlap);
   }
-  const out = E.exportAll(synced, outDir);
-  check('four files written', out.files.length === 4);
+  const syncsDir = path.join(outDir, 'SYNCS');
+  fs.rmSync(syncsDir, { recursive: true, force: true });
+  check('default export folder is SYNCS in the shoot folder', E.defaultExportDir(null, result.clips.map((c) => c.path)) === path.join(root, 'SYNCS'), E.defaultExportDir(null, result.clips.map((c) => c.path)));
+  const out = E.exportAll(synced, syncsDir);
+  check('four files written: timelines at the top, reports in Reports', out.files.length === 4 && out.files.filter((f) => path.dirname(f) === syncsDir).length === 2 && out.files.filter((f) => path.dirname(f) === path.join(syncsDir, 'Reports')).length === 2);
+  const reExport = E.exportAll(synced, syncsDir);
+  check('exporting again keeps the earlier files in Older exports', reExport.older && fs.readdirSync(reExport.older, { recursive: true }).map(String).filter((f) => /\.(xml|fcpxml|csv|txt)$/.test(f)).length === 4);
   const xmeml = parseXml(fs.readFileSync(out.files[0], 'utf8'));
   const all = [...walk(xmeml)];
   const bins = all.filter((n) => n.name === 'bin').map((n) => n.children.find((c) => c.name === 'name').text);

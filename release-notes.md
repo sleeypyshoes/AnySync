@@ -1,8 +1,5 @@
-AnySync 0.6.0
+AnySync 0.7.0
 
-- Updates now install themselves: AnySync checks for new versions, downloads them in the background and installs when you close it (or straight away with Restart now).
-- Fixed: Sync could stop with "Reduce of empty array" when two parts of one clip matched in slightly different places.
-- The sync waiting screen shows each step, how much sound has been heard, time left, and each camera's clock difference as it is found.
-- Proxies: half-made files never appear inside Dropbox, Google Drive or OneDrive; existing proxies from Premiere, Resolve or the camera are found and used; no more long wait at 100%.
-- Proxies, review videos and deliveries show a live still, speed and time left, and can be paused and resumed.
-- Drop a whole shoot folder anywhere on the window to scan it.
+- New viewer on the Timeline tab: every camera plays side by side from its proxy, with sound from the recorders, any single track, or everything at once (an echo means a clip is off). Space plays and pauses, the arrow keys step a frame (Shift for a second).
+- The timeline is rebuilt: Ctrl + scroll or pinch zooms where the mouse is, scroll or drag moves along the day, Fit shows everything, double-click a clip to zoom to it. The ruler shows time of day down to the frame, and clips show their names.
+- Export no longer asks for a folder: it saves into a SYNCS folder in the shoot folder, with timelines at the top, reports in Reports and review videos in Review videos. Anything an earlier export would overwrite is moved to Older exports first. Change picks a different folder.

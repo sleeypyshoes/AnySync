@@ -71,10 +71,12 @@
     <div class="review-opts muted small-text">Every camera in a grid with clip names burned in, and the video's own timecode from 00:00:00:00 for feedback.
       <select id="fmtReviewSeq"><option value="tight">Tight timeline</option><option value="full">Full day timeline</option></select>
       <select id="fmtReviewSize"><option value="720">720p</option><option value="540">540p</option><option value="1080">1080p</option></select></div>
+    <div class="save-to"><span class="muted">Saves to</span> <span id="exportDir" class="path"></span> <button id="btnExportChange" class="btn small">Change</button></div>
+    <div class="muted small-text">Timelines go in this folder, reports in Reports, review videos in Review videos. Anything an earlier export would overwrite is moved to Older exports first.</div>
     <div id="exportResult" class="export-result"></div>
     <div class="dialog-actions">
       <button id="btnExportClose" class="btn">Close</button>
-      <button id="btnExportGo" class="btn primary">Choose folder and export</button>
+      <button id="btnExportGo" class="btn primary">Export</button>
     </div>
   </div>
 </div>
@@ -198,5 +200,6 @@
 
 <div id="toast" class="toast hidden" role="alert"></div>
 <script src="app.js"></script>
+<script src="timeline.js"></script>
 </body>
 </html>

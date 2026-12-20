@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('anysync', {
   readAnchors: call('read-anchors'),
   sync: call('sync'),
   exportAll: call('export'),
+  defaultExportDir: call('default-export-dir'),
   showInFolder: call('show-in-folder'),
   version: call('version'),
   updateState: call('update-state'),

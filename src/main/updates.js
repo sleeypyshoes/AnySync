@@ -45,7 +45,7 @@ function notesText(info) {
 function init({ onState, isBusy }) {
   send = onState || send;
   busy = isBusy || busy;
-  state.current = app.getVersion();
+  state.current = require('../../package.json').version;
   state.selfUpdate = canSelfUpdate();
   if (!app.isPackaged) { set({ status: 'off', reason: 'running from source' }); return; }
   try {

@@ -110,6 +110,7 @@ ipcMain.handle('export', (_e, outDir, formats) => {
 });
 
 ipcMain.handle('proxy-options', () => engine.proxyOptions);
+ipcMain.handle('default-export-dir', (_e, root, paths) => engine.defaultExportDir(root, paths));
 
 // ---------- delivery to a client (via a Google Drive / Dropbox / OneDrive folder, or anywhere)
 let deliverJob = null;

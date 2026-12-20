@@ -83,7 +83,24 @@ app.whenReady().then(async () => {
     })`);
     console.log('proxy playback in app:', JSON.stringify(play));
     if (!play.ok || !/Proxies ready: 13 made/.test(proxyText)) errors.push('proxy check failed');
+    // viewer: play, check the camera tiles move and the timeline zooms on Ctrl + wheel
+    await js(`document.querySelector('[data-tab=timeline]').click()`); await sleep(400);
+    await js(`TL.render(); document.querySelector('#tlListen').value = 'all'; document.querySelector('#tlListen').dispatchEvent(new Event('change'))`);
+    const pps0 = await js(`TL.pps`);
+    await js(`(() => { const l = document.querySelector('#tlLanes'); const r = l.getBoundingClientRect(); for (let i = 0; i < 6; i++) l.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, clientX: r.left + 200, clientY: r.top + 40, bubbles: true, cancelable: true })); })()`); await sleep(300);
+    const pps1 = await js(`TL.pps`);
+    await js(`document.querySelector('#tlFit').click()`); await sleep(200);
+    await js(`document.querySelector('#tlPlay').click()`); await sleep(2500);
+    const vstate = await js(`[...document.querySelectorAll('.vgrid .vtile')].map((t) => ({ off: t.classList.contains('off'), bad: t.classList.contains('bad'), time: t.querySelector('video').currentTime, ready: t.querySelector('video').readyState, clip: t.querySelector('.vtile-clip').textContent }))`);
+    const tc = await js(`document.querySelector('#tlTc').textContent`);
+    await shot('2b-viewer-playing');
+    await js(`document.querySelector('#tlPlay').click()`);
+    console.log('zoom', pps0.toFixed(4), '->', pps1.toFixed(4), '| playing at', tc, '|', JSON.stringify(vstate));
+    if (!(pps1 > pps0 * 1.5)) errors.push('ctrl+wheel did not zoom');
+    if (!vstate.some((v) => !v.off && v.time > 0.5 && v.ready >= 2)) errors.push('no camera tile played');
+    await js(`document.querySelector('[data-tab=tracks]').click()`);
     nextDir = out;
+    await js(`state.exportDir = ${JSON.stringify(out)}`);
     await js(`document.querySelector('#btnExport').click(); document.querySelector('#fmtReview').checked = true; document.querySelector('#fmtReviewSize').value = '540'; document.querySelector('#btnExportGo').click()`); await sleep(1500); await shot('5-export');
     for (let i = 0; i < 400; i++) { await sleep(500); if (await js(`/ready|stopped/.test(document.querySelector('#reviewText').textContent)`)) break; }
     const rText = await js(`document.querySelector('#reviewText').textContent`);
@@ -101,8 +118,8 @@ app.whenReady().then(async () => {
     await shot('8-delivered');
     if (!/Delivery ready to Dropbox/.test(dText)) errors.push('delivery failed');
     const status = await js(`document.querySelector('#statusLine').textContent`);
-    const files = fs.readdirSync(out).filter((f) => !f.endsWith('.png') && f !== 'proxies' && !f.endsWith('.mp4'));
+    const files = fs.readdirSync(out, { recursive: true }).map(String).filter((f) => /\.(xml|fcpxml|csv|txt)$/.test(f));
     console.log(JSON.stringify({ status, files, errors }, null, 1));
-    app.exit(errors.length || files.length !== 4 ? 1 : 0);
+    app.exit(errors.length || files.length !== 4 ? 1 : 0); // timelines + Reports/
   } catch (e) { console.error(e, errors); app.exit(1); }
 });

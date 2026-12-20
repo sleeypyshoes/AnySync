@@ -195,6 +195,7 @@ async function scanFolder() {
   idle();
   if (!res) return;
   state.root = root;
+  state.exportDir = null;
   state.devices = [];
   state.synced = null; state.stale = false; state.selected.clear();
   addDevices(res.devices);
@@ -277,20 +278,41 @@ async function runSync() {
   render();
 }
 
+/** The export folder: the one the user picked for this shoot, else SYNCS beside the rushes. */
+async function exportDir() {
+  if (state.exportDir) return state.exportDir;
+  const paths = state.devices.flatMap((d) => d.clips.map((c) => c.path));
+  return (await guard(() => api.defaultExportDir(state.root, paths))) || null;
+}
+async function openExportPanel() {
+  $('#exportResult').innerHTML = '';
+  $('#exportDir').textContent = (await exportDir()) || 'Choose a folder';
+  $('#exportPanel').classList.remove('hidden');
+}
+async function changeExportDir() {
+  const dir = await api.pickOutDir(await exportDir());
+  if (!dir) return;
+  state.exportDir = dir;
+  $('#exportDir').textContent = dir;
+}
 async function runExport() {
   const formats = { premiere: $('#fmtPremiere').checked, finalcut: $('#fmtFinalCut').checked, report: $('#fmtReport').checked };
   if (!formats.premiere && !formats.finalcut && !formats.report && !$('#fmtReview').checked) { toast('Tick at least one thing to export.'); return; }
-  const dir = await api.pickOutDir(state.lastOutDir || state.root);
+  let dir = await exportDir();
+  if (!dir) { await changeExportDir(); dir = state.exportDir; }
   if (!dir) return;
   const res = await guard(() => api.exportAll(dir, formats));
   if (!res) return;
   state.lastOutDir = dir;
-  if ($('#fmtReview').checked) startReview(dir, $('#fmtReviewSeq').value, $('#fmtReviewSize').value);
+  const sep = dir.includes('\\') ? '\\' : '/';
+  if ($('#fmtReview').checked) startReview(dir.replace(/[\\/]+$/, '') + sep + 'Review videos', $('#fmtReviewSeq').value, $('#fmtReviewSize').value);
   const box = $('#exportResult');
-  box.innerHTML = `<div>Wrote ${res.files.length} file${res.files.length > 1 ? 's' : ''} in ${res.ms} ms:</div>` +
-    res.files.map((f) => `<div><a data-file="${esc(f)}">${esc(f.split(/[\\/]/).pop())}</a></div>`).join('');
+  box.innerHTML = `<div>Saved ${res.files.length} file${res.files.length === 1 ? '' : 's'} · <a data-open="${esc(dir)}">Open the folder</a></div>` +
+    res.files.map((f) => `<div><a data-file="${esc(f)}">${esc(f.slice(dir.length).replace(/^[\\/]/, ''))}</a></div>`).join('') +
+    (res.older ? `<div class="muted">The previous export was moved to ${esc(res.older.slice(dir.length).replace(/^[\\/]/, ''))}.</div>` : '') +
+    ($('#fmtReview').checked ? `<div class="muted">The review video is rendering into Review videos; its progress is at the bottom of the window.</div>` : '');
   const ps = state.proxy && state.proxy.summary;
-  if (ps && (ps.made || ps.reused)) {
+  if (ps && (ps.made || ps.reused || ps.found)) {
     box.innerHTML += `<div class="muted" style="margin-top:8px">Proxies: Final Cut attaches them automatically. In Resolve, select the clips and use Link Proxy Media. In Premiere, select the clips, choose Proxy > Attach Proxies and point it at the first proxy.</div>`;
   }
 }
@@ -573,6 +595,7 @@ function renderReviewBar() {
 
 // ---------- rendering
 function showTab(name) {
+  if (name !== 'timeline' && window.TL) window.TL.stop();
   $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
 }
@@ -673,32 +696,7 @@ function proxyMark(c) {
 const labelOf = (s) => ({ confirmed: 'Confirmed', estimated: 'Estimated', slowmo: 'Slow motion', unsynced: 'Unsynced' }[s] || s);
 
 function renderTimeline() {
-  const view = $('#view-timeline');
-  if (!state.synced) { view.innerHTML = `<div class="empty">Nothing to show yet. Add your footage on the Tracks tab and press Sync.</div>`; return; }
-  const rep = state.synced.report;
-  const placed = rep.clips.filter((c) => c.start != null && (c.status === 'confirmed' || c.status === 'estimated'));
-  const others = rep.clips.filter((c) => c.status === 'slowmo' || c.status === 'unsynced');
-  let html = `<div class="tl-bar"><div class="legend"><span><i style="background:var(--green)"></i>Confirmed by audio</span><span><i style="background:var(--orange)"></i>Estimated from clock or timecode</span></div>
-    <label style="margin-left:auto">Zoom <input type="range" id="zoom" min="1" max="40" step="1" value="${state.zoom}"></label></div>`;
-  if (placed.length) {
-    const t0 = Math.min(...placed.map((c) => c.start));
-    const t1 = Math.max(...placed.map((c) => c.start + c.duration));
-    const span = Math.max(1, t1 - t0);
-    const pct = (t) => ((t - t0) / span) * 100;
-    const devs = rep.devices.filter((d) => placed.some((c) => c.deviceId === d.id));
-    const tickStep = [10, 30, 60, 120, 300, 600, 900, 1800, 3600].find((s) => span / s <= 10 * state.zoom) || 7200;
-    let ticks = '';
-    for (let t = Math.ceil(t0 / tickStep) * tickStep; t < t1; t += tickStep) ticks += `<div class="tick" style="left:${pct(t)}%">${timeOfDay(t, tickStep < 60)}</div>`;
-    const lanes = devs.map((d) => `<div class="lane">${placed.filter((c) => c.deviceId === d.id).map((c) =>
-      `<div class="blk ${c.status}" style="left:${pct(c.start)}%;width:${(c.duration / span) * 100}%" title="${esc(`${c.name}\n${labelOf(c.status)}: ${c.method}${c.matchedTo ? ' (' + c.matchedTo + ')' : ''}\nStarts ${c.timelineTime}, runs ${dur(c.duration)}${c.reason ? '\n' + c.reason : ''}`)}"></div>`).join('')}</div>`).join('');
-    html += `<div class="tl-wrap"><div class="tl-labels"><div class="axis">Time of day</div>${devs.map((d) => `<div title="${esc(d.name)}">${esc(d.name)}</div>`).join('')}</div>
-      <div class="tl-scroll"><div class="tl-lanes" style="width:${state.zoom * 100}%"><div class="axis">${ticks}</div>${lanes}</div></div></div>`;
-  } else html += `<div class="empty">No clip could be placed on the timeline.</div>`;
-  const chips = (status) => others.filter((c) => c.status === status).map((c) => `<span class="chip" title="${esc(c.reason || c.method)}">${esc(c.device)} · ${esc(c.name)}</span>`).join('') || '<span class="muted">None</span>';
-  html += `<div class="side-lists"><div><h3>Slow Motion sequence</h3><div class="chips">${chips('slowmo')}</div></div><div><h3>Unsynced sequence</h3><div class="chips">${chips('unsynced')}</div></div></div>`;
-  const keep = $('.tl-scroll', view) ? $('.tl-scroll', view).scrollLeft : 0;
-  view.innerHTML = html;
-  if ($('.tl-scroll', view)) $('.tl-scroll', view).scrollLeft = keep;
+  if (window.TL) window.TL.render();
 }
 
 function renderReport() {
@@ -777,7 +775,8 @@ function took(ms) {
 $('#btnScan').addEventListener('click', scanFolder);
 $('#btnAnchors').addEventListener('click', importAnchors);
 $('#btnSync').addEventListener('click', runSync);
-$('#btnExport').addEventListener('click', () => { $('#exportResult').innerHTML = ''; $('#exportPanel').classList.remove('hidden'); });
+$('#btnExport').addEventListener('click', openExportPanel);
+$('#btnExportChange').addEventListener('click', changeExportDir);
 $('#btnExportClose').addEventListener('click', () => $('#exportPanel').classList.add('hidden'));
 $('#btnExportGo').addEventListener('click', runExport);
 $('#btnProxies').addEventListener('click', openProxyPanel);
@@ -833,7 +832,7 @@ $('#btnProxyCancel').addEventListener('click', () => {
   if (state.proxy && state.proxy.running) api.cancelProxies();
   else { state.proxy = null; renderProxyBar(); }
 });
-$('#exportResult').addEventListener('click', (e) => { const f = e.target.dataset && e.target.dataset.file; if (f) api.showInFolder(f); });
+$('#exportResult').addEventListener('click', (e) => { const d = e.target.dataset || {}; if (d.file) api.showInFolder(d.file); else if (d.open) api.openPath(d.open); });
 $('#projectName').addEventListener('input', (e) => { state.name = e.target.value.trim(); state.nameAuto = false; if (state.synced) { state.stale = true; render(); } });
 $$('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
 
@@ -933,7 +932,6 @@ window.addEventListener('drop', (e) => {
   addDropped(splitDrop(e.dataTransfer), null);
 });
 
-$('#view-timeline').addEventListener('input', (e) => { if (e.target.id === 'zoom') { state.zoom = Number(e.target.value); renderTimeline(); $('#zoom').focus(); } });
 $('#view-report').addEventListener('click', (e) => { const f = e.target.dataset.filter; if (f) { state.filter = f; renderReport(); } });
 
 // ---------- updates
