@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>AnySync</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect x="2" y="7" width="18" height="6" rx="3" fill="#3ecf8e"/><rect x="9" y="19" width="21" height="6" rx="3" fill="#5aa9ff"/><rect x="14.5" y="3" width="2" height="26" rx="1" fill="#fff"/></svg>
+    <div><div class="brand-name">AnySync</div><div class="brand-tag">Free, open-source multicam sync</div></div>
+  </div>
+  <input id="projectName" class="project-name" type="text" placeholder="Shoot name" spellcheck="false" aria-label="Shoot name">
+  <div class="actions">
+    <button id="btnScan" class="btn">Scan folder</button>
+    <button id="btnAnchors" class="btn" title="Use a timeline you already synced by hand in Premiere, Resolve or Final Cut">Import synced XML</button>
+    <button id="btnSync" class="btn primary" disabled>Sync</button>
+    <button id="btnExport" class="btn" disabled>Export</button>
+  </div>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button class="tab active" data-tab="tracks" role="tab">Tracks</button>
+  <button class="tab" data-tab="timeline" role="tab">Timeline</button>
+  <button class="tab" data-tab="report" role="tab">Report</button>
+  <div id="statusLine" class="status-line"></div>
+</nav>
+
+<main>
+  <section id="view-tracks" class="view active"></section>
+  <section id="view-timeline" class="view"></section>
+  <section id="view-report" class="view"></section>
+</main>
+
+<div id="progress" class="overlay hidden" role="status" aria-live="polite">
+  <div class="progress-card">
+    <div id="progressStage" class="progress-stage">Working</div>
+    <div id="progressDetail" class="progress-detail"></div>
+    <div class="bar"><div id="progressBar" class="bar-fill"></div></div>
+  </div>
+</div>
+
+<div id="exportPanel" class="overlay hidden">
+  <div class="dialog">
+    <h2>Export</h2>
+    <p class="muted">Each file contains four sequences: Tight, Full day, Slow Motion and Unsynced.</p>
+    <label class="check"><input type="checkbox" id="fmtPremiere" checked> Premiere Pro and DaVinci Resolve (.xml)</label>
+    <label class="check"><input type="checkbox" id="fmtFinalCut" checked> Final Cut Pro (.fcpxml)</label>
+    <label class="check"><input type="checkbox" id="fmtReport" checked> Sync report (.csv and .txt)</label>
+    <div id="exportResult" class="export-result"></div>
+    <div class="dialog-actions">
+      <button id="btnExportClose" class="btn">Close</button>
+      <button id="btnExportGo" class="btn primary">Choose folder and export</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden" role="alert"></div>
+<script src="app.js"></script>
+</body>
+</html>

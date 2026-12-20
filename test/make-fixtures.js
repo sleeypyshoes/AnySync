@@ -1,0 +1,170 @@
+'use strict';
+// Builds a small fake shoot with known answers, so the engine can be checked.
+// One "scene" of speech-like sound is recorded by several devices whose clocks
+// are wrong by known amounts, the same problems a real shoot has.
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+const SR = 16000;
+const SCENE_SECONDS = 30 * 60;
+const DAY = Date.parse('2026-08-24T12:30:00+01:00') / 1000; // scene second 0 on the true clock
+
+function rng(seed) {
+  let s = seed >>> 0;
+  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+
+/** Speech-like sound: syllables of voiced tone plus noise, with pauses. */
+function makeScene(file, seed, seconds) {
+  const rand = rng(seed);
+  const out = new Float32Array(seconds * SR);
+  let t = 0.5;
+  while (t < seconds - 1) {
+    const len = 0.08 + rand() * 0.25;
+    const pitch = 90 + rand() * 160;
+    const f1 = 300 + rand() * 600, f2 = 900 + rand() * 1500, f3 = 2200 + rand() * 900;
+    const amp = 0.08 + rand() * 0.25;
+    const noisy = rand() < 0.3;
+    const n0 = Math.floor(t * SR), n = Math.floor(len * SR);
+    for (let i = 0; i < n && n0 + i < out.length; i++) {
+      const x = i / SR;
+      const env = Math.min(1, i / (0.01 * SR)) * Math.min(1, (n - i) / (0.03 * SR));
+      const voiced = Math.sin(2 * Math.PI * pitch * x) * (0.5 * Math.sin(2 * Math.PI * f1 * x) + 0.3 * Math.sin(2 * Math.PI * f2 * x) + 0.15 * Math.sin(2 * Math.PI * f3 * x));
+      const v = noisy ? (rand() * 2 - 1) * 0.5 : voiced + (rand() * 2 - 1) * 0.05;
+      out[n0 + i] += amp * env * v;
+    }
+    t += len + (rand() < 0.12 ? 0.6 + rand() * 3 : 0.03 + rand() * 0.25);
+  }
+  fs.writeFileSync(file, Buffer.from(out.buffer));
+}
+
+function ff(args) {
+  execFileSync('ffmpeg', ['-v', 'error', '-y', ...args], { stdio: ['ignore', 'ignore', 'inherit'] });
+}
+
+const RAW = ['-f', 'f32le', '-ar', String(SR), '-ac', '1'];
+
+function wavClip(scene, out, from, dur, filter, mtimeSeconds) {
+  ff([...RAW, '-ss', String(from), '-t', String(dur), '-i', scene,
+    '-f', 'lavfi', '-t', String(dur), '-i', 'anoisesrc=color=pink:amplitude=0.004:seed=' + Math.floor(from * 7 + 3),
+    '-filter_complex', `[0:a]${filter}[a];[a][1:a]amix=inputs=2:normalize=0[o]`, '-map', '[o]', '-ar', '48000', '-c:a', 'pcm_f32le', out]);
+  fs.utimesSync(out, mtimeSeconds, mtimeSeconds); // recorders stamp the file when they stop
+}
+
+function videoClip(scene, out, o) {
+  const args = ['-f', 'lavfi', '-t', String(o.dur), '-i', `testsrc2=size=320x180:rate=${o.fps || 25}`];
+  let filter = null;
+  if (o.audio === 'scene') {
+    args.push(...RAW, '-ss', String(o.from), '-t', String(o.dur), '-i', scene,
+      '-f', 'lavfi', '-t', String(o.dur), '-i', 'anoisesrc=color=white:amplitude=0.01:seed=' + Math.floor(o.from * 13 + 5));
+    filter = `[1:a]${o.filter}[a];[a][2:a]amix=inputs=2:normalize=0,pan=stereo|c0=c0|c1=c0[o]`;
+  } else if (o.audio === 'tone') {
+    args.push('-f', 'lavfi', '-t', String(o.dur), '-i', 'sine=frequency=1000:sample_rate=48000');
+    filter = '[1:a]pan=stereo|c0=c0|c1=c0[o]';
+  }
+  if (filter) args.push('-filter_complex', filter, '-map', '0:v', '-map', '[o]', '-c:a', 'aac', '-b:a', '96k');
+  else args.push('-map', '0:v');
+  args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '40', '-pix_fmt', 'yuv420p');
+  if (o.creation) args.push('-metadata', 'creation_time=' + new Date(Math.floor(o.creation) * 1000).toISOString());
+  if (o.timecode) args.push('-timecode', o.timecode);
+  args.push(out);
+  ff(args);
+}
+
+function tc(seconds, fps = 25) {
+  const f = Math.round(seconds * fps);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(Math.floor(f / fps / 3600) % 24)}:${p(Math.floor(f / fps / 60) % 60)}:${p(Math.floor(f / fps) % 60)}:${p(f % fps)}`;
+}
+
+function sonySidecar(mp4, o) {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<NonRealTimeMeta xmlns="urn:schemas-professionalDisc:nonRealTimeMeta:ver.2.00">
+  <Duration value="${Math.round(o.dur * 25)}"/>
+  <LtcChangeTable tcFps="25"><LtcChange frameCount="0" value="${o.ltc}" status="increment"/></LtcChangeTable>
+  <CreationDate value="${o.created}"/>
+  <VideoFormat><VideoFrame videoCodec="AVC" captureFps="${o.slow ? '100p' : '25p'}" formatFps="25p"/></VideoFormat>
+  <Device manufacturer="Sony" modelName="${o.model}" serialNo="${o.serial}"/>
+</NonRealTimeMeta>`;
+  fs.writeFileSync(mp4.replace(/\.MP4$/, 'M01.XML'), xml);
+}
+
+function ltcValue(seconds) {
+  const f = Math.round(seconds * 25);
+  const p = (n) => String(n).padStart(2, '0');
+  return p(f % 25) + p(Math.floor(f / 25) % 60) + p(Math.floor(f / 25 / 60) % 60) + p(Math.floor(f / 25 / 3600) % 24);
+}
+
+function isoLocal(epoch) {
+  const d = new Date((Math.floor(epoch) + 3600) * 1000).toISOString().replace('.000Z', '');
+  return d + '+01:00';
+}
+
+function build(root) {
+  fs.rmSync(root, { recursive: true, force: true });
+  for (const d of ['CAM1_A7IV', 'CAM2_FX30', 'MIC1', 'MIC2', 'MIC3_OTHER', 'Adobe Premiere Pro Auto-Save']) fs.mkdirSync(path.join(root, d), { recursive: true });
+  const scene = path.join(root, 'scene.f32');
+  const other = path.join(root, 'other.f32');
+  makeScene(scene, 12345, SCENE_SECONDS);
+  makeScene(other, 999, 120);
+  const truth = { day: DAY, clips: {}, offsets: {} };
+
+  // MIC1: a lav whose clock is 7.5 hours fast, recording 0:00-24:00 in two back-to-back files.
+  const LARK = 7.5 * 3600;
+  truth.offsets.MIC1 = -LARK;
+  [[0, 720, '20260824_2000_3746_32Float.wav'], [720, 720, '20260824_2012_3747_32Float.wav']].forEach(([from, dur, name]) => {
+    wavClip(scene, path.join(root, 'MIC1', name), from, dur, 'volume=1.0', DAY + from + dur + LARK);
+    truth.clips[name] = from;
+  });
+  // MIC2: a second lav, same wrong clock family (3 s different), 2:00-20:00.
+  wavClip(scene, path.join(root, 'MIC2', '20260824_2002_2800_32Float.wav'), 120, 1080, 'highpass=f=150,volume=0.5', DAY + 120 + 1080 + LARK + 3);
+  truth.clips['20260824_2002_2800_32Float.wav'] = 120;
+  // a two-second mic test that should be skipped
+  wavClip(scene, path.join(root, 'MIC2', '20260824_2001_2799_32Float.wav'), 60, 1.5, 'volume=0.5', DAY + 61.5 + LARK + 3);
+  // MIC3: a recorder that was never at this shoot.
+  wavClip(other, path.join(root, 'MIC3_OTHER', 'ZOOM0001.WAV'), 0, 120, 'volume=1.0', DAY + 900);
+
+  // CAM1: camera clock correct to the second, record-run timecode (useless for sync).
+  const camFilter = 'highpass=f=200,lowpass=f=3200,aecho=0.8:0.7:35|80:0.35|0.2,volume=0.6';
+  let recRun = 3600;
+  [[65.4, 40], [150.2, 25], [400.7, 180], [700.3, 60], [1000.9, 30], [1300.1, 45], [1500.6, 50]].forEach(([from, dur], i) => {
+    const name = `C20260824_${String(i + 1).padStart(4, '0')}.MP4`;
+    videoClip(scene, path.join(root, 'CAM1_A7IV', name), { from, dur, audio: 'scene', filter: camFilter, creation: DAY + from, timecode: tc(recRun) });
+    recRun += dur;
+    truth.clips[name] = from;
+  });
+  // CAM2: clock 7 min 39 s behind, free-run timecode, with Sony sidecars.
+  const FX = -459;
+  truth.offsets.CAM2 = -FX;
+  const fx = [
+    { from: 80.2, dur: 30, audio: 'scene' },
+    { from: 420.5, dur: 20, audio: 'tone' },        // scratch audio is a tone: can only be estimated
+    { from: 690.8, dur: 90, audio: 'scene' },
+    { from: 1010.3, dur: 25, audio: 'scene' },
+    { from: 1480.4, dur: 60, audio: 'scene' },      // lav is off here; only CAM1 overlaps
+    { from: 1600.0, dur: 20, audio: 'none', slow: true },
+  ];
+  fx.forEach((c, i) => {
+    const name = `C${String(i + 1).padStart(4, '0')}.MP4`;
+    const file = path.join(root, 'CAM2_FX30', name);
+    const camClock = DAY + c.from + FX;
+    videoClip(scene, file, { ...c, filter: 'highpass=f=250,lowpass=f=3000,aecho=0.8:0.6:25|60:0.3|0.2,volume=0.4', creation: camClock });
+    const tod = (camClock + 3600) % 86400; // free-run timecode follows the (wrong) camera clock, local time
+    sonySidecar(file, { dur: c.dur, ltc: ltcValue(tod + 0.2), created: isoLocal(camClock), slow: c.slow, model: 'ILME-FX30', serial: '4567' });
+    truth.clips[name] = c.from;
+    if (c.slow) truth.slow = name;
+    if (c.audio === 'tone') truth.tone = name;
+  });
+  fs.writeFileSync(path.join(root, 'Adobe Premiere Pro Auto-Save', 'junk.wav'), 'x');
+  fs.rmSync(scene); fs.rmSync(other);
+  fs.writeFileSync(path.join(root, 'truth.json'), JSON.stringify(truth, null, 2));
+  return truth;
+}
+
+if (require.main === module) {
+  const root = process.argv[2] || path.join(__dirname, 'fixtures', 'shoot');
+  build(root);
+  console.log('fixtures written to', root);
+}
+module.exports = { build };

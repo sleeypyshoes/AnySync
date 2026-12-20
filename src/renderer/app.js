@@ -1,0 +1,480 @@
+'use strict';
+/* AnySync interface. All media work happens in the main process; this file only
+   holds the track layout the user arranges and draws the results. */
+const api = window.anysync;
+const $ = (sel, el = document) => el.querySelector(sel);
+const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+const state = {
+  name: '',
+  root: null,
+  devices: [],        // { id, name, type: 'camera'|'audio', clips: [], open, manualText }
+  anchors: null,
+  synced: null,       // { report, sequences, rate }
+  stale: false,
+  selected: new Set(),
+  filter: 'all',
+  zoom: 1,
+  lastOutDir: null,
+};
+let localId = 1;
+
+// ---------- helpers
+function dur(sec) {
+  sec = Math.round(sec);
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+}
+function timeOfDay(epoch, withSeconds = true) {
+  if (epoch == null) return '';
+  const d = new Date(epoch * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}${withSeconds ? ':' + p(d.getSeconds()) : ''}`;
+}
+/** "7:30:00.5", "-459", "1:20" -> seconds, or null */
+function parseOffset(text) {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  const m = /^([+-])?\s*(?:(\d+):)?(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(t);
+  if (!m) return NaN;
+  const parts = [m[2], m[3]].filter((x) => x != null).map(Number);
+  let sec = Number(m[4]);
+  if (parts.length === 2) sec += parts[0] * 3600 + parts[1] * 60;
+  else if (parts.length === 1) sec += parts[0] * 60;
+  return m[1] === '-' ? -sec : sec;
+}
+let toastTimer = null;
+function toast(message, info) {
+  const el = $('#toast');
+  el.textContent = message;
+  el.classList.toggle('info', !!info);
+  el.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 7000);
+}
+function busy(stage, detail, fraction) {
+  $('#progress').classList.remove('hidden');
+  $('#progressStage').textContent = stage || 'Working';
+  $('#progressDetail').textContent = detail || '';
+  const bar = $('#progressBar');
+  if (fraction == null) { bar.classList.add('indeterminate'); bar.style.width = ''; }
+  else { bar.classList.remove('indeterminate'); bar.style.width = `${Math.round(Math.min(1, fraction) * 100)}%`; }
+}
+const idle = () => $('#progress').classList.add('hidden');
+api.onProgress((p) => { if (!$('#progress').classList.contains('hidden')) busy(p.stage, p.detail, p.fraction); });
+
+async function guard(fn) {
+  try { return await fn(); }
+  catch (e) { idle(); toast(String(e && e.message ? e.message : e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); return null; }
+}
+
+function changed() {
+  if (state.synced) state.stale = true;
+  render();
+}
+const deviceById = (id) => state.devices.find((d) => d.id === id);
+const clipCount = () => state.devices.reduce((n, d) => n + d.clips.length, 0);
+
+// ---------- actions on the track layout
+function addDevices(devices, forceType) {
+  for (const d of devices) {
+    state.devices.push({ id: d.id || `local${localId++}`, name: d.name, type: forceType || d.type, clips: d.clips, open: false, manualText: '' });
+  }
+}
+function newTrack(type, name, clips) {
+  const d = { id: `local${localId++}`, name, type, clips, open: true, manualText: '' };
+  state.devices.push(d);
+  return d;
+}
+function takeClips(paths) {
+  const want = new Set(paths);
+  const taken = [];
+  for (const d of state.devices) {
+    const keep = [];
+    for (const c of d.clips) (want.has(c.path) ? taken : keep).push(c);
+    d.clips = keep;
+  }
+  return taken;
+}
+function pruneEmpty() {
+  state.devices = state.devices.filter((d) => d.clips.length);
+}
+function sortClips(d) {
+  d.clips.sort((a, b) => (a.clockStart || 0) - (b.clockStart || 0) || a.name.localeCompare(b.name));
+}
+function moveClipsTo(target, paths) {
+  const clips = takeClips(paths).filter(Boolean);
+  target.clips.push(...clips);
+  sortClips(target);
+  for (const p of paths) state.selected.delete(p);
+  pruneEmpty();
+}
+function mergeDevices(fromId, intoId) {
+  const from = deviceById(fromId), into = deviceById(intoId);
+  if (!from || !into || from === into) return;
+  into.clips.push(...from.clips);
+  sortClips(into);
+  state.devices = state.devices.filter((d) => d !== from);
+}
+
+// ---------- top-level commands
+async function scanFolder() {
+  const root = await api.pickFolder();
+  if (!root) return;
+  busy('Reading files', root, 0);
+  const res = await guard(() => api.scan(root));
+  idle();
+  if (!res) return;
+  state.root = root;
+  state.devices = [];
+  state.synced = null; state.stale = false; state.selected.clear();
+  addDevices(res.devices);
+  if (!state.name) { state.name = root.replace(/[\\/]+$/, '').split(/[\\/]/).pop(); $('#projectName').value = state.name; }
+  render();
+  if (!res.devices.length) toast('No video or audio files were found in that folder.');
+  else if (res.skipped.length) toast(`${res.skipped.length} file${res.skipped.length > 1 ? 's were' : ' was'} skipped (too short, empty or unreadable).`, true);
+}
+
+async function dropFiles(fileList, type) {
+  const paths = [...fileList].map((f) => api.pathFor(f)).filter(Boolean);
+  if (!paths.length) return;
+  busy('Reading files', '', 0);
+  const res = await guard(() => api.probePaths(paths));
+  idle();
+  if (!res) return;
+  if (!res.devices.length) { toast('Nothing usable was found in what you dropped.'); return; }
+  addDevices(res.devices, type);
+  changed();
+}
+
+async function importAnchors() {
+  const file = await api.pickXml();
+  if (!file) return;
+  const a = await guard(() => api.readAnchors(file));
+  if (!a) return;
+  if (!a.pairs.length) { toast('That timeline has no overlapping clips from different files, so there is nothing to learn from it.'); return; }
+  state.anchors = a;
+  changed();
+  if (a.contradictions.length) toast(`${a.contradictions.length} pair${a.contradictions.length > 1 ? 's' : ''} in that timeline disagree with themselves. The middle value will be used.`, true);
+}
+
+async function runSync() {
+  if (!clipCount()) return;
+  const manualOffsets = {};
+  for (const d of state.devices) {
+    const v = parseOffset(d.manualText);
+    if (Number.isNaN(v)) { toast(`"${d.manualText}" on ${d.name} is not a time. Use seconds or H:MM:SS.`); return; }
+    if (v != null) manualOffsets[d.id] = v;
+  }
+  busy('Starting', '', null);
+  const project = {
+    name: state.name || 'Untitled shoot',
+    devices: state.devices.map((d) => ({ id: d.id, name: d.name, type: d.type, clips: d.clips })),
+    anchors: state.anchors,
+    manualOffsets,
+  };
+  const res = await guard(() => api.sync(project));
+  idle();
+  if (!res) return;
+  state.synced = res; state.stale = false;
+  showTab(res.report.counts.unsynced || res.report.warnings.length ? 'report' : 'timeline');
+  render();
+}
+
+async function runExport() {
+  const formats = { premiere: $('#fmtPremiere').checked, finalcut: $('#fmtFinalCut').checked, report: $('#fmtReport').checked };
+  if (!formats.premiere && !formats.finalcut && !formats.report) { toast('Tick at least one thing to export.'); return; }
+  const dir = await api.pickOutDir(state.lastOutDir || state.root);
+  if (!dir) return;
+  const res = await guard(() => api.exportAll(dir, formats));
+  if (!res) return;
+  state.lastOutDir = dir;
+  const box = $('#exportResult');
+  box.innerHTML = `<div>Wrote ${res.files.length} file${res.files.length > 1 ? 's' : ''} in ${res.ms} ms:</div>` +
+    res.files.map((f) => `<div><a data-file="${esc(f)}">${esc(f.split(/[\\/]/).pop())}</a></div>`).join('');
+}
+
+// ---------- rendering
+function showTab(name) {
+  $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+  $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
+}
+
+function render() {
+  $('#btnSync').disabled = !clipCount();
+  $('#btnSync').textContent = state.synced && !state.stale ? 'Sync again' : 'Sync';
+  $('#btnExport').disabled = !state.synced || state.stale;
+  const s = $('#statusLine');
+  if (!clipCount()) s.textContent = '';
+  else if (state.stale) s.innerHTML = '<span class="warn">Tracks changed since the last sync. Sync again before exporting.</span>';
+  else if (state.synced) {
+    const c = state.synced.report.counts;
+    s.textContent = `${c.confirmed || 0} confirmed · ${c.estimated || 0} estimated · ${c.slowmo || 0} slow motion · ${c.unsynced || 0} unsynced`;
+  } else s.textContent = `${state.devices.length} tracks · ${clipCount()} clips · not synced yet`;
+  renderTracks();
+  renderTimeline();
+  renderReport();
+}
+
+function statusOf(path) {
+  if (!state.synced || state.stale) return null;
+  if (!state.statusMap || state.statusMapFor !== state.synced) {
+    state.statusMap = new Map(state.synced.report.clips.map((c) => [c.path, c]));
+    state.statusMapFor = state.synced;
+  }
+  return state.statusMap.get(path) || null;
+}
+
+function renderTracks() {
+  const view = $('#view-tracks');
+  const scroll = view.scrollTop;
+  const zone = (type, title, hint) => {
+    const list = state.devices.filter((d) => d.type === type);
+    const cards = list.map((d, i) => card(d, i + 1, type)).join('');
+    return `<div class="zone ${type}" data-zone="${type}"><h2>${title}</h2><div class="hint">${hint}</div>${cards ||
+      `<div class="empty">Drop ${type === 'camera' ? 'camera folders or video files' : 'recorder folders or audio files'} here</div>`}</div>`;
+  };
+  const a = state.anchors;
+  const anchorNote = a ? `<div class="anchor-note"><div class="grow"><b>Using your synced timeline.</b> ${a.pairs.length} pair${a.pairs.length > 1 ? 's' : ''} of clips from ${esc(a.source.split(/[\\/]/).pop())} will stay exactly where you put them, and the rest is worked out from them.</div><button class="btn small" data-act="clear-anchors">Remove</button></div>` : '';
+  view.innerHTML = anchorNote + `<div class="zones">` +
+    zone('camera', 'Cameras', 'One track per camera. V1 is the first camera in this list, V2 the second, and so on.') +
+    zone('audio', 'Audio', 'One track per recorder or microphone, below the camera audio.') + `</div>`;
+  view.scrollTop = scroll;
+}
+
+function card(d, n, type) {
+  const total = d.clips.reduce((s, c) => s + c.duration, 0);
+  const model = (d.clips.find((c) => c.model) || {}).model;
+  const sel = d.clips.filter((c) => state.selected.has(c.path)).length;
+  let body = '';
+  if (d.open) {
+    const rows = d.clips.map((c) => {
+      const st = statusOf(c.path);
+      return `<div class="clip ${state.selected.has(c.path) ? 'sel' : ''}" draggable="true" data-clip="${esc(c.path)}" title="${esc(c.path)}">
+        <input type="checkbox" data-act="select" ${state.selected.has(c.path) ? 'checked' : ''} aria-label="Select ${esc(c.name)}">
+        <span class="n">${esc(c.name)}</span>
+        <span class="m">${dur(c.duration)}</span>
+        <span class="m">${timeOfDay(c.clockStart)}</span>
+        <span class="m">${esc(c.timecode || '')}</span>
+        <span>${st ? `<span class="badge ${st.status}">${labelOf(st.status)}</span>` : c.kind === 'video' ? `<button class="pill ${c.slowMotion ? 'on' : ''}" data-act="slowmo" title="Slow-motion clips are not synced. They go in their own sequence.">Slow-mo</button>` : ''}</span>
+      </div>`;
+    }).join('');
+    body = `<div class="card-body">
+      <div class="clip-tools">
+        <span>${sel ? `${sel} selected` : 'Tick clips to move them'}</span>
+        <button class="btn small" data-act="split" ${sel ? '' : 'disabled'}>Move to a new track</button>
+        <span style="margin-left:auto" title="Only needed when AnySync cannot find this device. Positive means this device's clock is behind the first camera.">Clock is behind by</span>
+        <input type="text" data-act="manual" value="${esc(d.manualText)}" placeholder="auto" aria-label="Clock offset for ${esc(d.name)}">
+      </div>
+      <div class="clips">${rows}</div>
+    </div>`;
+  }
+  return `<div class="card" data-device="${d.id}">
+    <div class="card-head">
+      <span class="grip" draggable="true" data-drag-device="${d.id}" title="Drag onto another track to merge, or into the other column to change its type">⠿</span>
+      <span class="track-no">${type === 'camera' ? 'V' : 'A'}${n}</span>
+      <input class="card-name" data-act="rename" value="${esc(d.name)}" spellcheck="false" aria-label="Track name">
+      <span class="card-meta">${d.clips.length} clip${d.clips.length > 1 ? 's' : ''} · ${dur(total)}${model ? ' · ' + esc(model) : ''}</span>
+      <span class="card-tools">
+        <button class="btn small ghost" data-act="up" title="Move up">↑</button>
+        <button class="btn small ghost" data-act="down" title="Move down">↓</button>
+        <button class="btn small" data-act="toggle">${d.open ? 'Hide clips' : 'Show clips'}</button>
+        <button class="btn small ghost" data-act="remove" title="Remove this track from the project (files are not touched)">✕</button>
+      </span>
+    </div>${body}</div>`;
+}
+
+const labelOf = (s) => ({ confirmed: 'Confirmed', estimated: 'Estimated', slowmo: 'Slow motion', unsynced: 'Unsynced' }[s] || s);
+
+function renderTimeline() {
+  const view = $('#view-timeline');
+  if (!state.synced) { view.innerHTML = `<div class="empty">Nothing to show yet. Add your footage on the Tracks tab and press Sync.</div>`; return; }
+  const rep = state.synced.report;
+  const placed = rep.clips.filter((c) => c.start != null && (c.status === 'confirmed' || c.status === 'estimated'));
+  const others = rep.clips.filter((c) => c.status === 'slowmo' || c.status === 'unsynced');
+  let html = `<div class="tl-bar"><div class="legend"><span><i style="background:var(--green)"></i>Confirmed by audio</span><span><i style="background:var(--orange)"></i>Estimated from clock or timecode</span></div>
+    <label style="margin-left:auto">Zoom <input type="range" id="zoom" min="1" max="40" step="1" value="${state.zoom}"></label></div>`;
+  if (placed.length) {
+    const t0 = Math.min(...placed.map((c) => c.start));
+    const t1 = Math.max(...placed.map((c) => c.start + c.duration));
+    const span = Math.max(1, t1 - t0);
+    const pct = (t) => ((t - t0) / span) * 100;
+    const devs = rep.devices.filter((d) => placed.some((c) => c.deviceId === d.id));
+    const tickStep = [10, 30, 60, 120, 300, 600, 900, 1800, 3600].find((s) => span / s <= 10 * state.zoom) || 7200;
+    let ticks = '';
+    for (let t = Math.ceil(t0 / tickStep) * tickStep; t < t1; t += tickStep) ticks += `<div class="tick" style="left:${pct(t)}%">${timeOfDay(t, tickStep < 60)}</div>`;
+    const lanes = devs.map((d) => `<div class="lane">${placed.filter((c) => c.deviceId === d.id).map((c) =>
+      `<div class="blk ${c.status}" style="left:${pct(c.start)}%;width:${(c.duration / span) * 100}%" title="${esc(`${c.name}\n${labelOf(c.status)}: ${c.method}${c.matchedTo ? ' (' + c.matchedTo + ')' : ''}\nStarts ${c.timelineTime}, runs ${dur(c.duration)}${c.reason ? '\n' + c.reason : ''}`)}"></div>`).join('')}</div>`).join('');
+    html += `<div class="tl-wrap"><div class="tl-labels"><div class="axis">Time of day</div>${devs.map((d) => `<div title="${esc(d.name)}">${esc(d.name)}</div>`).join('')}</div>
+      <div class="tl-scroll"><div class="tl-lanes" style="width:${state.zoom * 100}%"><div class="axis">${ticks}</div>${lanes}</div></div></div>`;
+  } else html += `<div class="empty">No clip could be placed on the timeline.</div>`;
+  const chips = (status) => others.filter((c) => c.status === status).map((c) => `<span class="chip" title="${esc(c.reason || c.method)}">${esc(c.device)} · ${esc(c.name)}</span>`).join('') || '<span class="muted">None</span>';
+  html += `<div class="side-lists"><div><h3>Slow Motion sequence</h3><div class="chips">${chips('slowmo')}</div></div><div><h3>Unsynced sequence</h3><div class="chips">${chips('unsynced')}</div></div></div>`;
+  const keep = $('.tl-scroll', view) ? $('.tl-scroll', view).scrollLeft : 0;
+  view.innerHTML = html;
+  if ($('.tl-scroll', view)) $('.tl-scroll', view).scrollLeft = keep;
+}
+
+function renderReport() {
+  const view = $('#view-report');
+  if (!state.synced) { view.innerHTML = `<div class="empty">The report appears here after a sync: how each track was matched, the clock difference between tracks, and how long it took.</div>`; return; }
+  const rep = state.synced.report;
+  const c = rep.counts;
+  const total = rep.timings[rep.timings.length - 1];
+  const fmt = (x, d = 2) => (x == null ? '' : x.toFixed(d));
+  let html = '<div class="user-select">';
+  if (rep.warnings.length) html += `<div class="warns">${rep.warnings.map(esc).join('<br>')}</div>`;
+  html += `<div class="tiles">
+    <div class="tile confirmed"><div class="v">${c.confirmed || 0}</div><div class="l">Confirmed by audio</div></div>
+    <div class="tile estimated"><div class="v">${c.estimated || 0}</div><div class="l">Estimated</div></div>
+    <div class="tile slowmo"><div class="v">${c.slowmo || 0}</div><div class="l">Slow motion</div></div>
+    <div class="tile"><div class="v">${c.unsynced || 0}</div><div class="l">Unsynced</div></div>
+    <div class="tile"><div class="v">${esc(total.text)}</div><div class="l">Time taken${total.note ? ' · ' + esc(total.note) : ''}</div></div></div>`;
+
+  html += `<h3 class="sec">Tracks</h3><p class="sub">Audio reference: ${esc(rep.reference || 'none')}. Time of day on the timeline follows ${esc(rep.clockMaster || 'none')}. Differences are shown as hours:minutes:seconds:frames at ${fmt(rep.fps, rep.fps % 1 ? 2 : 0)} fps.</p>
+    <table><tr><th>Track</th><th>Clock difference</th><th>Timecode difference</th><th>How it was locked</th><th class="num">Time taken</th><th class="num">Drift</th><th>Clips</th></tr>`;
+  for (const d of rep.devices) {
+    const probes = d.probes.map((p) => `<div class="probe">${p.agreed ? '<b>✓</b>' : '·'} ${esc(p.clip)}: ${p.agreed ? 'matched ' + esc(p.matchedTo) : p.strong ? 'matched ' + esc(p.matchedTo) + ' but disagreed with the other probes, so it was ignored' : 'no match'}${p.score != null ? `, score ${fmt(p.score)}, strength ${fmt(p.z, 1)}` : ''}</div>`).join('');
+    html += `<tr><td><b>${esc(d.name)}</b><div class="probe">${d.type}${d.isReference ? ' · audio reference' : ''}</div></td>
+      <td class="mono">${d.isClockMaster ? 'sets the time of day' : d.locked ? `${esc(d.clockDifferenceTc)}<div class="probe">${esc(d.clockDifferenceWords)}</div>` : '<span class="badge unsynced">not found</span>'}</td>
+      <td class="mono">${d.timecodeDifference != null ? esc(d.timecodeDifferenceTc) + '<div class="probe">free-run timecode</div>' : d.tcMode === 'record run' ? '<span class="probe">record run, not usable</span>' : '<span class="probe">no timecode</span>'}</td>
+      <td>${esc(d.lockMethod || '')}${d.lockStage ? `<div class="probe">found ${esc(d.lockStage)}</div>` : ''}${probes}</td>
+      <td class="num">${d.lockMs ? esc(took(d.lockMs)) : ''}</td>
+      <td class="num">${d.driftPpm != null ? `${fmt(d.driftPpm, 1)} ppm<div class="probe">${fmt(d.driftPpm * 3.6, 1)} ms per hour</div>` : ''}</td>
+      <td>${['confirmed', 'estimated', 'slowmo', 'unsynced'].filter((k) => d.counts[k]).map((k) => `<span class="badge ${k}">${d.counts[k]} ${labelOf(k).toLowerCase()}</span>`).join(' ')}</td></tr>`;
+  }
+  html += '</table>';
+
+  if (rep.matrix.length > 1) {
+    html += `<h3 class="sec">Clock difference between every pair of tracks</h3><p class="sub">Each cell is the row's clock minus the column's clock. A plus sign means the row's clock is ahead.</p><table><tr><th></th>${rep.matrix.map((r) => `<th>${esc(r.name)}</th>`).join('')}</tr>`;
+    for (const r of rep.matrix) html += `<tr><th>${esc(r.name)}</th>${r.cells.map((x) => `<td class="mono">${x.tc ? esc(x.tc) : '<span class="muted">·</span>'}</td>`).join('')}</tr>`;
+    html += '</table>';
+  }
+
+  html += `<h3 class="sec">Time taken</h3><table>${rep.timings.map((t) => `<tr><td>${esc(t.label)}</td><td class="num">${esc(t.text)}</td><td class="muted">${esc(t.note)}</td></tr>`).join('')}</table>`;
+  html += `<h3 class="sec">Sequences in the export</h3><table><tr><th>Sequence</th><th class="num">Clips</th><th class="num">Length</th></tr>${state.synced.sequences.map((s) => `<tr><td>${esc(s.name)}</td><td class="num">${s.clips}</td><td class="num">${dur(s.seconds)}</td></tr>`).join('')}</table>`;
+
+  const filters = ['all', 'confirmed', 'estimated', 'slowmo', 'unsynced'];
+  const rows = rep.clips.filter((x) => state.filter === 'all' || x.status === state.filter)
+    .sort((a, b) => (a.start == null) - (b.start == null) || (a.start || 0) - (b.start || 0));
+  html += `<h3 class="sec">Clips</h3><p class="sub">"Moved" is how far the clip sits from where its own clock put it. "Off device offset" is how far it sits from the device's single offset, in frames: large values on a clock-based camera are normal, because camera clocks only record whole seconds.</p>
+    <div class="filters">${filters.map((f) => `<button class="pill ${state.filter === f ? 'on' : ''}" data-filter="${f}">${f === 'all' ? 'All' : labelOf(f)}</button>`).join('')}</div>
+    <table><tr><th>Track</th><th>Clip</th><th>Status</th><th>Placed by</th><th>Timeline time</th><th>Own clock</th><th>Timecode</th><th>Moved</th><th class="num">Off device offset</th><th>Matched to</th><th class="num">Score</th><th class="num">Strength</th><th class="num">Length</th></tr>`;
+  for (const x of rows) {
+    html += `<tr><td>${esc(x.device)}</td><td title="${esc(x.path)}">${esc(x.name)}</td><td><span class="badge ${x.status}">${labelOf(x.status)}</span></td>
+      <td>${esc(x.method)}${x.reason ? `<div class="probe">${esc(x.reason)}</div>` : ''}</td><td class="mono">${esc(x.timelineTime)}</td><td class="mono">${esc(x.clockTime)}</td><td class="mono">${esc(x.timecode)}</td>
+      <td class="mono">${esc(x.shiftTc)}</td><td class="num">${x.residualFrames != null ? fmt(x.residualFrames, 1) + ' fr' : ''}</td><td>${esc(x.matchedTo)}</td>
+      <td class="num">${fmt(x.score)}</td><td class="num">${fmt(x.z, 1)}</td><td class="num">${dur(x.duration)}</td></tr>`;
+  }
+  html += '</table></div>';
+  const keep = view.scrollTop;
+  view.innerHTML = html;
+  view.scrollTop = keep;
+}
+
+function took(ms) {
+  return ms < 1000 ? `${Math.round(ms)} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`;
+}
+
+// ---------- events
+$('#btnScan').addEventListener('click', scanFolder);
+$('#btnAnchors').addEventListener('click', importAnchors);
+$('#btnSync').addEventListener('click', runSync);
+$('#btnExport').addEventListener('click', () => { $('#exportResult').innerHTML = ''; $('#exportPanel').classList.remove('hidden'); });
+$('#btnExportClose').addEventListener('click', () => $('#exportPanel').classList.add('hidden'));
+$('#btnExportGo').addEventListener('click', runExport);
+$('#exportResult').addEventListener('click', (e) => { const f = e.target.dataset && e.target.dataset.file; if (f) api.showInFolder(f); });
+$('#projectName').addEventListener('input', (e) => { state.name = e.target.value.trim(); if (state.synced) { state.stale = true; render(); } });
+$$('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
+
+const tracks = $('#view-tracks');
+tracks.addEventListener('click', (e) => {
+  const act = e.target.dataset.act;
+  if (!act) return;
+  if (act === 'clear-anchors') { state.anchors = null; changed(); return; }
+  const cardEl = e.target.closest('.card');
+  const d = cardEl && deviceById(cardEl.dataset.device);
+  if (!d) return;
+  const clipEl = e.target.closest('.clip');
+  if (act === 'toggle') { d.open = !d.open; renderTracks(); }
+  else if (act === 'remove') { for (const c of d.clips) state.selected.delete(c.path); state.devices = state.devices.filter((x) => x !== d); changed(); }
+  else if (act === 'up' || act === 'down') {
+    const same = state.devices.filter((x) => x.type === d.type);
+    const i = same.indexOf(d), j = act === 'up' ? i - 1 : i + 1;
+    if (j < 0 || j >= same.length) return;
+    const a = state.devices.indexOf(d), b = state.devices.indexOf(same[j]);
+    [state.devices[a], state.devices[b]] = [state.devices[b], state.devices[a]];
+    changed();
+  } else if (act === 'split') {
+    const paths = d.clips.filter((c) => state.selected.has(c.path)).map((c) => c.path);
+    if (!paths.length) return;
+    const t = newTrack(d.type, d.name + ' B', []);
+    moveClipsTo(t, paths);
+    changed();
+  } else if (act === 'select' && clipEl) {
+    const p = clipEl.dataset.clip;
+    if (e.target.checked) state.selected.add(p); else state.selected.delete(p);
+    renderTracks();
+  } else if (act === 'slowmo' && clipEl) {
+    const c = d.clips.find((x) => x.path === clipEl.dataset.clip);
+    if (c) { c.slowMotion = !c.slowMotion; changed(); }
+  }
+});
+tracks.addEventListener('change', (e) => {
+  const act = e.target.dataset.act;
+  const cardEl = e.target.closest('.card');
+  const d = cardEl && deviceById(cardEl.dataset.device);
+  if (!d) return;
+  if (act === 'rename') { d.name = e.target.value.trim() || d.name; changed(); }
+  if (act === 'manual') { d.manualText = e.target.value.trim(); changed(); }
+});
+
+// drag and drop: clips between tracks, tracks onto tracks (merge) or columns, files from the desktop
+let dragging = null;
+tracks.addEventListener('dragstart', (e) => {
+  const grip = e.target.closest('[data-drag-device]');
+  const clipEl = e.target.closest('.clip');
+  if (grip) dragging = { kind: 'device', id: grip.dataset.dragDevice };
+  else if (clipEl) {
+    const p = clipEl.dataset.clip;
+    dragging = { kind: 'clips', paths: state.selected.has(p) ? [...state.selected] : [p] };
+  } else return;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', 'anysync');
+});
+tracks.addEventListener('dragend', () => { dragging = null; $$('.over', tracks).forEach((x) => x.classList.remove('over')); });
+tracks.addEventListener('dragover', (e) => {
+  const target = e.target.closest('.card') || e.target.closest('.zone');
+  if (!target) return;
+  e.preventDefault();
+  $$('.over', tracks).forEach((x) => x.classList.remove('over'));
+  target.classList.add('over');
+});
+tracks.addEventListener('dragleave', (e) => { if (!tracks.contains(e.relatedTarget)) $$('.over', tracks).forEach((x) => x.classList.remove('over')); });
+tracks.addEventListener('drop', (e) => {
+  e.preventDefault();
+  $$('.over', tracks).forEach((x) => x.classList.remove('over'));
+  const cardEl = e.target.closest('.card');
+  const zoneEl = e.target.closest('.zone');
+  if (!zoneEl) return;
+  const type = zoneEl.dataset.zone;
+  const drag = dragging;
+  dragging = null;
+  if (!drag) { if (e.dataTransfer.files && e.dataTransfer.files.length) dropFiles(e.dataTransfer.files, type); return; }
+  if (drag.kind === 'device') {
+    if (cardEl && cardEl.dataset.device !== drag.id) mergeDevices(drag.id, cardEl.dataset.device);
+    else if (!cardEl) { const d = deviceById(drag.id); if (d && d.type !== type) { d.type = type; state.devices = state.devices.filter((x) => x !== d).concat(d); } }
+  } else if (drag.kind === 'clips') {
+    if (cardEl) moveClipsTo(deviceById(cardEl.dataset.device), drag.paths);
+    else moveClipsTo(newTrack(type, type === 'camera' ? 'New camera' : 'New audio', []), drag.paths);
+  }
+  changed();
+});
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => e.preventDefault());
+
+$('#view-timeline').addEventListener('input', (e) => { if (e.target.id === 'zoom') { state.zoom = Number(e.target.value); renderTimeline(); $('#zoom').focus(); } });
+$('#view-report').addEventListener('click', (e) => { const f = e.target.dataset.filter; if (f) { state.filter = f; renderReport(); } });
+
+render();

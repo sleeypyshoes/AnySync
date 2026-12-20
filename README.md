@@ -1,0 +1,80 @@
+# AnySync
+
+Free, open-source multicam sync for Premiere Pro, DaVinci Resolve and Final Cut Pro.
+
+AnySync lines up footage and sound from any number of cameras and recorders, even
+when the timecode is useless and the clocks are hours apart. It exports a project
+your editor opens directly, with every device on its own track.
+
+## What it does
+
+- **Scan a folder** and get one track per camera and recorder, or drop files into
+  the Cameras and Audio columns yourself. Merge, split, reorder and rename tracks
+  before syncing.
+- **Finds one clock offset per device.** A few probe clips per device are matched
+  by sound, searching first near where the clocks say, then within ten minutes,
+  then across the whole day. A device is only locked when separate probes agree.
+- **Fine-tunes every clip by audio**, then re-checks short clips against the long
+  recordings.
+- **Uses what you already synced.** Import a Premiere, Resolve or Final Cut
+  timeline and the clips you lined up stay exactly where you put them.
+- **Slow motion** is set aside in its own sequence and never synced.
+- **Shows its working.** The report lists the clock and timecode difference of
+  every track, the difference between every pair of tracks, how each clip was
+  placed, match scores, drift, and how long each stage took.
+
+## What you get
+
+One `.xml` for Premiere Pro and DaVinci Resolve and one `.fcpxml` for Final Cut
+Pro, each with Footage / Audio / Sequences folders and four sequences:
+
+| Sequence | Contents |
+| --- | --- |
+| Tight | Audio-confirmed clips only, gaps closed wherever no camera was rolling |
+| Full day | Real time with gaps, including estimated clips (flagged orange, with a marker) |
+| Slow Motion | Slow-motion clips end to end |
+| Unsynced | Anything that could not be placed |
+
+Plus a sync report as `.csv` and `.txt`.
+
+## Run it from source
+
+```
+npm install
+npm start
+```
+
+Needs Node 20 or later. ffmpeg and ffprobe come with the install.
+
+## Tests
+
+```
+npm test          # builds a fake shoot with known answers and checks the engine
+npm run smoke     # drives the real app window (Linux, needs xvfb)
+```
+
+## Build installers
+
+```
+npm run dist:win
+npm run dist:mac
+```
+
+Or push a `v*` tag and the GitHub Actions workflow builds both.
+
+## How the engine is laid out
+
+| File | Job |
+| --- | --- |
+| `src/engine/probe.js`, `scan.js` | Read metadata, group files into devices |
+| `src/engine/audio.js` | Turn audio into compact fingerprints (cached on disk) |
+| `src/engine/correlate.js` | Find where one fingerprint fits inside another |
+| `src/engine/sync.js` | Reference choice, probes, device offsets, fine-tune, refine |
+| `src/engine/anchors.js` | Read a timeline the user already synced |
+| `src/engine/timeline.js` | Build the four sequences |
+| `src/engine/export-xmeml.js`, `export-fcpxml.js` | Write the editor files |
+| `src/engine/report.js` | The sync report |
+
+## Licence
+
+MIT. ffmpeg is bundled as a separate program under its own licence.

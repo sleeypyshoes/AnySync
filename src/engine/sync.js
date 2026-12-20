@@ -1,0 +1,506 @@
+'use strict';
+// The sync engine.
+//
+// A device's clock is wrong by the same amount for every clip it records, so the
+// job is to find ONE offset per device, then fine-tune each clip by its audio.
+//
+//   1. give every clip a time on its own device's clock (timecode if it is free-run)
+//   2. pick the device with the most usable audio as the reference
+//   3. per device: match a few probe clips, searching wider and wider, and only
+//      lock the device when independent probes agree on the same offset
+//   4. place every clip by the locked offset, fine-tune by audio
+//   5. re-check every clip against longer recordings, so short clips sit exactly
+//      on the long ones
+const os = require('os');
+const { loadFeatures, FRAME_RATE } = require('./audio');
+const { correlate } = require('./correlate');
+const { mapLimit } = require('./scan');
+
+const DEFAULTS = {
+  probesPerDevice: 5,
+  probeSeconds: 60,
+  minProbeSeconds: 6,
+  stageWindows: [10, 600, Infinity],  // seconds either side of where the clocks say
+  stageNames: ['within 10 s of the clocks', 'within 10 min of the clocks', 'anywhere in the day'],
+  agreeTolerance: 2.5,                // probes must agree within this (camera clocks only tick once a second)
+  fineWindow: 3,                      // seconds searched around the locked offset
+  fineSegmentSeconds: 30,
+  minActivity: 0.02,                 // below this the audio is a tone, hum or silence
+  minRmsDb: -75,
+};
+
+const median = (xs) => {
+  if (!xs.length) return 0;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+function wrapDay(x) {
+  return ((x + 43200) % 86400 + 86400) % 86400 - 43200;
+}
+
+function isStrong(m, wide) {
+  if (!m) return false;
+  if (wide) return m.score >= 0.07 && m.z >= 8 && m.ratio >= 1.3;
+  return m.score >= 0.07 && m.z >= 5 && m.ratio >= 1.15;
+}
+
+function nameKey(p) {
+  return String(p).replace(/\\/g, '/').split('/').pop().toLowerCase();
+}
+function parentKey(p) {
+  const parts = String(p).replace(/\\/g, '/').split('/');
+  return (parts[parts.length - 2] || '').toLowerCase();
+}
+
+/** Works out each device's own time base: free-run timecode when it has one, else its clock. */
+function buildTimeBase(device) {
+  const clips = device.clips;
+  const withTc = clips.filter((c) => c.tcSeconds != null && c.clockStart != null && !c.slowMotion);
+  device.tcMode = 'none';
+  device.timeBase = 'clock';
+  let tcToClock = null;
+  if (withTc.length >= 2) {
+    const first = withTc[0].clockStart - withTc[0].tcSeconds;
+    const diffs = withTc.map((c) => first + wrapDay(c.clockStart - c.tcSeconds - first));
+    const med = median(diffs);
+    const spread = Math.max(...diffs.map((d) => Math.abs(d - med)));
+    if (spread <= 2) { device.tcMode = 'free run'; device.timeBase = 'timecode'; tcToClock = med; }
+    else device.tcMode = 'record run';
+  } else if (withTc.length === 1) {
+    device.tcMode = 'single clip';
+  }
+  for (const c of clips) {
+    if (tcToClock != null && c.tcSeconds != null) {
+      // put the timecode on the same calendar day as the clock
+      c.deviceTime = c.clockStart + wrapDay(c.tcSeconds + tcToClock - c.clockStart);
+    } else {
+      c.deviceTime = c.clockStart;
+    }
+  }
+}
+
+async function runSync(project, options = {}) {
+  const opt = Object.assign({}, DEFAULTS, options);
+  const progress = opt.onProgress || (() => {});
+  const timings = {};
+  const warnings = [];
+  const tStart = Date.now();
+  const devices = project.devices.filter((d) => d.clips.length);
+  const anchors = project.anchors || { pairs: [] };
+  const manual = project.manualOffsets || {};
+
+  // ---------- 1. time bases and clip states
+  const all = [];
+  for (const d of devices) {
+    buildTimeBase(d);
+    for (const c of d.clips) {
+      c.deviceId = d.id;
+      c.status = c.slowMotion ? 'slowmo' : 'pending';
+      c.method = c.slowMotion ? 'slow motion, not synced' : null;
+      c.start = null; c.score = null; c.z = null; c.matchedTo = null; c.driftPpm = null;
+      c.residual = null; c.reason = null; c.pinned = false; c.feats = null; c.usableAudio = false;
+      all.push(c);
+    }
+  }
+
+  // ---------- 2. fingerprints
+  let t0 = Date.now();
+  const toRead = all.filter((c) => c.status !== 'slowmo' && c.hasAudio);
+  const totalAudio = toRead.reduce((s, c) => s + c.duration, 0);
+  let doneAudio = 0;
+  let cachedCount = 0;
+  await mapLimit(toRead, Math.max(2, Math.min(4, os.cpus().length - 1)), async (c) => {
+    try {
+      c.feats = await loadFeatures(c.path, { cacheDir: opt.cacheDir, durationHint: c.duration });
+      if (c.feats.cached) cachedCount++;
+      c.usableAudio = c.feats.frames > 200 && c.feats.activity >= opt.minActivity && c.feats.rmsDb >= opt.minRmsDb;
+      c.audioNote = c.usableAudio ? null : (c.feats.rmsDb < opt.minRmsDb ? 'audio is silent' : 'audio is a constant tone or hum');
+    } catch (e) {
+      c.audioNote = 'audio could not be read';
+      warnings.push(`${c.name}: ${e.message}`);
+    }
+    doneAudio += c.duration;
+    progress({ stage: 'Listening to audio', detail: c.name, fraction: totalAudio ? doneAudio / totalAudio : 1 });
+  });
+  timings.fingerprints = Date.now() - t0;
+  timings.audioSeconds = totalAudio;
+  timings.fingerprintsFromCache = cachedCount;
+
+  // ---------- 3. reference device
+  t0 = Date.now();
+  const usableSeconds = (d) => d.clips.reduce((s, c) => s + (c.usableAudio ? c.duration : 0), 0);
+  const ranked = [...devices].sort((a, b) => usableSeconds(b) - usableSeconds(a) || (a.type === 'audio' ? -1 : 1));
+  const reference = ranked[0];
+  const placed = []; // { clip, deviceId }
+  const deviceById = new Map(devices.map((d) => [d.id, d]));
+  for (const d of devices) {
+    d.locked = false; d.isClockMaster = false; d.offset = null; d.lockMethod = null; d.probes = []; d.lockStage = null; d.lockMs = 0; d.isReference = false;
+  }
+
+  function addPlaced(c) {
+    if (c.feats && c.usableAudio && !placed.some((p) => p.clip === c)) placed.push({ clip: c, deviceId: c.deviceId });
+  }
+
+  if (reference) {
+    reference.isReference = true; reference.locked = true; reference.offset = 0; reference.lockMethod = 'reference';
+    const list = reference.clips.filter((c) => c.status !== 'slowmo').sort((a, b) => a.deviceTime - b.deviceTime);
+    let prev = null;
+    for (const c of list) {
+      c.start = c.deviceTime; c.status = 'confirmed'; c.method = 'reference track'; c.residual = 0;
+      // recorders split long takes into back-to-back files: butt those together exactly
+      if (prev && reference.type === 'audio' && Math.abs(c.deviceTime - (prev.deviceTime + prev.duration)) < 3) {
+        c.start = prev.start + prev.duration; c.method = 'reference track, joined to previous file';
+      }
+      prev = c;
+      addPlaced(c);
+    }
+  }
+
+  // ---------- anchors (clips the user already synced in their editor)
+  const clipByKey = new Map();
+  for (const c of all) {
+    clipByKey.set(`${parentKey(c.path)}/${nameKey(c.path)}`, c);
+    const k = nameKey(c.path);
+    clipByKey.set(k, clipByKey.has(k) ? null : c); // null = ambiguous name
+  }
+  const findClip = (ref) => clipByKey.get(`${ref.parent}/${ref.name}`) || clipByKey.get(ref.name) || null;
+  const anchorPairs = [];
+  for (const p of anchors.pairs || []) {
+    const a = findClip(p.a), b = findClip(p.b);
+    if (a && b && a.deviceId !== b.deviceId) anchorPairs.push({ a, b, delta: p.delta });
+  }
+  /** Where a placed partner says this clip must start, or null. */
+  function pinFor(c) {
+    for (const p of anchorPairs) {
+      if (p.a === c && p.b.start != null && p.b.status === 'confirmed') return { start: p.b.start - p.delta, partner: p.b };
+      if (p.b === c && p.a.start != null && p.a.status === 'confirmed') return { start: p.a.start + p.delta, partner: p.a };
+    }
+    return null;
+  }
+
+  // ---------- matching helpers
+  /** Best match of clip segment against already placed audio from other devices. */
+  function search(c, segStart, segLen, predicted, window, wide, filter) {
+    let best = null;
+    const segSec = segLen / FRAME_RATE;
+    for (const p of placed) {
+      if (p.deviceId === c.deviceId) continue;
+      if (filter && !filter(p.clip)) continue;
+      const q = p.clip;
+      let lagMin = -Infinity, lagMax = Infinity;
+      if (Number.isFinite(window)) {
+        if (q.start + q.duration < predicted - window || q.start > predicted + window + segSec) continue;
+        lagMin = (predicted - window - q.start) * FRAME_RATE;
+        lagMax = (predicted + window - q.start) * FRAME_RATE;
+      }
+      const m = correlate(c.feats, segStart, segLen, q.feats, lagMin, lagMax);
+      if (!m) continue;
+      m.time = q.start + m.lag / FRAME_RATE; // timeline time of the segment's first frame
+      m.to = q;
+      m.strong = isStrong(m, wide);
+      if (!best || (m.strong && !best.strong) || (m.strong === best.strong && m.score > best.score)) best = m;
+    }
+    return best;
+  }
+
+  /** The stretch of a clip with the most going on in it. */
+  function busiestSegment(c, seconds) {
+    const len = Math.min(c.feats.frames, Math.round(seconds * FRAME_RATE));
+    if (len >= c.feats.frames) return { start: 0, len };
+    const step = 5 * FRAME_RATE;
+    let best = 0, bestE = -1;
+    for (let s = 0; s + len <= c.feats.frames; s += step) {
+      const e = c.feats.energy[s + len] - c.feats.energy[s];
+      if (e > bestE) { bestE = e; best = s; }
+    }
+    return { start: best, len };
+  }
+
+  function pickProbes(d) {
+    const ok = d.clips.filter((c) => c.usableAudio && c.status !== 'slowmo' && c.duration >= opt.minProbeSeconds)
+      .sort((a, b) => a.deviceTime - b.deviceTime);
+    if (!ok.length) return [];
+    const n = Math.min(opt.probesPerDevice, ok.length);
+    const picks = [];
+    for (let i = 0; i < n; i++) {
+      const bucket = ok.slice(Math.floor((i * ok.length) / n), Math.floor(((i + 1) * ok.length) / n));
+      picks.push(bucket.reduce((a, b) => (b.duration > a.duration ? b : a)));
+    }
+    return picks;
+  }
+
+  function tryLock(d) {
+    const began = Date.now();
+    const finish = (ok) => { d.lockMs += Date.now() - began; return ok; };
+    // offsets implied by the user's own synced XML
+    const implied = [];
+    for (const c of d.clips) {
+      if (c.status === 'slowmo') continue;
+      const pin = pinFor(c);
+      if (pin) implied.push(pin.start - c.deviceTime);
+    }
+    if (implied.length) {
+      const med = median(implied);
+      const spread = Math.max(...implied.map((x) => Math.abs(x - med)));
+      if (spread > opt.agreeTolerance) warnings.push(`${d.name}: the clips you synced by hand disagree with each other by up to ${spread.toFixed(1)} s. The middle value was used.`);
+      d.locked = true; d.offset = med; d.lockMethod = `your synced XML (${implied.length} clip${implied.length > 1 ? 's' : ''})`;
+      return finish(true);
+    }
+    if (!placed.length) return finish(false);
+    const probes = pickProbes(d);
+    if (!probes.length) return finish(false);
+    d.probes = probes.map((c) => ({ clip: c.name, seconds: 0, stage: null, offset: null, score: null, z: null, matchedTo: null, agreed: false }));
+    for (let s = 0; s < opt.stageWindows.length; s++) {
+      const window = opt.stageWindows[s];
+      const wide = !Number.isFinite(window) || window > 60;
+      const hits = [];
+      probes.forEach((c, i) => {
+        const seg = busiestSegment(c, opt.probeSeconds);
+        const predicted = c.deviceTime + seg.start / FRAME_RATE;
+        const m = search(c, seg.start, seg.len, predicted, window, wide);
+        const rec = d.probes[i];
+        rec.seconds = seg.len / FRAME_RATE;
+        if (m && (rec.score == null || m.strong || m.score > rec.score)) {
+          rec.stage = opt.stageNames[s]; rec.score = m.score; rec.z = m.z; rec.matchedTo = m.to.name;
+          rec.offset = m.time - predicted; rec.strong = m.strong;
+        }
+        if (m && m.strong) hits.push({ i, c, seg, offset: m.time - predicted, m });
+      });
+      // largest group of probes that agree
+      let group = [];
+      for (const h of hits) {
+        const g = hits.filter((x) => Math.abs(x.offset - h.offset) <= opt.agreeTolerance);
+        if (g.length > group.length) group = g;
+      }
+      if (group.length === 1 && hits.length === 1) {
+        // Only one clip overlaps anything. Accept it only if a second, separate
+        // part of the same clip lands on the same offset.
+        const h = group[0];
+        const c = h.c;
+        const len = Math.min(h.seg.len, Math.floor(c.feats.frames / 2));
+        const other = h.seg.start >= c.feats.frames - (h.seg.start + h.seg.len) ? 0 : c.feats.frames - len;
+        const separate = Math.abs(other - h.seg.start) >= Math.min(len, h.seg.len) * 0.9 && len >= 5 * FRAME_RATE;
+        if (separate) {
+          const predicted = c.deviceTime + other / FRAME_RATE + h.offset;
+          const m2 = search(c, other, len, predicted, 2, false);
+          if (m2 && m2.strong && Math.abs(m2.time - predicted) < 0.15) group = [h, h];
+        }
+      }
+      if (group.length >= 2) {
+        d.locked = true;
+        d.offset = median(group.map((g) => g.offset));
+        d.lockStage = opt.stageNames[s];
+        const distinct = new Set(group.map((g) => g.i)).size;
+        d.lockMethod = distinct >= 2 ? `audio, ${distinct} of ${probes.length} probe clips agree` : 'audio, two parts of one clip agree';
+        for (const g of group) d.probes[g.i].agreed = true;
+        return finish(true);
+      }
+      progress({ stage: 'Finding each device\'s clock offset', detail: `${d.name}: nothing ${opt.stageNames[s]}, searching wider` });
+    }
+    return finish(false);
+  }
+
+  /** Fine-tunes one clip around a predicted start. Returns true when audio confirmed it. */
+  function fineTune(c, predicted, window, filter) {
+    const frames = c.feats.frames;
+    const segLen = Math.min(frames, Math.round(opt.fineSegmentSeconds * FRAME_RATE));
+    const starts = frames <= 1.5 * segLen ? [0] : [0.1, 0.5, 0.9].map((f) => Math.round(Math.min(frames - segLen, Math.max(0, f * frames - segLen / 2))));
+    const len = frames <= 1.5 * segLen ? frames : segLen;
+    const found = [];
+    for (const s of starts) {
+      const m = search(c, s, len, predicted + s / FRAME_RATE, window, false, filter);
+      if (m && m.strong) found.push({ s, start: m.time - s / FRAME_RATE, m });
+    }
+    if (!found.length) return false;
+    const mid = median(found.map((f) => f.start));
+    const good = found.filter((f) => Math.abs(f.start - mid) < 0.25);
+    const best = good.reduce((a, b) => (b.m.score > a.m.score ? b : a));
+    c.start = median(good.map((f) => f.start));
+    c.score = best.m.score; c.z = best.m.z; c.matchedTo = best.m.to.name; c.matchedDevice = deviceById.get(best.m.to.deviceId).name;
+    if (good.length >= 2) {
+      const a = good[0], b = good[good.length - 1];
+      const dt = (b.s - a.s) / FRAME_RATE;
+      c.driftPpm = dt > 60 ? ((b.start - a.start) / dt) * 1e6 : null;
+    }
+    return true;
+  }
+
+  function placeDevice(d) {
+    const clockWord = d.timeBase === 'timecode' ? 'timecode' : 'clock';
+    for (const c of d.clips) {
+      if (c.status === 'slowmo') continue;
+      const predicted = c.deviceTime + d.offset;
+      const pin = pinFor(c);
+      if (pin) {
+        c.start = pin.start; c.status = 'confirmed'; c.method = 'your sync'; c.pinned = true; c.matchedTo = pin.partner.name;
+        continue;
+      }
+      if (c.usableAudio && fineTune(c, predicted, opt.fineWindow)) {
+        c.status = 'confirmed'; c.method = 'audio match';
+      } else {
+        c.start = predicted; c.status = 'estimated'; c.method = `device ${clockWord} + offset`;
+        c.reason = !c.hasAudio ? 'no audio track' : (c.audioNote || (c.feats && c.feats.activity < 0.06 ? 'audio has little to match (tone, hum or near silence)' : 'nothing else was recording sound here'));
+      }
+    }
+    // the audio-confirmed clips give a better offset than the probes did
+    const confirmed = d.clips.filter((c) => c.status === 'confirmed' && !c.pinned);
+    if (confirmed.length) {
+      d.offset = median(confirmed.map((c) => c.start - c.deviceTime));
+      for (const c of d.clips) if (c.status === 'estimated') c.start = c.deviceTime + d.offset;
+    }
+    for (const c of d.clips) if (c.status === 'confirmed') addPlaced(c);
+  }
+
+  // ---------- 4. lock and place, device by device
+  const isManual = (d) => manual[d.id] != null && Number.isFinite(manual[d.id]) && d !== reference;
+  let pending = ranked.filter((d) => d !== reference && !isManual(d));
+  let moved = true;
+  while (pending.length && moved) {
+    moved = false;
+    for (const d of [...pending]) {
+      progress({ stage: 'Finding each device\'s clock offset', detail: d.name });
+      if (tryLock(d)) {
+        progress({ stage: 'Placing clips', detail: d.name });
+        placeDevice(d);
+        pending = pending.filter((x) => x !== d);
+        moved = true;
+      }
+    }
+  }
+  for (const d of pending) {
+    for (const c of d.clips) {
+      if (c.status === 'slowmo') continue;
+      c.status = 'unsynced'; c.method = 'not placed';
+      c.reason = d.clips.some((x) => x.usableAudio) ? 'no match found for this device: line up one clip by hand' : 'this device has no usable audio: line up one clip by hand';
+    }
+  }
+  timings.locking = devices.reduce((s, d) => s + d.lockMs, 0);
+  timings.placing = Date.now() - t0 - timings.locking;
+
+  // ---------- 5. refine: short clips against longer recordings, and second chances
+  t0 = Date.now();
+  progress({ stage: 'Checking every clip against the long recordings' });
+  const order = all.filter((c) => (c.status === 'confirmed' || c.status === 'estimated') && c.usableAudio && !c.pinned)
+    .sort((a, b) => a.duration - b.duration);
+  for (const c of order) {
+    const before = c.start;
+    const wasEstimated = c.status === 'estimated';
+    const longer = (q) => q.duration > c.duration;
+    if (fineTune(c, c.start, wasEstimated ? opt.fineWindow : 2, wasEstimated ? null : longer)) {
+      if (wasEstimated) { c.status = 'confirmed'; c.method = 'audio match (second pass)'; c.reason = null; addPlaced(c); }
+      else if (Math.abs(c.start - before) > 0.005 && c.method === 'reference track') c.method = 'reference track, aligned to a longer recording';
+    } else {
+      c.start = before;
+    }
+  }
+  // Clips that no placed audio covers can still overlap each other (two cameras
+  // rolling while the recorder was off). Sync those to each other; their place in
+  // the day still comes from the clock, which is fine because nothing else was recording.
+  const islands = all.filter((c) => c.status === 'estimated' && c.usableAudio).sort((a, b) => b.duration - a.duration);
+  for (const c of islands) {
+    if (fineTune(c, c.start, opt.fineWindow)) {
+      const partner = all.find((q) => q.name === c.matchedTo && q.deviceId !== c.deviceId && q.status === 'estimated');
+      c.status = 'confirmed'; c.reason = null;
+      c.method = 'audio match to ' + c.matchedDevice + ', time of day from clock';
+      if (partner) { partner.status = 'confirmed'; partner.reason = null; partner.matchedTo = c.name; partner.method = 'audio match to ' + deviceById.get(c.deviceId).name + ', time of day from clock'; partner.island = true; }
+      c.island = true;
+    }
+    if (!placed.some((p) => p.clip === c)) placed.push({ clip: c, deviceId: c.deviceId });
+  }
+  // pins never move relative to the clip the user lined them up with
+  for (const c of all) {
+    if (!c.pinned) continue;
+    const pin = pinFor(c);
+    if (pin) c.start = pin.start;
+  }
+  // Time of day on the timeline follows the first camera's clock: camera clocks are
+  // usually set properly, recorder clocks often are not.
+  const clockMaster = devices.find((d) => d.locked && d.type === 'camera' && d.clips.some((c) => c.status === 'confirmed')) || reference;
+  if (clockMaster) {
+    const basis = clockMaster.clips.filter((c) => c.status === 'confirmed');
+    const shift = basis.length ? median(basis.map((c) => c.start - c.clockStart)) : 0;
+    for (const c of all) if (c.start != null) c.start -= shift;
+    for (const d of devices) if (d.locked) d.offset -= shift;
+    clockMaster.isClockMaster = true;
+  }
+  // Devices the user gave an offset for: "this clock is X behind the timeline".
+  for (const d of devices.filter(isManual)) {
+    d.locked = true; d.offset = manual[d.id]; d.lockMethod = 'offset you entered';
+    placeDevice(d);
+  }
+  for (const d of devices) {
+    if (!d.locked) continue;
+    const conf = d.clips.filter((c) => c.status === 'confirmed' && !c.island);
+    if (conf.length && !d.isReference) d.offset = median(conf.map((c) => c.start - c.deviceTime));
+    for (const c of d.clips) {
+      if (c.status === 'estimated') c.start = c.deviceTime + d.offset;
+      if (c.start != null) c.residual = c.start - (c.deviceTime + d.offset);
+    }
+  }
+  timings.refine = Date.now() - t0;
+  timings.total = Date.now() - tStart;
+
+  return buildResult(devices, all, reference, timings, warnings, anchorPairs.length);
+}
+
+function buildResult(devices, all, reference, timings, warnings, anchorCount) {
+  const out = {
+    reference: reference ? reference.id : null,
+    timings,
+    warnings,
+    anchorPairs: anchorCount,
+    counts: { confirmed: 0, estimated: 0, slowmo: 0, unsynced: 0 },
+    devices: [],
+    clips: [],
+    pairOffsets: [],
+  };
+  for (const d of devices) {
+    const placedClips = d.clips.filter((c) => c.start != null);
+    const conf = d.clips.filter((c) => c.status === 'confirmed');
+    const basis = conf.length ? conf : placedClips;
+    const drifts = d.clips.map((c) => c.driftPpm).filter((x) => x != null);
+    out.devices.push({
+      id: d.id, name: d.name, type: d.type, model: d.model || null,
+      isReference: d.isReference, isClockMaster: !!d.isClockMaster, locked: d.locked,
+      timeBase: d.timeBase, tcMode: d.tcMode,
+      offset: d.locked ? d.offset : null,
+      // how far this device's clock / timecode is from the timeline
+      clockDifference: basis.length ? median(basis.map((c) => c.start - c.clockStart)) : null,
+      timecodeDifference: basis.some((c) => c.tcSeconds != null)
+        ? median(basis.filter((c) => c.tcSeconds != null).map((c) => wrapDay(secondsOfDay(c.start) - c.tcSeconds))) : null,
+      lockMethod: d.lockMethod, lockStage: d.lockStage, lockMs: d.lockMs,
+      probes: d.probes.map((p) => ({ ...p })),
+      driftPpm: drifts.length ? median(drifts) : null,
+      residualSpread: basis.length ? Math.max(...basis.map((c) => Math.abs(c.residual || 0))) : null,
+      counts: countBy(d.clips),
+    });
+    for (const c of d.clips) {
+      out.counts[c.status] = (out.counts[c.status] || 0) + 1;
+      const { feats, ...rest } = c; // fingerprints stay in the engine
+      out.clips.push({ ...rest, deviceName: d.name, activity: feats ? feats.activity : null, rmsDb: feats ? feats.rmsDb : null });
+    }
+  }
+  const locked = out.devices.filter((d) => d.locked);
+  for (const a of locked) for (const b of locked) {
+    if (a.id < b.id || a === b) continue;
+    out.pairOffsets.push({ a: b.id, b: a.id, clock: a.clockDifference - b.clockDifference,
+      timecode: a.timecodeDifference != null && b.timecodeDifference != null ? a.timecodeDifference - b.timecodeDifference : null });
+  }
+  return out;
+}
+
+function countBy(clips) {
+  const n = { confirmed: 0, estimated: 0, slowmo: 0, unsynced: 0 };
+  for (const c of clips) n[c.status] = (n[c.status] || 0) + 1;
+  return n;
+}
+
+/** Seconds since local midnight for a timeline time (seconds since 1970). */
+function secondsOfDay(t) {
+  const d = new Date(t * 1000);
+  return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000;
+}
+
+module.exports = { runSync, secondsOfDay, median, DEFAULTS };

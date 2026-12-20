@@ -1,0 +1,87 @@
+'use strict';
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const path = require('path');
+const { Worker } = require('worker_threads');
+const engine = require('../engine');
+
+let win = null;
+let lastSynced = null;
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1320,
+    height: 880,
+    minWidth: 980,
+    minHeight: 640,
+    backgroundColor: '#14161a',
+    title: 'AnySync',
+    autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false },
+  });
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.on('closed', () => { win = null; });
+}
+
+app.whenReady().then(() => {
+  createWindow();
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+
+const send = (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); };
+
+ipcMain.handle('version', () => app.getVersion());
+
+ipcMain.handle('pick-folder', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose the shoot folder', properties: ['openDirectory'] });
+  return r.canceled ? null : r.filePaths[0];
+});
+
+ipcMain.handle('pick-xml', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Choose a timeline you already synced',
+    properties: ['openFile'],
+    filters: [{ name: 'Editor timelines', extensions: ['xml', 'fcpxml'] }],
+  });
+  return r.canceled ? null : r.filePaths[0];
+});
+
+ipcMain.handle('pick-outdir', async (_e, suggested) => {
+  const r = await dialog.showOpenDialog(win, { title: 'Where should the files go?', defaultPath: suggested || undefined, properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled ? null : r.filePaths[0];
+});
+
+ipcMain.handle('scan', (_e, root) => engine.scanFolder(root, (done, total, name) => send('progress', { stage: 'Reading files', detail: name, fraction: total ? done / total : 0 })));
+
+ipcMain.handle('probe-paths', async (_e, paths) => {
+  const { clips, skipped } = await engine.probePaths(paths, (done, total, name) => send('progress', { stage: 'Reading files', detail: name, fraction: total ? done / total : 0 }));
+  return { devices: engine.groupIntoDevices(clips, null), skipped };
+});
+
+ipcMain.handle('read-anchors', (_e, file) => engine.readAnchors(file));
+
+ipcMain.handle('sync', (_e, project) => new Promise((resolve, reject) => {
+  const worker = new Worker(path.join(__dirname, 'worker.js'), {
+    workerData: { project, options: { cacheDir: path.join(app.getPath('userData'), 'fingerprints') } },
+  });
+  worker.on('message', (m) => {
+    if (m.type === 'progress') send('progress', m.progress);
+    else if (m.type === 'done') {
+      lastSynced = m.synced;
+      const tl = m.synced.timelines;
+      resolve({
+        report: m.synced.report,
+        sequences: tl.sequences.map((s) => ({ key: s.key, name: s.name, clips: s.items.length, seconds: s.items.reduce((x, it) => Math.max(x, it.startF + it.durF), 0) / tl.rate.fps })),
+        rate: tl.rate,
+      });
+    } else if (m.type === 'error') reject(new Error(m.message));
+  });
+  worker.on('error', reject);
+}));
+
+ipcMain.handle('export', (_e, outDir, formats) => {
+  if (!lastSynced) throw new Error('Sync first, then export.');
+  return engine.exportAll(lastSynced, outDir, formats);
+});
+
+ipcMain.handle('show-in-folder', (_e, file) => shell.showItemInFolder(file));
