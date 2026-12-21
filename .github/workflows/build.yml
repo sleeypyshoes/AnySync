@@ -18,8 +18,19 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npm ci
       - run: npm test
-  release:
+  # make the release once, before both builds upload to it, so they can't race to create it
+  create-release:
     needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          V="v$(node -p "require('./package.json').version")"
+          gh release view "$V" >/dev/null 2>&1 || gh release create "$V" --title "AnySync ${V#v}" --notes-file release-notes.md --target "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  release:
+    needs: create-release
     strategy:
       fail-fast: false
       matrix:
