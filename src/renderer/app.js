@@ -286,33 +286,71 @@ async function exportDir() {
   const paths = state.devices.flatMap((d) => d.clips.map((c) => c.path));
   return (await guard(() => api.defaultExportDir(state.root, paths))) || null;
 }
+const soundChoice = () => ($('#fmtSound') && $('#fmtSound').value) || 'all';
 function renderLavList() {
   const recs = (state.synced && state.synced.recorders) || [];
-  const sound = ($$('input[name=fmtSound]').find((r) => r.checked) || {}).value || 'all';
   const box = $('#fmtLavs');
   if (!state.lavPick) state.lavPick = {};
-  box.classList.toggle('hidden', sound === 'all');
+  box.classList.toggle('hidden', soundChoice() === 'all');
   box.innerHTML = recs.length
     ? `<div class="muted small-text">Keep these recorders:</div>` + recs.map((r) => `<label class="check tight"><input type="checkbox" data-lav="${esc(r.id)}" ${state.lavPick[r.id] === false ? '' : 'checked'}> 🎙 ${esc(r.name)}</label>`).join('')
     : '<div class="warn small-text">There are no separate sound recorders in this shoot, so a lav-only timeline would have no sound.</div>';
 }
-const PROJECT_DEFAULTS = { premiere: true, resolve: false, finalcut: false, template: null };
-function loadProjectFolderSettings() {
-  try { return Object.assign({}, PROJECT_DEFAULTS, JSON.parse(localStorage.getItem('anysync.projectFolders') || '{}')); } catch (_) { return { ...PROJECT_DEFAULTS }; }
+// Export choices are remembered, so most days it's open and press Export.
+const EXPORT_DEFAULTS = { editors: { premiere: true, resolve: false, finalcut: false }, projectFolders: true, template: null, sound: 'all', report: true, review: false, reviewSeq: 'tight', reviewSize: '720' };
+function loadExportPrefs() {
+  let p = null;
+  try { p = JSON.parse(localStorage.getItem('anysync.exportPrefs') || 'null'); } catch (_) { p = null; }
+  if (!p) {
+    p = {};
+    // carry over the 0.9 project folder settings
+    try {
+      const old = JSON.parse(localStorage.getItem('anysync.projectFolders') || 'null');
+      if (old) p = { editors: { premiere: old.premiere !== false, resolve: !!old.resolve, finalcut: !!old.finalcut }, template: old.template || null };
+    } catch (_) { /* ignore */ }
+  }
+  return { ...EXPORT_DEFAULTS, ...p, editors: { ...EXPORT_DEFAULTS.editors, ...(p.editors || {}) } };
 }
-let projectFolders = loadProjectFolderSettings();
-const saveProjectFolders = () => localStorage.setItem('anysync.projectFolders', JSON.stringify(projectFolders));
-function showProjectFolders() {
-  $('#pjPremiere').checked = !!projectFolders.premiere;
-  $('#pjResolve').checked = !!projectFolders.resolve;
-  $('#pjFinalCut').checked = !!projectFolders.finalcut;
-  $('#pjTemplate').textContent = projectFolders.template || 'none';
-  $('#pjClearTemplate').classList.toggle('hidden', !projectFolders.template);
+let exportPrefs = loadExportPrefs();
+const saveExportPrefs = () => localStorage.setItem('anysync.exportPrefs', JSON.stringify(exportPrefs));
+function readExportForm() {
+  for (const b of $$('.ed-chip')) exportPrefs.editors[b.dataset.ed] = b.classList.contains('on');
+  exportPrefs.sound = soundChoice();
+  exportPrefs.projectFolders = $('#exProjects').checked;
+  exportPrefs.report = $('#fmtReport').checked;
+  exportPrefs.review = $('#fmtReview').checked;
+  exportPrefs.reviewSeq = $('#fmtReviewSeq').value;
+  exportPrefs.reviewSize = $('#fmtReviewSize').value;
+  saveExportPrefs();
+}
+function showExportForm() {
+  for (const b of $$('.ed-chip')) { const on = !!exportPrefs.editors[b.dataset.ed]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+  $('#fmtSound').value = exportPrefs.sound;
+  $('#exProjects').checked = !!exportPrefs.projectFolders;
+  $('#fmtReport').checked = !!exportPrefs.report;
+  $('#fmtReview').checked = !!exportPrefs.review;
+  $('#fmtReviewSeq').value = exportPrefs.reviewSeq;
+  $('#fmtReviewSize').value = exportPrefs.reviewSize;
+  $('#pjTemplate').textContent = exportPrefs.template || 'none';
+  $('#pjClearTemplate').classList.toggle('hidden', !exportPrefs.template);
+  updateExportSummary();
+}
+function updateExportSummary() {
+  const bits = [{ all: 'all sound', lavs: 'lav tracks only', both: 'both sound versions' }[soundChoice()]];
+  if ($('#exProjects').checked) bits.push('project folders');
+  if ($('#fmtReport').checked) bits.push('sync report');
+  if ($('#fmtReview').checked) bits.push('review video');
+  $('#exMoreSum').textContent = '· ' + bits.join(', ');
+  $('#reviewOpts').classList.toggle('hidden', !$('#fmtReview').checked);
+  renderLavList();
+  const editors = $$('.ed-chip.on').length;
+  const any = editors || $('#fmtReport').checked || $('#fmtReview').checked;
+  $('#btnExportGo').disabled = !any;
+  $('#btnExportGo').textContent = editors ? 'Export' : any ? 'Save' : 'Pick an editor';
 }
 async function openExportPanel() {
   $('#exportResult').innerHTML = '';
-  renderLavList();
-  showProjectFolders();
+  showExportForm();
   $('#exportDir').textContent = (await exportDir()) || 'Choose a folder';
   $('#exportPanel').classList.remove('hidden');
 }
@@ -323,13 +361,17 @@ async function changeExportDir() {
   $('#exportDir').textContent = dir;
 }
 async function runExport() {
-  const sound = ($$('input[name=fmtSound]').find((r) => r.checked) || {}).value || 'all';
+  readExportForm();
+  const ed = exportPrefs.editors;
+  const sound = exportPrefs.sound;
   const lavDevices = ((state.synced && state.synced.recorders) || []).filter((r) => state.lavPick && state.lavPick[r.id] !== false).map((r) => r.id);
-  if (sound !== 'all' && !lavDevices.length && ($('#fmtPremiere').checked || $('#fmtFinalCut').checked)) { toast('Tick at least one recorder to keep, or choose Everything.'); return; }
-  projectFolders = { premiere: $('#pjPremiere').checked, resolve: $('#pjResolve').checked, finalcut: $('#pjFinalCut').checked, template: projectFolders.template || null };
-  saveProjectFolders();
-  const formats = { premiere: $('#fmtPremiere').checked, finalcut: $('#fmtFinalCut').checked, report: $('#fmtReport').checked, sound, lavDevices, projects: projectFolders };
-  if (!formats.premiere && !formats.finalcut && !formats.report && !$('#fmtReview').checked) { toast('Tick at least one thing to export.'); return; }
+  const timelines = ed.premiere || ed.resolve || ed.finalcut;
+  if (sound !== 'all' && !lavDevices.length && timelines) { toast('Tick at least one recorder to keep, or choose Everything for the sound.'); $('#exMore').open = true; return; }
+  const projects = exportPrefs.projectFolders
+    ? { premiere: !!ed.premiere, resolve: !!ed.resolve, finalcut: !!ed.finalcut, template: exportPrefs.template || null }
+    : { premiere: false, resolve: false, finalcut: false, template: null };
+  const formats = { premiere: !!(ed.premiere || ed.resolve), finalcut: !!ed.finalcut, report: !!exportPrefs.report, sound, lavDevices, projects };
+  if (!formats.premiere && !formats.finalcut && !formats.report && !exportPrefs.review) { toast('Pick at least one editor to export for.'); return; }
   let dir = await exportDir();
   if (!dir) { await changeExportDir(); dir = state.exportDir; }
   if (!dir) return;
@@ -337,7 +379,7 @@ async function runExport() {
   if (!res) return;
   state.lastOutDir = dir;
   const sep = dir.includes('\\') ? '\\' : '/';
-  if ($('#fmtReview').checked) startReview(dir.replace(/[\\/]+$/, '') + sep + 'Review videos', $('#fmtReviewSeq').value, $('#fmtReviewSize').value);
+  if (exportPrefs.review) startReview(dir.replace(/[\\/]+$/, '') + sep + 'Review videos', $('#fmtReviewSeq').value, $('#fmtReviewSize').value);
   const box = $('#exportResult');
   box.innerHTML = `<div>Saved ${res.files.length} file${res.files.length === 1 ? '' : 's'} · <a data-open="${esc(dir)}">Open the folder</a></div>` +
     res.files.map((f) => `<div><a data-file="${esc(f)}">${esc(f.slice(dir.length).replace(/^[\\/]/, ''))}</a></div>`).join('') +
@@ -348,7 +390,7 @@ async function runExport() {
     ].filter(Boolean).join(' ')}</div>` : '') +
     ((state.synced.removed || []).length ? `<div class="muted">${state.synced.removed.length} clip${state.synced.removed.length === 1 ? ' you took out is' : 's you took out are'} left out.</div>` : '') +
     (res.older ? `<div class="muted">The previous export was moved to ${esc(res.older.slice(dir.length).replace(/^[\\/]/, ''))}.</div>` : '') +
-    ($('#fmtReview').checked ? `<div class="muted">The review video is rendering into Review videos; its progress is at the bottom of the window.</div>` : '');
+    (exportPrefs.review ? `<div class="muted">The review video is rendering into Review videos; its progress is at the bottom of the window.</div>` : '');
   const ps = state.proxy && state.proxy.summary;
   if (ps && (ps.made || ps.reused || ps.found)) {
     box.innerHTML += `<div class="muted" style="margin-top:8px">Proxies: Final Cut attaches them automatically. In Resolve, select the clips and use Link Proxy Media. In Premiere, select the clips, choose Proxy > Attach Proxies and point it at the first proxy.</div>`;
@@ -592,54 +634,88 @@ function gb(bytes) {
   if (bytes == null) return '?';
   return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(0.1, bytes / 1e6).toFixed(1)} MB`;
 }
+// Deliver choices are remembered between shoots.
+const DELIVER_DEFAULTS = { media: 'proxies', audio: true, review: false, reviewSeq: 'tight', reviewSize: '720' };
+let deliverPrefs = (() => { try { return { ...DELIVER_DEFAULTS, ...(JSON.parse(localStorage.getItem('anysync.deliverPrefs') || 'null') || {}) }; } catch (_) { return { ...DELIVER_DEFAULTS }; } })();
+function readDeliverForm() {
+  deliverPrefs = { media: $('#dlMedia').value, audio: $('#dlAudio').checked, review: $('#dlReview').checked, reviewSeq: $('#dlReviewSeq').value, reviewSize: $('#dlReviewSize').value };
+  localStorage.setItem('anysync.deliverPrefs', JSON.stringify(deliverPrefs));
+  $('#dlReviewOpts').classList.toggle('hidden', !deliverPrefs.review);
+}
+function showDeliverForm() {
+  $('#dlMedia').value = deliverPrefs.media;
+  $('#dlAudio').checked = !!deliverPrefs.audio;
+  $('#dlReview').checked = !!deliverPrefs.review;
+  $('#dlReviewSeq').value = deliverPrefs.reviewSeq;
+  $('#dlReviewSize').value = deliverPrefs.reviewSize;
+  $('#dlReviewOpts').classList.toggle('hidden', !deliverPrefs.review);
+}
 function deliveryOptions() {
   return {
-    media: ($$('input[name=dlMedia]').find((r) => r.checked) || {}).value || 'proxies',
+    media: $('#dlMedia').value || 'proxies',
     audio: $('#dlAudio').checked,
     destination: state.deliverDest,
     folderName: $('#dlName').value.trim() || `${state.name || 'Shoot'} - delivery`,
   };
 }
+function destLabel(p) {
+  const c = state.cloud.find((x) => x.path === p);
+  return c ? c.label : p ? p.split(/[\\/]/).filter(Boolean).pop() : 'nowhere yet';
+}
 function renderDestinations() {
-  const box = $('#dlDest');
-  const rows = state.cloud.map((c) => `<label class="check tight"><input type="radio" name="dlDest" value="${esc(c.path)}" ${state.deliverDest === c.path ? 'checked' : ''}> ${esc(c.label)}</label><div class="dest-path">${esc(c.path)}</div>`);
+  const sel = $('#dlDestSel');
   const custom = state.deliverDest && !state.cloud.some((c) => c.path === state.deliverDest) ? state.deliverDest : null;
-  rows.push(`<label class="check tight"><input type="radio" name="dlDest" value="__other" ${custom ? 'checked' : ''}> Another folder <button class="btn small" id="dlPick">Choose</button></label>${custom ? `<div class="dest-path">${esc(custom)}</div>` : ''}`);
-  if (!state.cloud.length) rows.unshift('<div class="muted small-text" style="margin-bottom:6px">No Google Drive, Dropbox or OneDrive folder was found. Install Google Drive for desktop or the Dropbox app and sign in, or pick any folder.</div>');
-  box.innerHTML = rows.join('');
+  sel.innerHTML = state.cloud.map((c) => `<option value="${esc(c.path)}">${esc(c.label)}</option>`).join('') +
+    (custom ? `<option value="${esc(custom)}">${esc(destLabel(custom))}</option>` : '') +
+    (state.deliverDest ? '' : '<option value="" disabled>Choose a folder</option>') +
+    '<option value="__other">Another folder…</option>';
+  sel.value = state.deliverDest || '';
+  $('#dlDestPath').textContent = state.deliverDest || (state.cloud.length ? '' : 'No Google Drive, Dropbox or OneDrive folder found on this computer. Install one of their desktop apps and sign in, or pick any folder.');
+}
+async function pickDeliverFolder() {
+  const dir = await api.pickOutDir(state.deliverDest);
+  if (dir) state.deliverDest = dir;
+  renderDestinations();
+  refreshPlan();
 }
 let planTimer = null;
 async function refreshPlan() {
   clearTimeout(planTimer);
   planTimer = setTimeout(async () => {
     const box = $('#dlPlan');
-    if (!state.deliverDest) { box.textContent = 'Choose where to upload to.'; $('#btnDeliverGo').disabled = true; return; }
+    const go = $('#btnDeliverGo');
+    if (!state.deliverDest) { box.innerHTML = '<div class="plan-main">Choose where to send it.</div>'; go.disabled = true; return; }
     const plan = await guard(() => api.planDelivery(deliveryOptions()));
     if (!plan) return;
-    const parts = [];
-    if (plan.proxies) parts.push(`${plan.proxies} proxies`);
-    if (plan.originals) parts.push(`${plan.originals} full camera files`);
-    if (plan.audio) parts.push(`${plan.audio} sound files`);
-    box.innerHTML = `<div><b>${plan.files} files, ${gb(plan.totalBytes)}</b>: ${parts.join(', ')}, plus timelines, report and read-me.</div>` +
-      (plan.alreadyBytes ? `<div>${gb(plan.alreadyBytes)} is already there from an earlier delivery and will be skipped.</div>` : '') +
-      `<div>Goes to ${esc(plan.root)}${plan.freeBytes != null ? ` (${gb(plan.freeBytes)} free)` : ''}</div>` +
-      plan.warnings.map((w) => `<div class="warn">${esc(w)}</div>`).join('');
-    $('#btnDeliverGo').disabled = plan.warnings.some((w) => w.startsWith('Not enough space'));
+    const fix = [];
+    if (plan.missingProxies && plan.media === 'proxies') {
+      const allMissing = !plan.proxies;
+      fix.push(`<div class="plan-issue"><span>${allMissing ? `None of the ${plan.missingProxies} camera clips have proxies yet` : `${plan.missingProxies} camera clip${plan.missingProxies === 1 ? ' has' : 's have'} no proxy yet`}, so ${allMissing ? 'the full files' : plan.missingProxies === 1 ? 'its full file' : 'their full files'} would be sent.</span><button class="btn small" data-fix="proxies">Make proxies first</button></div>`);
+    }
+    if (plan.noSpace) {
+      fix.push(`<div class="plan-issue bad"><span>Not enough space: it needs ${gb(plan.needBytes)} and there's ${gb(plan.freeBytes)} free.</span>${plan.media !== 'proxies' ? '<button class="btn small" data-fix="sendProxies">Send proxies instead</button>' : ''}<button class="btn small" data-fix="pick">Pick another place</button></div>`);
+    }
+    const what = [plan.proxies && `${plan.proxies} proxies`, plan.originals && `${plan.originals} full files`, plan.audio && `${plan.audio} sound files`].filter(Boolean).join(', ');
+    box.innerHTML = `<div class="plan-main"><b>${gb(plan.totalBytes)}</b> to ${esc(destLabel(state.deliverDest))}${plan.freeBytes != null ? ` <span class="muted">· ${gb(plan.freeBytes)} free</span>` : ''}</div>` +
+      `<div class="muted small-text">${plan.files} files: ${what || 'no media'}, plus timelines, report and read-me.${plan.alreadyBytes ? ` ${gb(plan.alreadyBytes)} is already there and will be skipped.` : ''}</div>` + fix.join('');
+    go.disabled = !!plan.noSpace;
   }, 120);
 }
 async function openDeliverPanel() {
   state.cloud = (await guard(() => api.cloudFolders())) || [];
   if (!state.deliverDest && state.cloud.length) state.deliverDest = state.cloud[0].path;
   if (!$('#dlName').value) $('#dlName').value = `${state.name || 'Shoot'} - delivery`;
+  showDeliverForm();
   renderDestinations();
   $('#deliverPanel').classList.remove('hidden');
   refreshPlan();
 }
 async function startDelivery() {
   const opts = deliveryOptions();
-  if (!opts.destination) { toast('Choose where to upload to.'); return; }
+  if (!opts.destination) { toast('Choose where to send it.'); return; }
+  readDeliverForm();
   $('#deliverPanel').classList.add('hidden');
-  state.pendingReview = $('#dlReview').checked ? { sequence: $('#dlReviewSeq').value, size: $('#dlReviewSize').value } : null;
+  state.pendingReview = deliverPrefs.review ? { sequence: deliverPrefs.reviewSeq, size: deliverPrefs.reviewSize } : null;
   state.delivery = { running: true, fraction: 0, summary: null, root: null, service: (state.cloud.find((c) => c.path === opts.destination) || {}).service || null };
   renderDeliverBar();
   await guard(() => api.startDelivery(opts));
@@ -800,10 +876,9 @@ function whenText(iso) {
   if (d.toDateString() === y.toDateString()) return `yesterday at ${t}`;
   return `${d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' })} at ${t}`;
 }
-const projView = { folder: 'all', sort: 'recent', search: '', list: [], folders: [], currentId: null, renaming: null };
+const projView = { folder: 'all', sort: 'recent', search: '', list: [], folders: [], currentId: null, renaming: null, expanded: null };
 async function openProjectsPanel() {
   await refreshProjects();
-  $('#btnProjectsClose').classList.toggle('hidden', !clipCount());
   $('#projectsPanel').classList.remove('hidden');
 }
 async function refreshProjects() {
@@ -818,7 +893,7 @@ function renderProjects() {
   const count = (id) => list.filter((p) => (id === 'none' ? !p.folder : p.folder === id)).length;
   const row = (id, icon, name, n, editable) => {
     if (projView.renaming === id) return `<div class="pf editing" data-folder="${esc(id)}"><input class="text-input pf-input" value="${esc(name)}" spellcheck="false"></div>`;
-    return `<div class="pf${projView.folder === id ? ' on' : ''}" data-folder="${esc(id)}"><span class="pf-name">${icon} ${esc(name)}</span><span class="pf-count">${n}</span>` +
+    return `<div class="pf${projView.folder === id ? ' on' : ''}${editable ? ' real' : ''}" data-folder="${esc(id)}"${editable ? ' draggable="true" title="Drag to reorder. Drop projects here to move them in."' : ''}><span class="pf-name">${icon} ${esc(name)}</span><span class="pf-count">${n}</span>` +
       (editable ? `<button class="pf-btn" data-fact="rename" title="Rename">✎</button><button class="pf-btn" data-fact="delete" title="Delete folder (keeps its projects)">×</button>` : '') + '</div>';
   };
   $('#projFolders').innerHTML = row('all', '🗂', 'All projects', list.length, false) +
@@ -835,17 +910,33 @@ function renderProjects() {
   const box = $('#projectList');
   const where = projView.folder === 'all' ? '' : projView.folder === 'none' ? ' outside folders' : ' in this folder';
   if (!list.length) { box.innerHTML = '<div class="empty small">No projects yet. Scan a folder or drop your footage on the window, and AnySync saves the project as you work.</div>'; return; }
-  if (!shown.length) { box.innerHTML = `<div class="empty small">${q ? 'No projects match that search.' : `No projects${where} yet. Drag a project here from All projects, or press New project.`}</div>`; return; }
+  if (!shown.length) { box.innerHTML = `<div class="empty small">${q ? 'No projects match that search.' : `No projects${where} yet. Drag a project onto this folder on the left, or press New project.`}</div>`; return; }
   const folderName = (id) => (folders.find((f) => f.id === id) || {}).name;
   box.innerHTML = shown.map((p) => {
     const c = p.counts || {};
-    const sync = p.synced ? `${p.stale ? 'Synced, then changed' : 'Synced'}: ${c.confirmed || 0} confirmed${c.estimated ? `, ${c.estimated} estimated` : ''}${c.unsynced ? `, ${c.unsynced} unsynced` : ''}` : 'Not synced yet';
-    const move = folders.length ? `<select class="proj-move" title="Move to a folder"><option value="">${p.folder ? 'Take out of folder' : 'Move to folder…'}</option>${folders.filter((f) => f.id !== p.folder).map((f) => `<option value="${esc(f.id)}">📁 ${esc(f.name)}</option>`).join('')}</select>` : '';
-    return `<div class="proj${p.id === currentId ? ' current' : ''}" data-id="${esc(p.id)}" draggable="true">
-      <div class="proj-main"><div class="proj-name">${esc(p.name)}${p.id === currentId ? ' <span class="badge">Open now</span>' : ''}${projView.folder === 'all' && p.folder && folderName(p.folder) ? ` <span class="proj-folder">📁 ${esc(folderName(p.folder))}</span>` : ''}</div>
-      <div class="muted small-text">Last worked on ${esc(whenText(p.updatedAt))} · ${p.cameras} camera${p.cameras === 1 ? '' : 's'}, ${p.tracks} track${p.tracks === 1 ? '' : 's'}, ${p.clips} clip${p.clips === 1 ? '' : 's'} · ${esc(sync)}${p.removed ? ` · ${p.removed} taken out` : ''}${p.proxies ? ` · ${p.proxies} prox${p.proxies === 1 ? 'y' : 'ies'}` : ''}</div>
-      ${p.root ? `<div class="muted small-text path">${esc(p.root)}</div>` : ''}</div>
-      <div class="proj-buttons">${move}<button class="btn small primary" data-act="open">Open</button><button class="btn small" data-act="delete">Delete</button></div>
+    const open = projView.expanded === p.id;
+    const dot = p.synced ? (p.stale ? 'stale' : 'synced') : 'none';
+    const dotTitle = p.synced ? (p.stale ? 'Synced, then changed' : 'Synced') : 'Not synced yet';
+    const tag = projView.folder === 'all' && p.folder && folderName(p.folder) ? `<span class="proj-folder">📁 ${esc(folderName(p.folder))}</span>` : '';
+    let details = '';
+    if (open) {
+      const sync = p.synced ? `${c.confirmed || 0} confirmed${c.estimated ? `, ${c.estimated} estimated` : ''}${c.unsynced ? `, ${c.unsynced} unsynced` : ''}${c.slowmo ? `, ${c.slowmo} slow motion` : ''}${p.stale ? ' (changed since, sync again)' : ''}` : 'Not synced yet';
+      const move = !folders.length ? '<span class="muted small-text">Make a folder on the left to file it.</span>' : `<select class="proj-move" title="Move to a folder"><option value="">${p.folder ? 'Take out of its folder' : 'Move to folder…'}</option>${folders.filter((f) => f.id !== p.folder).map((f) => `<option value="${esc(f.id)}">📁 ${esc(f.name)}</option>`).join('')}</select>`;
+      details = `<div class="proj-details">
+        <div class="kv"><span>Footage</span><b>${p.cameras} camera${p.cameras === 1 ? '' : 's'}, ${p.tracks} track${p.tracks === 1 ? '' : 's'}, ${p.clips} clip${p.clips === 1 ? '' : 's'}</b></div>
+        <div class="kv"><span>Sync</span><b>${esc(sync)}</b></div>
+        ${p.removed ? `<div class="kv"><span>Taken out</span><b>${p.removed} clip${p.removed === 1 ? '' : 's'}</b></div>` : ''}
+        <div class="kv"><span>Proxies</span><b>${p.proxies ? `${p.proxies} clip${p.proxies === 1 ? '' : 's'}` : 'None yet'}</b></div>
+        ${p.root ? `<div class="kv"><span>Rushes</span><b class="path" title="${esc(p.root)}">${esc(p.root)}</b></div>` : ''}
+        <div class="kv"><span>Made</span><b>${esc(whenText(p.createdAt))}</b></div>
+        <div class="proj-actions">${move}<span class="grow"></span><button class="btn small danger" data-act="delete">Delete</button></div>
+      </div>`;
+    }
+    return `<div class="proj${p.id === currentId ? ' current' : ''}${open ? ' open' : ''}" data-id="${esc(p.id)}" draggable="true">
+      <div class="proj-row"><span class="proj-caret">${open ? '▾' : '▸'}</span><i class="proj-dot ${dot}" title="${dotTitle}"></i>
+        <span class="proj-name">${esc(p.name)}</span>${p.id === currentId ? '<span class="badge">Open now</span>' : ''}${tag}
+        <span class="grow"></span><span class="proj-when">${esc(whenText(p.updatedAt))}</span>
+        <button class="btn small primary" data-act="open">Open</button></div>${details}
     </div>`;
   }).join('');
 }
@@ -1044,30 +1135,41 @@ $('#btnExportGo').addEventListener('click', runExport);
 $('#pjPickTemplate').addEventListener('click', async () => {
   const dir = await api.pickProxyFolder('Choose your project template folder');
   if (!dir) return;
-  projectFolders.template = dir; saveProjectFolders(); showProjectFolders();
+  exportPrefs.template = dir; saveExportPrefs(); showExportForm();
 });
-$('#pjClearTemplate').addEventListener('click', () => { projectFolders.template = null; saveProjectFolders(); showProjectFolders(); });
+$('#pjClearTemplate').addEventListener('click', () => { exportPrefs.template = null; saveExportPrefs(); showExportForm(); });
+$('#exportPanel').addEventListener('click', (e) => {
+  const chip = e.target.closest('.ed-chip');
+  if (!chip) return;
+  chip.classList.toggle('on');
+  chip.setAttribute('aria-pressed', String(chip.classList.contains('on')));
+  readExportForm(); updateExportSummary();
+});
 $('#exportPanel').addEventListener('change', (e) => {
-  if (e.target.name === 'fmtSound') renderLavList();
   if (e.target.dataset && e.target.dataset.lav) { state.lavPick = state.lavPick || {}; state.lavPick[e.target.dataset.lav] = e.target.checked; }
+  readExportForm(); updateExportSummary();
 });
 $('#btnProxies').addEventListener('click', openProxyPanel);
 $('#btnDeliver').addEventListener('click', openDeliverPanel);
 $('#btnDeliverClose').addEventListener('click', () => $('#deliverPanel').classList.add('hidden'));
 $('#btnDeliverGo').addEventListener('click', startDelivery);
 $('#deliverPanel').addEventListener('change', (e) => {
-  if (e.target.name === 'dlDest' && e.target.value !== '__other') state.deliverDest = e.target.value;
+  if (e.target.id === 'dlDestSel') {
+    if (e.target.value === '__other') { pickDeliverFolder(); return; }
+    state.deliverDest = e.target.value;
+    renderDestinations();
+  }
+  readDeliverForm();
   refreshPlan();
 });
 $('#dlName').addEventListener('input', refreshPlan);
-$('#deliverPanel').addEventListener('click', async (e) => {
-  if (e.target.id !== 'dlPick') return;
+$('#deliverPanel').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-fix]');
+  if (!b) return;
   e.preventDefault();
-  const dir = await api.pickOutDir(state.deliverDest);
-  if (!dir) return;
-  state.deliverDest = dir;
-  renderDestinations();
-  refreshPlan();
+  if (b.dataset.fix === 'pick') pickDeliverFolder();
+  else if (b.dataset.fix === 'sendProxies') { $('#dlMedia').value = 'proxies'; readDeliverForm(); refreshPlan(); }
+  else if (b.dataset.fix === 'proxies') { $('#deliverPanel').classList.add('hidden'); openProxyPanel(); }
 });
 $('#btnDeliverCancel').addEventListener('click', () => {
   if (state.delivery && state.delivery.running) api.cancelDelivery();
@@ -1137,42 +1239,99 @@ $('#projFolders').addEventListener('keydown', (e) => {
   else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finishRename(e.target, false); }
 });
 $('#projFolders').addEventListener('focusout', (e) => { if (e.target.classList.contains('pf-input') && projView.renaming) finishRename(e.target, true); });
-// drag a project onto a folder to move it
+// drag projects onto folders to move them; drag folders to put them in order
+const PROJ_TYPE = 'application/x-anysync-project', FOLDER_TYPE = 'application/x-anysync-folder';
+const clearDropMarks = () => $$('.pf.drop, .pf.before, .pf.after').forEach((x) => x.classList.remove('drop', 'before', 'after'));
 $('#projectList').addEventListener('dragstart', (e) => {
   const row = e.target.closest('.proj');
   if (!row) return;
-  e.dataTransfer.setData('application/x-anysync-project', row.dataset.id);
+  e.dataTransfer.setData(PROJ_TYPE, row.dataset.id);
   e.dataTransfer.effectAllowed = 'move';
   row.classList.add('dragging-proj');
+  $('#projectsPanel').classList.add('dragging-project');
 });
-$('#projectList').addEventListener('dragend', (e) => { const row = e.target.closest('.proj'); if (row) row.classList.remove('dragging-proj'); $$('.pf.drop').forEach((x) => x.classList.remove('drop')); });
+$('#projectList').addEventListener('dragend', (e) => {
+  const row = e.target.closest('.proj'); if (row) row.classList.remove('dragging-proj');
+  $('#projectsPanel').classList.remove('dragging-project'); clearDropMarks();
+});
+$('#projFolders').addEventListener('dragstart', (e) => {
+  const f = e.target.closest('.pf.real');
+  if (!f) return;
+  e.dataTransfer.setData(FOLDER_TYPE, f.dataset.folder);
+  e.dataTransfer.effectAllowed = 'move';
+  f.classList.add('dragging-folder');
+});
+$('#projFolders').addEventListener('dragend', (e) => { const f = e.target.closest('.pf'); if (f) f.classList.remove('dragging-folder'); clearDropMarks(); });
 $('#projFolders').addEventListener('dragover', (e) => {
   const rowEl = e.target.closest('.pf');
-  if (!rowEl || rowEl.dataset.folder === 'all' || !e.dataTransfer.types.includes('application/x-anysync-project')) return;
-  e.preventDefault(); e.stopPropagation();
-  $$('.pf.drop').forEach((x) => x !== rowEl && x.classList.remove('drop'));
-  rowEl.classList.add('drop');
+  const types = [...e.dataTransfer.types];
+  if (!rowEl) return;
+  if (types.includes(PROJ_TYPE)) {
+    if (rowEl.dataset.folder === 'all') return;
+    e.preventDefault(); e.stopPropagation();
+    clearDropMarks(); rowEl.classList.add('drop');
+  } else if (types.includes(FOLDER_TYPE)) {
+    if (!rowEl.classList.contains('real')) return;
+    e.preventDefault(); e.stopPropagation();
+    const r = rowEl.getBoundingClientRect();
+    clearDropMarks(); rowEl.classList.add(e.clientY < r.top + r.height / 2 ? 'before' : 'after');
+  }
 });
-$('#projFolders').addEventListener('dragleave', (e) => { const rowEl = e.target.closest('.pf'); if (rowEl && !rowEl.contains(e.relatedTarget)) rowEl.classList.remove('drop'); });
-$('#projFolders').addEventListener('drop', (e) => {
+$('#projFolders').addEventListener('dragleave', (e) => { const rowEl = e.target.closest('.pf'); if (rowEl && !rowEl.contains(e.relatedTarget)) rowEl.classList.remove('drop', 'before', 'after'); });
+$('#projFolders').addEventListener('drop', async (e) => {
   const rowEl = e.target.closest('.pf');
-  const id = e.dataTransfer.getData('application/x-anysync-project');
-  if (!rowEl || !id || rowEl.dataset.folder === 'all') return;
-  e.preventDefault(); e.stopPropagation(); e.anysyncHandled = true;
-  rowEl.classList.remove('drop');
-  moveProjectTo(id, rowEl.dataset.folder === 'none' ? null : rowEl.dataset.folder);
+  if (!rowEl) return;
+  const pid = e.dataTransfer.getData(PROJ_TYPE), fid = e.dataTransfer.getData(FOLDER_TYPE);
+  if (pid && rowEl.dataset.folder !== 'all') {
+    e.preventDefault(); e.stopPropagation(); e.anysyncHandled = true;
+    clearDropMarks();
+    moveProjectTo(pid, rowEl.dataset.folder === 'none' ? null : rowEl.dataset.folder);
+  } else if (fid && rowEl.classList.contains('real') && fid !== rowEl.dataset.folder) {
+    e.preventDefault(); e.stopPropagation(); e.anysyncHandled = true;
+    const after = rowEl.classList.contains('after');
+    clearDropMarks();
+    const ids = projView.folders.map((f) => f.id).filter((id) => id !== fid);
+    ids.splice(ids.indexOf(rowEl.dataset.folder) + (after ? 1 : 0), 0, fid);
+    await guard(() => api.reorderFolders(ids));
+    await refreshProjects();
+  } else clearDropMarks();
 });
 $('#projectList').addEventListener('change', (e) => {
   if (!e.target.classList.contains('proj-move')) return;
   const row = e.target.closest('.proj');
+  if (!e.target.value && !projView.folders.length) return;
   moveProjectTo(row.dataset.id, e.target.value || null);
 });
 $('#projectList').addEventListener('click', (e) => {
   const row = e.target.closest('.proj');
   if (!row || e.target.closest('select')) return;
-  const act = e.target.dataset.act || (e.target.closest('button') ? null : 'open');
-  if (act === 'open') openProject(row.dataset.id);
-  else if (act === 'delete') deleteProjectAsk(row.dataset.id);
+  const act = e.target.dataset.act;
+  if (act === 'open') { openProject(row.dataset.id); return; }
+  if (act === 'delete') { deleteProjectAsk(row.dataset.id); return; }
+  if (e.target.closest('.proj-details')) return;
+  projView.expanded = projView.expanded === row.dataset.id ? null : row.dataset.id;
+  renderProjects();
+});
+$('#projectList').addEventListener('dblclick', (e) => {
+  const row = e.target.closest('.proj');
+  if (!row || e.target.closest('.proj-details, button, select')) return;
+  openProject(row.dataset.id);
+});
+
+// any window closes with Escape or a click outside it (a drag that starts inside and ends outside doesn't count)
+let backdropDown = null;
+document.addEventListener('mousedown', (e) => { backdropDown = e.target.classList && e.target.classList.contains('overlay') ? e.target : null; }, true);
+document.addEventListener('click', (e) => {
+  const o = e.target;
+  if (o === backdropDown && o.classList.contains('overlay') && o.id !== 'progress') o.classList.add('hidden');
+  backdropDown = null;
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.defaultPrevented) return;
+  const open = $$('.overlay').filter((o) => !o.classList.contains('hidden') && o.id !== 'progress');
+  if (!open.length) return;
+  e.preventDefault();
+  open[open.length - 1].classList.add('hidden');
 });
 $$('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
 

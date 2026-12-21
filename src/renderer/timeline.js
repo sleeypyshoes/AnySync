@@ -97,8 +97,7 @@
   tl.undoRemove = undo; tl.redoRemove = redo; tl.toggleSelected = toggleSelected;
 
   function drawEditBar() {
-    const bar = $('#tlEdit');
-    if (!bar) return;
+    if (!$('#tlRemove')) return;
     const n = (state.synced.removed || []).length;
     const out = removedSet();
     const selN = tl.sel.size;
@@ -140,32 +139,33 @@
           <div id="tlNote" class="tl-note"></div>
         </div>
       </div>
-      <div class="tl-bar">
-        <div class="legend"><span><i style="background:var(--green)"></i>Confirmed by audio</span><span><i style="background:var(--orange)"></i>Estimated from clock or timecode</span><span><i class="lg-removed"></i>Taken out</span></div>
-        <span class="muted tl-help">Ctrl + scroll or pinch to zoom · scroll or drag to move · click to jump · Space to play</span>
-        <span class="grow"></span>
-        <button id="tlOut" class="btn small" title="Zoom out (−)">−</button>
-        <input id="tlZoom" type="range" min="0" max="1000" step="1" title="Zoom">
-        <button id="tlIn" class="btn small" title="Zoom in (+)">+</button>
-        <button id="tlFit" class="btn small" title="Show the whole day (F)">Fit</button>
-      </div>
-      <div id="tlEdit" class="tl-edit">
-        <button id="tlRemove" class="btn small" title="Take the selected clips out of the exports (Delete)">Remove clip</button>
-        <button id="tlUndo" class="btn small" title="Undo (Ctrl+Z)">Undo</button>
-        <button id="tlRedo" class="btn small" title="Redo (Ctrl+Shift+Z)">Redo</button>
-        <span id="tlEditNote" class="muted"></span>
-        <a id="tlRestore" class="link hidden">Put everything back</a>
-      </div>
-      <div class="tl2">
-        <div class="tl2-labels"><div class="ruler-label">Time of day</div>${tl.devs.map((d) => `<div class="lab" title="${esc(d.name)}">${d.type === 'audio' ? '🎙' : '🎥'} ${esc(d.name)}</div>`).join('')}</div>
-        <div id="tlLanes" class="tl2-lanes" tabindex="0">
-          <div id="tlRuler" class="ruler"></div>
-          <div id="tlTracks"></div>
-          <div id="tlHead" class="head"></div>
+      <div id="tlSplit" class="tl-split" title="Drag to change the size of the video and the timeline. Double-click to reset."><i></i></div>
+      <div class="tl-lower">
+        <div class="tl-bar">
+          <button id="tlRemove" class="btn small" title="Take the selected clips out of the exports (Delete)">Remove clip</button>
+          <button id="tlUndo" class="btn small" title="Undo (Ctrl+Z)">Undo</button>
+          <button id="tlRedo" class="btn small" title="Redo (Ctrl+Shift+Z)">Redo</button>
+          <span id="tlEditNote" class="muted tl-editnote"></span>
+          <a id="tlRestore" class="link hidden">Put everything back</a>
+          <span class="grow"></span>
+          <div class="legend" title="Ctrl + scroll or pinch to zoom · scroll or drag to move · click to jump · Space to play"><span><i style="background:var(--green)"></i>Confirmed</span><span><i style="background:var(--orange)"></i>Estimated</span><span><i class="lg-removed"></i>Taken out</span></div>
+          <button id="tlOut" class="btn small" title="Zoom out (−)">−</button>
+          <input id="tlZoom" type="range" min="0" max="1000" step="1" title="Zoom (Ctrl + scroll)">
+          <button id="tlIn" class="btn small" title="Zoom in (+)">+</button>
+          <button id="tlFit" class="btn small" title="Show the whole day (F)">Fit</button>
         </div>
+        <div class="tl2">
+          <div class="ruler-label">Time of day</div>
+          <div id="tlLabels" class="tl2-labels">${tl.devs.map((d) => `<div class="lab" title="${esc(d.name)}">${d.type === 'audio' ? '🎙' : '🎥'} ${esc(d.name)}</div>`).join('')}</div>
+          <div id="tlLanes" class="tl2-lanes" tabindex="0">
+            <div id="tlRuler" class="ruler"></div>
+            <div id="tlTrackScroll" class="track-scroll"><div id="tlTracks"></div></div>
+            <div id="tlHead" class="head"></div>
+          </div>
+        </div>
+        <div id="tlInfo" class="tl-info"></div>
+        <div id="tlOthers" class="tl-others"></div>
       </div>
-      <div id="tlInfo" class="tl-info"></div>
-      <div id="tlOthers" class="side-lists"></div>
     </div>`;
     tl.tiles.clear();
     for (const el of $$('.vtile[data-dev]', view)) tl.tiles.set(el.dataset.dev, { el, video: $('video', el), clip: null });
@@ -173,8 +173,39 @@
     tl.audio.clear();
     $('#tlListen').value = tl.listen;
     wire();
+    const saved = Number(localStorage.getItem('anysync.viewerHeight'));
+    requestAnimationFrame(() => setViewerHeight(saved > 0 ? saved : null));
     updateHead();
     syncMedia(true);
+  }
+
+  // ---------- layout: viewer height and the camera grid
+  function setViewerHeight(px) {
+    const root = $('#tlRoot');
+    if (!root) return;
+    const viewer = $('.viewer', root);
+    const total = root.getBoundingClientRect().height;
+    if (px == null) { viewer.style.height = ''; }
+    else viewer.style.height = `${Math.round(Math.max(150, Math.min(px, total - 200)))}px`;
+    layoutGrid();
+    drawLanes();
+  }
+  /** Picks the number of columns that shows the cameras biggest in the space there is. */
+  function layoutGrid() {
+    const grid = $('#tlGrid');
+    if (!grid) return;
+    const n = grid.querySelectorAll('.vtile').length;
+    if (!n) return;
+    const W = grid.clientWidth, H = grid.clientHeight;
+    let best = 1, bestArea = 0;
+    for (let cols = 1; cols <= n; cols++) {
+      const rows = Math.ceil(n / cols);
+      const w = W / cols, h = H / rows;
+      const vw = Math.min(w, h * 16 / 9);
+      if (vw * vw * 9 / 16 > bestArea + 1) { bestArea = vw * vw * 9 / 16; best = cols; }
+    }
+    grid.style.gridTemplateColumns = `repeat(${best}, 1fr)`;
+    grid.style.gridTemplateRows = `repeat(${Math.ceil(n / best)}, 1fr)`;
   }
 
   // ---------- lanes, ruler, zoom
@@ -259,8 +290,14 @@
     const box = $('#tlOthers');
     if (!box) return;
     const others = state.synced.report.clips.filter((c) => c.status === 'slowmo' || c.status === 'unsynced');
+    box.classList.toggle('hidden', !others.length);
+    if (!others.length) { box.innerHTML = ''; return; }
     const out = removedSet();
-    const chips = (st) => others.filter((c) => c.status === st).map((c) => `<span class="chip clickable${out.has(c.path) ? ' removed' : ''}" data-path="${esc(c.path)}" title="${out.has(c.path) ? 'Taken out of the exports. Click to put it back.' : 'Click to take it out of the exports.'} ${esc(c.reason || c.method)}">${esc(c.device)} · ${esc(c.name)}</span>`).join('') || '<span class="muted">None</span>';
+    const group = (st, label) => {
+      const list = others.filter((c) => c.status === st);
+      if (!list.length) return '';
+      return `<span class="tlo-label">${label} (${list.length})</span>` + list.map((c) => `<span class="chip clickable${out.has(c.path) ? ' removed' : ''}" data-path="${esc(c.path)}" title="${out.has(c.path) ? 'Taken out of the exports. Click to put it back.' : 'In its own sequence in the exports. Click to take it out.'} ${esc(c.reason || c.method || '')}">${esc(c.device)} · ${esc(c.name)}</span>`).join('');
+    };
     box.onclick = (e) => {
       const chip = e.target.closest('.chip[data-path]');
       if (!chip) return;
@@ -268,7 +305,7 @@
       if (set.has(chip.dataset.path)) set.delete(chip.dataset.path); else set.add(chip.dataset.path);
       setRemoved([...set]);
     };
-    box.innerHTML = `<div><h3>Slow Motion sequence</h3><div class="chips">${chips('slowmo')}</div></div><div><h3>Unsynced sequence</h3><div class="chips">${chips('unsynced')}</div></div>`;
+    box.innerHTML = `<span class="tlo-title">Not on the timeline:</span>${group('slowmo', 'Slow Motion')}${group('unsynced', 'Unsynced')}`;
   }
 
   function showInfo(c) {
@@ -388,6 +425,29 @@
     $('#tlListen').onchange = (e) => { tl.listen = e.target.value; syncMedia(true); };
     $('#tlVol').oninput = (e) => { tl.volume = Number(e.target.value); syncMedia(false); };
     $('#tlFit').onclick = fit;
+    // the bar between the video and the timeline sets their sizes
+    const split = $('#tlSplit');
+    split.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const root = $('#tlRoot'), viewer = $('.viewer', root);
+      const y0 = e.clientY, h0 = viewer.getBoundingClientRect().height;
+      split.classList.add('dragging'); document.body.classList.add('resizing-rows');
+      const move = (ev) => setViewerHeight(h0 + ev.clientY - y0);
+      const up = () => {
+        split.classList.remove('dragging'); document.body.classList.remove('resizing-rows');
+        window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+        localStorage.setItem('anysync.viewerHeight', String(Math.round(viewer.getBoundingClientRect().height)));
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    });
+    split.addEventListener('dblclick', () => { localStorage.removeItem('anysync.viewerHeight'); setViewerHeight(null); });
+    const scroller = $('#tlTrackScroll'), labels = $('#tlLabels');
+    scroller.addEventListener('scroll', () => { labels.scrollTop = scroller.scrollTop; });
+    labels.addEventListener('wheel', (e) => { e.preventDefault(); scroller.scrollTop += e.deltaY; }, { passive: false });
+    if (tl.ro) tl.ro.disconnect();
+    if (window.ResizeObserver) { tl.ro = new ResizeObserver(() => { layoutGrid(); drawLanes(); }); tl.ro.observe($('#tlRoot')); }
     $('#tlRemove').onclick = toggleSelected;
     $('#tlUndo').onclick = undo;
     $('#tlRedo').onclick = redo;
@@ -399,6 +459,7 @@
     lanes.addEventListener('wheel', (e) => {
       e.preventDefault();
       const x = e.clientX - lanes.getBoundingClientRect().left;
+      if (e.altKey) { $('#tlTrackScroll').scrollTop += e.deltaY; return; }
       if (e.ctrlKey || e.metaKey) {
         // pinch on a trackpad arrives as ctrl + wheel with small steps
         zoomAt(tl.pps * Math.exp(-e.deltaY * (Math.abs(e.deltaY) < 20 ? 0.02 : 0.0025)), x);
@@ -461,6 +522,7 @@
 
   document.addEventListener('keydown', (e) => {
     if (!$('#view-timeline').classList.contains('active') || !$('#tlRoot')) return;
+    if (document.querySelector('.overlay:not(.hidden)')) return;
     if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'range') return;
     if ($$('.overlay').some((o) => !o.classList.contains('hidden'))) return;
     const frame = 1 / fps();

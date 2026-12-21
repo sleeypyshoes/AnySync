@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('anysync', {
   listFolders: call('folders-list'),
   createFolder: call('folder-create'),
   renameFolder: call('folder-rename'),
+  reorderFolders: call('folders-reorder'),
   deleteFolder: call('folder-delete'),
   moveProject: call('project-move'),
   setRemoved: call('edits-set'),

@@ -69,7 +69,8 @@ function planDelivery(synced, options) {
   const already = files.reduce((s, f) => s + (size(f.to) === f.bytes ? f.bytes : 0), 0);
   const free = freeBytes(options.destination);
   if (free != null && free < total - already) warnings.push(`Not enough space: the delivery needs ${gb(total - already)} more and the destination has ${gb(free)} free.`);
-  return { root, files, timelinePath, totalBytes: total, alreadyBytes: already, freeBytes: free, warnings, media };
+  const needBytes = total - already;
+  return { root, files, timelinePath, totalBytes: total, alreadyBytes: already, freeBytes: free, warnings, media, missingProxies, needBytes, noSpace: free != null && free < needBytes };
 }
 
 let partCounter = 0;

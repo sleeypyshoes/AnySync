@@ -138,6 +138,13 @@ function check(name, ok, detail) {
     E.projects.moveProject(pdir, a.id, day.id);
     check('a project moves into a folder without changing when it was last worked on', E.projects.listProjects(pdir)[0].folder === day.id && E.projects.loadProject(pdir, a.id).updatedAt === before);
     E.projects.renameFolder(pdir, day.id, 'Day one');
+    {
+      const fa = E.projects.createFolder(pdir, 'A first'), fz = E.projects.createFolder(pdir, 'Z last');
+      E.projects.reorderFolders(pdir, [fz.id, fa.id]);
+      const names = E.projects.listFolders(pdir).map((f) => f.name);
+      check('folders stay in the order they were dragged to', names[0] === 'Z last' && names[1] === 'A first', names.join(', '));
+      E.projects.deleteFolder(pdir, fa.id); E.projects.deleteFolder(pdir, fz.id);
+    }
     check('folders can be renamed', E.projects.listFolders(pdir)[0].name === 'Day one');
     check('deleting a folder keeps its projects', E.projects.deleteFolder(pdir, day.id) === 1 && E.projects.listProjects(pdir).length === 1 && !E.projects.listProjects(pdir)[0].folder && !E.projects.listFolders(pdir).length);
   }

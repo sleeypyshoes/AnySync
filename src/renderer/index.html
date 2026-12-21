@@ -64,7 +64,7 @@
 <div id="projectsPanel" class="overlay hidden">
   <div class="dialog projects">
     <div class="dialog-head"><h2>Your projects</h2><span class="grow"></span><button id="btnNewProject" class="btn primary">New project</button></div>
-    <p class="muted small-text">AnySync saves each project as you work, so there is nothing to save. Deleting a project here never touches your footage, proxies or exports.</p>
+    <p class="muted small-text">Saved as you work. Click a project for details, double-click to open it, and drag it onto a folder to move it. Deleting a project never touches your footage, proxies or exports.</p>
     <div class="proj-layout">
       <div class="proj-side">
         <div id="projFolders" class="proj-folders"></div>
@@ -81,37 +81,40 @@
 </div>
 
 <div id="exportPanel" class="overlay hidden">
-  <div class="dialog">
+  <div class="dialog export-dialog">
     <h2>Export</h2>
-    <p class="muted">Each file contains four sequences: Tight, Full day, Slow Motion and Unsynced.</p>
-    <label class="check"><input type="checkbox" id="fmtPremiere" checked> Premiere Pro and DaVinci Resolve (.xml)</label>
-    <label class="check"><input type="checkbox" id="fmtFinalCut" checked> Final Cut Pro (.fcpxml)</label>
-    <div class="sound-opts">
-      <div class="muted small-text">Sound in the timelines</div>
-      <label class="check tight"><input type="radio" name="fmtSound" value="all" checked> Everything: camera sound and every recorder</label>
-      <label class="check tight"><input type="radio" name="fmtSound" value="lavs"> Lav tracks only: camera sound and other tracks left out</label>
-      <label class="check tight"><input type="radio" name="fmtSound" value="both"> Both, as separate files (the lav version is named "(lavs only)")</label>
-      <div id="fmtLavs" class="lav-list"></div>
+    <div class="step-label">Which editors are you cutting in?</div>
+    <div class="ed-chips">
+      <button type="button" class="ed-chip" data-ed="premiere"><b>Premiere Pro</b><span>Timeline + project file</span></button>
+      <button type="button" class="ed-chip" data-ed="resolve"><b>DaVinci Resolve</b><span>Timeline + project folder</span></button>
+      <button type="button" class="ed-chip" data-ed="finalcut"><b>Final Cut Pro</b><span>Timeline + library folder</span></button>
     </div>
-    <div class="sound-opts">
-      <div class="muted small-text">Project folders, named after the shoot</div>
-      <label class="check tight"><input type="checkbox" id="pjPremiere"> Premiere Pro project (.prproj) ready to import the timeline into</label>
-      <label class="check tight"><input type="checkbox" id="pjResolve"> DaVinci Resolve folder, with how to open it</label>
-      <label class="check tight"><input type="checkbox" id="pjFinalCut"> Final Cut Pro folder (on a Mac, Final Cut makes the library there)</label>
-      <div class="muted small-text">Start from my own template folder: <span id="pjTemplate" class="path"></span> <button id="pjPickTemplate" class="btn small">Choose</button> <a id="pjClearTemplate" class="link hidden">Remove</a></div>
-      <div class="muted small-text">With project folders, timelines go in an XML folder. Avid Media Composer needs AAF files, which AnySync can't write yet.</div>
-    </div>
-    <label class="check"><input type="checkbox" id="fmtReport" checked> Sync report (.csv and .txt)</label>
-    <label class="check"><input type="checkbox" id="fmtReview"> Review video for producers and directors (.mp4)</label>
-    <div class="review-opts muted small-text">Every camera in a grid with clip names burned in, and the video's own timecode from 00:00:00:00 for feedback.
-      <select id="fmtReviewSeq"><option value="tight">Tight timeline</option><option value="full">Full day timeline</option></select>
-      <select id="fmtReviewSize"><option value="720">720p</option><option value="540">540p</option><option value="1080">1080p</option></select></div>
     <div class="save-to"><span class="muted">Saves to</span> <span id="exportDir" class="path"></span> <button id="btnExportChange" class="btn small">Change</button></div>
-    <div class="muted small-text">Timelines go in this folder (or its XML folder), reports in Reports, review videos in Review videos. Anything an earlier export would overwrite is moved to Older exports first.</div>
+    <details id="exMore" class="more-opts">
+      <summary>More options <span id="exMoreSum" class="muted"></span></summary>
+      <div class="opt-grid">
+        <label for="fmtSound">Sound</label>
+        <div><select id="fmtSound">
+          <option value="all">Everything: camera sound and every recorder</option>
+          <option value="lavs">Lav tracks only (camera sound left out)</option>
+          <option value="both">Both versions, as separate files</option>
+        </select><div id="fmtLavs" class="lav-list"></div></div>
+        <label>Project folders</label>
+        <div><label class="check tight"><input type="checkbox" id="exProjects"> Make project folders named after the shoot</label>
+          <div class="muted small-text">Start from my own template folder: <span id="pjTemplate" class="path"></span> <button id="pjPickTemplate" class="btn small">Choose</button> <a id="pjClearTemplate" class="link hidden">Remove</a></div></div>
+        <label>Also save</label>
+        <div><label class="check tight"><input type="checkbox" id="fmtReport"> Sync report (.csv and .txt)</label>
+          <label class="check tight"><input type="checkbox" id="fmtReview"> Review video for producers and directors (.mp4)</label>
+          <div id="reviewOpts" class="review-opts muted small-text">Every camera in a grid with clip names, and its own timecode from 00:00:00:00.
+            <select id="fmtReviewSeq"><option value="tight">Tight timeline</option><option value="full">Full day timeline</option></select>
+            <select id="fmtReviewSize"><option value="720">720p</option><option value="540">540p</option><option value="1080">1080p</option></select></div></div>
+      </div>
+      <div class="muted small-text">Each timeline file holds four sequences: Tight, Full day, Slow Motion and Unsynced. Anything an export would overwrite is moved to Older exports first. Avid needs AAF files, which AnySync can't write yet.</div>
+    </details>
     <div id="exportResult" class="export-result"></div>
     <div class="dialog-actions">
       <button id="btnExportClose" class="btn">Close</button>
-      <button id="btnExportGo" class="btn primary">Export</button>
+      <button id="btnExportGo" class="btn primary big">Export</button>
     </div>
   </div>
 </div>
@@ -164,30 +167,34 @@
 </div>
 
 <div id="deliverPanel" class="overlay hidden">
-  <div class="dialog wide">
+  <div class="dialog deliver-dialog">
     <h2>Deliver to a client</h2>
-    <p class="muted">Puts the footage, the synced timelines for Premiere, Resolve and Final Cut, the timecode report and a read-me in one folder. Choose your Google Drive or Dropbox folder and their app uploads it.</p>
-    <div class="form-grid">
-      <label>Send</label>
-      <div>
-        <label class="check tight"><input type="radio" name="dlMedia" value="proxies" checked> Proxies only (small, quick to upload)</label>
-        <label class="check tight"><input type="radio" name="dlMedia" value="full"> Full camera files</label>
-        <label class="check tight"><input type="radio" name="dlMedia" value="both"> Proxies and full camera files</label>
-        <label class="check tight"><input type="checkbox" id="dlAudio" checked> Include the sound recordings</label>
-        <label class="check tight"><input type="checkbox" id="dlReview"> Review video for producers and directors (.mp4)</label>
-    <div class="review-opts muted small-text">Every camera in a grid with clip names burned in, and the video's own timecode from 00:00:00:00 for feedback.
-      <select id="dlReviewSeq"><option value="tight">Tight timeline</option><option value="full">Full day timeline</option></select>
-      <select id="dlReviewSize"><option value="720">720p</option><option value="540">540p</option><option value="1080">1080p</option></select></div>
+    <p class="muted small-text">One folder with the footage, timelines for Premiere, Resolve and Final Cut, the sync report and a read-me. Pick your Google Drive or Dropbox folder and their app uploads it.</p>
+    <div class="opt-grid">
+      <label for="dlMedia">Send</label>
+      <select id="dlMedia">
+        <option value="proxies">Proxies (small, quick to upload)</option>
+        <option value="full">Full camera files</option>
+        <option value="both">Proxies and full camera files</option>
+      </select>
+      <label for="dlDestSel">To</label>
+      <div><select id="dlDestSel"></select><div id="dlDestPath" class="dest-path"></div></div>
+      <label>Include</label>
+      <div class="switch-row">
+        <label class="switch"><input type="checkbox" id="dlAudio" checked><i></i> Sound recordings</label>
+        <label class="switch"><input type="checkbox" id="dlReview"><i></i> Review video</label>
+        <span id="dlReviewOpts" class="hidden">
+          <select id="dlReviewSeq"><option value="tight">Tight timeline</option><option value="full">Full day timeline</option></select>
+          <select id="dlReviewSize"><option value="720">720p</option><option value="540">540p</option><option value="1080">1080p</option></select>
+        </span>
       </div>
-      <label>Upload to</label>
-      <div id="dlDest"></div>
       <label for="dlName">Folder name</label>
       <input type="text" id="dlName" class="text-input" spellcheck="false">
     </div>
-    <div id="dlPlan" class="plan muted small-text"></div>
+    <div id="dlPlan" class="plan-line"></div>
     <div class="dialog-actions">
       <button id="btnDeliverClose" class="btn">Close</button>
-      <button id="btnDeliverGo" class="btn primary">Deliver</button>
+      <button id="btnDeliverGo" class="btn primary big">Deliver</button>
     </div>
   </div>
 </div>

@@ -1,7 +1,8 @@
-AnySync 0.9.0
+AnySync 0.10.0
 
-- Project folders on export. Tick what you edit in: a Premiere Pro project (.prproj) named after the shoot, ready to import the timeline into; a DaVinci Resolve folder with how to open it; a Final Cut Pro folder where Final Cut makes the library on a Mac. The timelines go in an XML folder beside them. An existing Premiere project is never replaced, so an edit in progress is safe.
-- Your own template folder: choose any folder you keep as a starting point (like PiPrompter's project template) and AnySync copies it in, renames its Premiere project for the shoot and puts the timelines in its XML folder.
-- Folders in Projects: make a folder per shoot day (or anything), drag projects onto it or use "Move to folder", rename or delete folders (their projects are kept), search, and sort by last worked on, name or date made. New projects go in the folder you have open.
-- Scrubbing on the timeline no longer moves the page up and down.
-- Avid Media Composer needs AAF files, which AnySync can't write yet.
+- Timeline tab fits the window. Drag the bar between the video and the timeline to give either more room (double-click it to reset). Tracks that don't fit scroll inside the timeline, so the bottom ones are never cut off. Camera tiles size themselves to show the pictures as big as possible.
+- Slow Motion and Unsynced clips sit in one neat line under the timeline, and it disappears when there are none. Click a clip there to take it out of the exports or put it back.
+- Simpler Export: pick the editors you cut in (Premiere Pro, DaVinci Resolve, Final Cut Pro), check where it saves and press Export. Sound, project folders, the sync report and the review video are folded under More options. Your choices are remembered.
+- Simpler Deliver: choose what to send and where in two dropdowns, switch the sound recordings and review video on or off, and see the size and free space in one line. Problems come with a button to fix them, such as Make proxies first or Pick another place.
+- Projects is a simple list: click a project to see its details, double-click to open it. Drag projects onto folders, and drag folders to put them in order.
+- Every window closes with Escape or a click outside it.

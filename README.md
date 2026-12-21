@@ -38,19 +38,23 @@ Pro, each with Footage / Audio / Sequences folders and four sequences:
 Plus a sync report as `.csv` and `.txt`. The files are named after the shoot and saved
 in a `SYNCS` folder beside the rushes.
 
-Choose **Lav tracks only** in Export to leave out the camera sound and keep just the
-recorders you tick, or **Both** for the usual files plus a `(lavs only)` set.
+In Export, pick the editors you cut in (Premiere Pro, DaVinci Resolve, Final Cut Pro)
+and press Export. Each brings its timeline and a project folder named after the shoot:
+a Premiere Pro project (made from a blank Premiere 2025 project; choose your own template
+folder for other versions or layouts), a DaVinci Resolve folder and a Final Cut Pro
+folder. Timelines then go in an `XML` folder. Your choices are remembered.
 
-Tick **Project folders** in Export for a Premiere Pro project named after the shoot
-(made from a blank Premiere 2025 project; choose your own template folder for other
-versions or layouts), a DaVinci Resolve folder and a Final Cut Pro folder. Timelines
-then go in an `XML` folder. Avid needs AAF, which AnySync does not write yet.
+Under **More options**, choose **Lav tracks only** for the sound to leave out the camera
+sound and keep just the recorders you tick, or **Both versions** for the usual files plus
+a `(lavs only)` set. Avid needs AAF, which AnySync does not write yet.
 
 ## Projects and clean-up
 
 AnySync saves each project inside the app as you work, so there is nothing to save.
-**Projects** lists every shoot, in folders you make (one per shoot day, say), to open again or delete (deleting never touches footage,
-proxies or exports). On the Timeline tab, select clips and press **Delete** to leave
+**Projects** lists every shoot: click one for its details, double-click to open it.
+Make folders (one per shoot day, say), drag projects onto them and drag folders into
+order. Deleting a project never touches footage, proxies or exports. Every window
+closes with Escape or a click outside it. On the Timeline tab, select clips and press **Delete** to leave
 them out of exports, deliveries and review videos; **Ctrl+Z** puts them back.
 
 ## Proxies
@@ -65,6 +69,13 @@ Tick "Make proxies automatically" (on by default) and AnySync makes H.264 or H.2
 
 Proxies, review videos and deliveries each get a bar at the bottom of the window with a live still of the frame being worked on, the current clip, speed, time left, and **Pause**, **Resume** and **Stop**. A paused job frees the processor and graphics card and carries on from the same frame.
 
+## Timeline
+
+The Timeline tab fits the window. Drag the bar between the video and the timeline to
+share the space (double-click to reset); tracks that don't fit scroll inside the
+timeline. Ctrl + scroll or pinch zooms, scroll or drag moves along, Alt + scroll moves
+up and down the tracks.
+
 ## Dropping footage
 
 Drop a whole shoot folder anywhere on the window to scan it, exactly like Scan folder. Loose files dropped on the Cameras or Audio column join that column.
@@ -74,12 +85,14 @@ Drop a whole shoot folder anywhere on the window to scan it, exactly like Scan f
 Deliver puts the footage (proxies, full camera files or both), the sound, the synced
 timelines for Premiere, Resolve and Final Cut, the timecode report and a read-me in one
 folder. AnySync finds your Google Drive, Dropbox and OneDrive folders, so their desktop
-apps upload it; share the folder link from there. Stopping and delivering again picks up
+apps upload it; share the folder link from there. The window shows the size and free
+space in one line, and offers a fix (make proxies first, pick another place) when
+something is in the way. Stopping and delivering again picks up
 where it left off.
 
 ## Review video
 
-Tick "Review video" in Export or Deliver for a low-res .mp4 of the Tight or Full day
+Switch on "Review video" in Export (More options) or Deliver for a low-res .mp4 of the Tight or Full day
 timeline: every camera in a grid with each clip's name burned in, and its own timecode from
 00:00:00:00 that matches the Tight sequence in the exported XML, so
 producers' notes line up with the edit.

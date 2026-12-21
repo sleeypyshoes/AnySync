@@ -79,7 +79,17 @@ function writeFolders(dir, folders) {
 }
 const cleanName = (name) => String(name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
 function listFolders(dir) {
-  return readFolders(dir).slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+  // folders the user has dragged into place keep that order; new ones go at the end, by name
+  const big = Number.MAX_SAFE_INTEGER;
+  return readFolders(dir).slice().sort((a, b) => ((a.order ?? big) - (b.order ?? big)) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+}
+/** Puts the folders in the order given (ids); any not named keep their place after them. */
+function reorderFolders(dir, ids) {
+  const current = listFolders(dir);
+  const pos = new Map((ids || []).map((id, i) => [id, i]));
+  const ordered = [...current.filter((f) => pos.has(f.id)).sort((a, b) => pos.get(a.id) - pos.get(b.id)), ...current.filter((f) => !pos.has(f.id))];
+  writeFolders(dir, ordered.map((f, i) => ({ ...f, order: i })));
+  return listFolders(dir);
 }
 function createFolder(dir, name) {
   const n = cleanName(name);
@@ -116,4 +126,5 @@ function moveProject(dir, id, folderId) {
   return saveProject(dir, p, true);
 }
 
-module.exports = { saveProject, loadProject, deleteProject, listProjects, listFolders, createFolder, renameFolder, deleteFolder, moveProject };
+module.exports = {
+  reorderFolders, saveProject, loadProject, deleteProject, listProjects, listFolders, createFolder, renameFolder, deleteFolder, moveProject };

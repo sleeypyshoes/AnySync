@@ -163,6 +163,7 @@ ipcMain.handle('project-delete', (_e, id) => {
 ipcMain.handle('project-current', () => project.id);
 ipcMain.handle('folders-list', () => engine.projects.listFolders(projectsDir()));
 ipcMain.handle('folder-create', (_e, name) => engine.projects.createFolder(projectsDir(), name));
+ipcMain.handle('folders-reorder', (_e, ids) => engine.projects.reorderFolders(projectsDir(), ids));
 ipcMain.handle('folder-rename', (_e, id, name) => engine.projects.renameFolder(projectsDir(), id, name));
 ipcMain.handle('folder-delete', (_e, id) => {
   if (project.folder === id) project.folder = null;
@@ -215,7 +216,8 @@ ipcMain.handle('deliver-plan', (_e, options) => {
   const plan = engine.planDelivery(current(), { ...options, proxies: proxyMap });
   const count = (role) => plan.files.filter((f) => f.role === role).length;
   return { root: plan.root, files: plan.files.length, totalBytes: plan.totalBytes, alreadyBytes: plan.alreadyBytes, freeBytes: plan.freeBytes,
-    warnings: plan.warnings, proxies: count('proxy'), originals: count('original'), audio: count('audio') };
+    warnings: plan.warnings, proxies: count('proxy'), originals: count('original'), audio: count('audio'),
+    missingProxies: plan.missingProxies, needBytes: plan.needBytes, noSpace: plan.noSpace, media: plan.media };
 });
 ipcMain.handle('deliver-start', (_e, options) => {
   if (!lastSynced) throw new Error('Sync first, then deliver.');
