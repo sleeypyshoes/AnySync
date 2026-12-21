@@ -15,6 +15,7 @@ const { findCloudFolders } = require('./cloud');
 const { renderReview } = require('./review');
 const { applyEdits, recorders } = require('./edits');
 const projects = require('./projects');
+const { makeProjectFolders } = require('./projectfiles');
 
 /** Syncs and returns { result, report, timelines }. */
 async function sync(project, options) {
@@ -75,13 +76,17 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   if (sound !== 'lavs') variants.push(applyEdits(synced, { removed }));
   if (sound === 'lavs' || sound === 'both') variants.push(applyEdits(synced, { removed, sound: 'lavs', lavDevices: formats.lavDevices, suffix: ' (lavs only)' }));
   const { report, timelines } = synced;
+  // project folders (Premiere project, Resolve and Final Cut folders, or the user's template)
+  const folders = makeProjectFolders(outDir, safeName(timelines.projectName), formats.projects || {});
+  const tlDir = folders.xmlDir;
+  const libDir = folders.finalcutDir || outDir;
   const plan = [];
   for (const v of variants) {
     const base = safeName(v.timelines.projectName);
-    if (formats.premiere) plan.push([path.join(outDir, `${base}.xml`), () => exportXmeml(v.timelines, v.result)]);
-    if (formats.finalcut) plan.push([path.join(outDir, `${base}.fcpxml`), () => exportFcpxml(v.timelines, v.result, {
+    if (formats.premiere) plan.push([path.join(tlDir, `${base}.xml`), () => exportXmeml(v.timelines, v.result)]);
+    if (formats.finalcut) plan.push([path.join(tlDir, `${base}.fcpxml`), () => exportFcpxml(v.timelines, v.result, {
       // Only on a Mac: a library path written on Windows means nothing to Final Cut
-      libraryPath: formats.fcpLibrary !== false && process.platform === 'darwin' ? path.join(outDir, `${safeName(timelines.projectName)}.fcpbundle`) : null,
+      libraryPath: formats.fcpLibrary !== false && process.platform === 'darwin' ? path.join(libDir, `${safeName(timelines.projectName)}.fcpbundle`) : null,
     })]);
   }
   const base = safeName(timelines.projectName);
@@ -102,7 +107,8 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     fs.writeFileSync(file, make());
     written.push(file);
   }
-  return { files: written, dir: outDir, older: kept.length ? older : null, ms: Date.now() - t0 };
+  return { files: written, dir: outDir, older: kept.length ? older : null, ms: Date.now() - t0,
+    projects: { premiere: folders.premiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
 }
 
 module.exports = { applyEdits, recorders, projects, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };

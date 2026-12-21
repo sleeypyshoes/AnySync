@@ -62,10 +62,20 @@
 </div>
 
 <div id="projectsPanel" class="overlay hidden">
-  <div class="dialog wide">
+  <div class="dialog projects">
     <div class="dialog-head"><h2>Your projects</h2><span class="grow"></span><button id="btnNewProject" class="btn primary">New project</button></div>
     <p class="muted small-text">AnySync saves each project as you work, so there is nothing to save. Deleting a project here never touches your footage, proxies or exports.</p>
-    <div id="projectList" class="proj-list"></div>
+    <div class="proj-layout">
+      <div class="proj-side">
+        <div id="projFolders" class="proj-folders"></div>
+        <div class="new-folder"><input id="newFolderName" class="text-input" type="text" placeholder="New folder, e.g. Day 2" spellcheck="false"><button id="btnAddFolder" class="btn small">Add</button></div>
+      </div>
+      <div class="proj-body">
+        <div class="proj-tools"><input id="projSearch" class="text-input" type="search" placeholder="Search projects" spellcheck="false">
+          <select id="projSort"><option value="recent">Last worked on</option><option value="name">Name</option><option value="created">Date made</option></select></div>
+        <div id="projectList" class="proj-list"></div>
+      </div>
+    </div>
     <div class="dialog-actions"><button id="btnProjectsClose" class="btn">Close</button></div>
   </div>
 </div>
@@ -83,13 +93,21 @@
       <label class="check tight"><input type="radio" name="fmtSound" value="both"> Both, as separate files (the lav version is named "(lavs only)")</label>
       <div id="fmtLavs" class="lav-list"></div>
     </div>
+    <div class="sound-opts">
+      <div class="muted small-text">Project folders, named after the shoot</div>
+      <label class="check tight"><input type="checkbox" id="pjPremiere"> Premiere Pro project (.prproj) ready to import the timeline into</label>
+      <label class="check tight"><input type="checkbox" id="pjResolve"> DaVinci Resolve folder, with how to open it</label>
+      <label class="check tight"><input type="checkbox" id="pjFinalCut"> Final Cut Pro folder (on a Mac, Final Cut makes the library there)</label>
+      <div class="muted small-text">Start from my own template folder: <span id="pjTemplate" class="path"></span> <button id="pjPickTemplate" class="btn small">Choose</button> <a id="pjClearTemplate" class="link hidden">Remove</a></div>
+      <div class="muted small-text">With project folders, timelines go in an XML folder. Avid Media Composer needs AAF files, which AnySync can't write yet.</div>
+    </div>
     <label class="check"><input type="checkbox" id="fmtReport" checked> Sync report (.csv and .txt)</label>
     <label class="check"><input type="checkbox" id="fmtReview"> Review video for producers and directors (.mp4)</label>
     <div class="review-opts muted small-text">Every camera in a grid with clip names burned in, and the video's own timecode from 00:00:00:00 for feedback.
       <select id="fmtReviewSeq"><option value="tight">Tight timeline</option><option value="full">Full day timeline</option></select>
       <select id="fmtReviewSize"><option value="720">720p</option><option value="540">540p</option><option value="1080">1080p</option></select></div>
     <div class="save-to"><span class="muted">Saves to</span> <span id="exportDir" class="path"></span> <button id="btnExportChange" class="btn small">Change</button></div>
-    <div class="muted small-text">Timelines go in this folder, reports in Reports, review videos in Review videos. Anything an earlier export would overwrite is moved to Older exports first.</div>
+    <div class="muted small-text">Timelines go in this folder (or its XML folder), reports in Reports, review videos in Review videos. Anything an earlier export would overwrite is moved to Older exports first.</div>
     <div id="exportResult" class="export-result"></div>
     <div class="dialog-actions">
       <button id="btnExportClose" class="btn">Close</button>

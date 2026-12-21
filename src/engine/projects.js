@@ -14,14 +14,14 @@ function newId() {
   return `${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}`;
 }
 
-/** Writes the project and returns it with its id and times filled in. */
-function saveProject(dir, project) {
+/** Writes the project and returns it with its id and times filled in. keepTime leaves "last worked on" alone. */
+function saveProject(dir, project, keepTime = false) {
   fs.mkdirSync(dir, { recursive: true });
   // each save gets a later time than the one before, even within the same millisecond,
   // so "most recent first" is always right
   lastSave = Math.max(Date.now(), lastSave + 1);
   const now = new Date(lastSave).toISOString();
-  const p = { ...project, format: FORMAT, id: project.id || newId(), createdAt: project.createdAt || now, updatedAt: now };
+  const p = { ...project, format: FORMAT, id: project.id || newId(), createdAt: project.createdAt || now, updatedAt: keepTime && project.updatedAt ? project.updatedAt : now };
   const file = fileOf(dir, p.id);
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(p));
@@ -42,7 +42,7 @@ function deleteProject(dir, id) {
 /** Every saved project, most recently worked on first, with what the list shows. */
 function listProjects(dir) {
   let names = [];
-  try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.json')); } catch (_) { return []; }
+  try { names = fs.readdirSync(dir).filter((n) => n.endsWith('.json') && n !== FOLDERS); } catch (_) { return []; }
   const out = [];
   for (const n of names) {
     try {
@@ -52,7 +52,7 @@ function listProjects(dir) {
       const clips = devices.reduce((s, d) => s + (d.clips ? d.clips.length : 0), 0);
       const counts = p.synced && p.synced.report ? p.synced.report.counts : null;
       out.push({
-        id: p.id, name: (p.ui && p.ui.name) || 'Untitled shoot', createdAt: p.createdAt, updatedAt: p.updatedAt,
+        id: p.id, name: (p.ui && p.ui.name) || 'Untitled shoot', folder: p.folder || null, createdAt: p.createdAt, updatedAt: p.updatedAt,
         root: (p.ui && p.ui.root) || null, tracks: devices.length, clips,
         cameras: devices.filter((d) => d.type === 'camera').length,
         synced: !!counts, stale: !!p.stale, counts,
@@ -65,4 +65,55 @@ function listProjects(dir) {
   return out.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
 
-module.exports = { saveProject, loadProject, deleteProject, listProjects };
+// ---------- folders, to organise projects (for example one per shoot day)
+const FOLDERS = '_folders.json';
+function readFolders(dir) {
+  try { const f = JSON.parse(fs.readFileSync(path.join(dir, FOLDERS), 'utf8')); return Array.isArray(f.folders) ? f.folders : []; } catch (_) { return []; }
+}
+function writeFolders(dir, folders) {
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, FOLDERS);
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify({ folders }));
+  fs.renameSync(`${file}.tmp`, file);
+  return folders;
+}
+const cleanName = (name) => String(name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+function listFolders(dir) {
+  return readFolders(dir).slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+}
+function createFolder(dir, name) {
+  const n = cleanName(name);
+  if (!n) throw new Error('Give the folder a name.');
+  const folders = readFolders(dir);
+  const same = folders.find((f) => f.name.toLowerCase() === n.toLowerCase());
+  if (same) return same;
+  const f = { id: `f-${newId()}`, name: n, createdAt: new Date().toISOString() };
+  writeFolders(dir, [...folders, f]);
+  return f;
+}
+function renameFolder(dir, id, name) {
+  const n = cleanName(name);
+  if (!n) throw new Error('Give the folder a name.');
+  const folders = readFolders(dir);
+  const f = folders.find((x) => x.id === id);
+  if (!f) throw new Error('That folder no longer exists.');
+  f.name = n;
+  writeFolders(dir, folders);
+  return f;
+}
+/** Deletes a folder. Its projects are kept and move out of it. */
+function deleteFolder(dir, id) {
+  writeFolders(dir, readFolders(dir).filter((f) => f.id !== id));
+  let moved = 0;
+  for (const p of listProjects(dir)) if (p.folder === id) { moveProject(dir, p.id, null); moved++; }
+  return moved;
+}
+/** Puts a project in a folder (null for none), without changing when it was last worked on. */
+function moveProject(dir, id, folderId) {
+  if (folderId && !readFolders(dir).some((f) => f.id === folderId)) throw new Error('That folder no longer exists.');
+  const p = loadProject(dir, id);
+  p.folder = folderId || null;
+  return saveProject(dir, p, true);
+}
+
+module.exports = { saveProject, loadProject, deleteProject, listProjects, listFolders, createFolder, renameFolder, deleteFolder, moveProject };

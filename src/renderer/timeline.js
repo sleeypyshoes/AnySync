@@ -413,7 +413,7 @@
     let drag = null;
     lanes.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
-      lanes.focus();
+      lanes.focus({ preventScroll: true });
       const r = lanes.getBoundingClientRect();
       const x = e.clientX - r.left;
       const onRuler = e.clientY - r.top < 26;

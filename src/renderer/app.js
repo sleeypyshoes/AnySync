@@ -296,9 +296,23 @@ function renderLavList() {
     ? `<div class="muted small-text">Keep these recorders:</div>` + recs.map((r) => `<label class="check tight"><input type="checkbox" data-lav="${esc(r.id)}" ${state.lavPick[r.id] === false ? '' : 'checked'}> 🎙 ${esc(r.name)}</label>`).join('')
     : '<div class="warn small-text">There are no separate sound recorders in this shoot, so a lav-only timeline would have no sound.</div>';
 }
+const PROJECT_DEFAULTS = { premiere: true, resolve: false, finalcut: false, template: null };
+function loadProjectFolderSettings() {
+  try { return Object.assign({}, PROJECT_DEFAULTS, JSON.parse(localStorage.getItem('anysync.projectFolders') || '{}')); } catch (_) { return { ...PROJECT_DEFAULTS }; }
+}
+let projectFolders = loadProjectFolderSettings();
+const saveProjectFolders = () => localStorage.setItem('anysync.projectFolders', JSON.stringify(projectFolders));
+function showProjectFolders() {
+  $('#pjPremiere').checked = !!projectFolders.premiere;
+  $('#pjResolve').checked = !!projectFolders.resolve;
+  $('#pjFinalCut').checked = !!projectFolders.finalcut;
+  $('#pjTemplate').textContent = projectFolders.template || 'none';
+  $('#pjClearTemplate').classList.toggle('hidden', !projectFolders.template);
+}
 async function openExportPanel() {
   $('#exportResult').innerHTML = '';
   renderLavList();
+  showProjectFolders();
   $('#exportDir').textContent = (await exportDir()) || 'Choose a folder';
   $('#exportPanel').classList.remove('hidden');
 }
@@ -312,7 +326,9 @@ async function runExport() {
   const sound = ($$('input[name=fmtSound]').find((r) => r.checked) || {}).value || 'all';
   const lavDevices = ((state.synced && state.synced.recorders) || []).filter((r) => state.lavPick && state.lavPick[r.id] !== false).map((r) => r.id);
   if (sound !== 'all' && !lavDevices.length && ($('#fmtPremiere').checked || $('#fmtFinalCut').checked)) { toast('Tick at least one recorder to keep, or choose Everything.'); return; }
-  const formats = { premiere: $('#fmtPremiere').checked, finalcut: $('#fmtFinalCut').checked, report: $('#fmtReport').checked, sound, lavDevices };
+  projectFolders = { premiere: $('#pjPremiere').checked, resolve: $('#pjResolve').checked, finalcut: $('#pjFinalCut').checked, template: projectFolders.template || null };
+  saveProjectFolders();
+  const formats = { premiere: $('#fmtPremiere').checked, finalcut: $('#fmtFinalCut').checked, report: $('#fmtReport').checked, sound, lavDevices, projects: projectFolders };
   if (!formats.premiere && !formats.finalcut && !formats.report && !$('#fmtReview').checked) { toast('Tick at least one thing to export.'); return; }
   let dir = await exportDir();
   if (!dir) { await changeExportDir(); dir = state.exportDir; }
@@ -325,6 +341,11 @@ async function runExport() {
   const box = $('#exportResult');
   box.innerHTML = `<div>Saved ${res.files.length} file${res.files.length === 1 ? '' : 's'} · <a data-open="${esc(dir)}">Open the folder</a></div>` +
     res.files.map((f) => `<div><a data-file="${esc(f)}">${esc(f.slice(dir.length).replace(/^[\\/]/, ''))}</a></div>`).join('') +
+    (res.projects && (res.projects.made.length || res.projects.kept.length) ? `<div class="muted">${[
+      res.projects.premiere ? `Premiere project: <a data-file="${esc(res.projects.premiere)}">${esc(res.projects.premiere.slice(dir.length).replace(/^[\\/]/, ''))}</a>${res.projects.kept.includes(res.projects.premiere) ? ' (already there, left as it was)' : ''}. Open it and import the .xml.` : '',
+      res.projects.resolve ? 'Resolve folder made, with how to open it.' : '',
+      res.projects.finalcut ? 'Final Cut folder made: open the .fcpxml on your Mac and the library is made there.' : '',
+    ].filter(Boolean).join(' ')}</div>` : '') +
     ((state.synced.removed || []).length ? `<div class="muted">${state.synced.removed.length} clip${state.synced.removed.length === 1 ? ' you took out is' : 's you took out are'} left out.</div>` : '') +
     (res.older ? `<div class="muted">The previous export was moved to ${esc(res.older.slice(dir.length).replace(/^[\\/]/, ''))}.</div>` : '') +
     ($('#fmtReview').checked ? `<div class="muted">The review video is rendering into Review videos; its progress is at the bottom of the window.</div>` : '');
@@ -746,7 +767,8 @@ function resetProject() {
   $('#projectName').value = '';
 }
 async function newProject() {
-  await guard(() => api.newProject());
+  const inFolder = projView.folder !== 'all' && projView.folder !== 'none' && !$('#projectsPanel').classList.contains('hidden') ? projView.folder : null;
+  await guard(() => api.newProject(inFolder));
   resetProject();
   $('#projectsPanel').classList.add('hidden');
   showTab('tracks');
@@ -778,23 +800,74 @@ function whenText(iso) {
   if (d.toDateString() === y.toDateString()) return `yesterday at ${t}`;
   return `${d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' })} at ${t}`;
 }
+const projView = { folder: 'all', sort: 'recent', search: '', list: [], folders: [], currentId: null, renaming: null };
 async function openProjectsPanel() {
-  const list = (await guard(() => api.listProjects())) || [];
-  const currentId = await api.currentProject().catch(() => null);
-  const box = $('#projectList');
-  if (!list.length) box.innerHTML = '<div class="empty small">No projects yet. Scan a folder or drop your footage on the window, and AnySync saves the project as you work.</div>';
-  else box.innerHTML = list.map((p) => {
-    const c = p.counts || {};
-    const sync = p.synced ? `${p.stale ? 'Synced, then changed' : 'Synced'}: ${c.confirmed || 0} confirmed${c.estimated ? `, ${c.estimated} estimated` : ''}${c.unsynced ? `, ${c.unsynced} unsynced` : ''}` : 'Not synced yet';
-    return `<div class="proj${p.id === currentId ? ' current' : ''}" data-id="${esc(p.id)}">
-      <div class="proj-main"><div class="proj-name">${esc(p.name)}${p.id === currentId ? ' <span class="badge">Open now</span>' : ''}</div>
-      <div class="muted small-text">Last worked on ${esc(whenText(p.updatedAt))} · ${p.cameras} camera${p.cameras === 1 ? '' : 's'}, ${p.tracks} track${p.tracks === 1 ? '' : 's'}, ${p.clips} clip${p.clips === 1 ? '' : 's'} · ${esc(sync)}${p.removed ? ` · ${p.removed} taken out` : ''}${p.proxies ? ` · ${p.proxies} prox${p.proxies === 1 ? 'y' : 'ies'}` : ''}</div>
-      ${p.root ? `<div class="muted small-text path">${esc(p.root)}</div>` : ''}</div>
-      <div class="proj-buttons"><button class="btn small primary" data-act="open">Open</button><button class="btn small" data-act="delete">Delete</button></div>
-    </div>`;
-  }).join('');
+  await refreshProjects();
   $('#btnProjectsClose').classList.toggle('hidden', !clipCount());
   $('#projectsPanel').classList.remove('hidden');
+}
+async function refreshProjects() {
+  const [list, folders, currentId] = await Promise.all([
+    guard(() => api.listProjects()), guard(() => api.listFolders()), api.currentProject().catch(() => null)]);
+  projView.list = list || []; projView.folders = folders || []; projView.currentId = currentId;
+  if (projView.folder !== 'all' && projView.folder !== 'none' && !projView.folders.some((f) => f.id === projView.folder)) projView.folder = 'all';
+  renderProjects();
+}
+function renderProjects() {
+  const { list, folders, currentId } = projView;
+  const count = (id) => list.filter((p) => (id === 'none' ? !p.folder : p.folder === id)).length;
+  const row = (id, icon, name, n, editable) => {
+    if (projView.renaming === id) return `<div class="pf editing" data-folder="${esc(id)}"><input class="text-input pf-input" value="${esc(name)}" spellcheck="false"></div>`;
+    return `<div class="pf${projView.folder === id ? ' on' : ''}" data-folder="${esc(id)}"><span class="pf-name">${icon} ${esc(name)}</span><span class="pf-count">${n}</span>` +
+      (editable ? `<button class="pf-btn" data-fact="rename" title="Rename">✎</button><button class="pf-btn" data-fact="delete" title="Delete folder (keeps its projects)">×</button>` : '') + '</div>';
+  };
+  $('#projFolders').innerHTML = row('all', '🗂', 'All projects', list.length, false) +
+    folders.map((f) => row(f.id, '📁', f.name, count(f.id), true)).join('') +
+    (folders.length ? row('none', '·', 'Not in a folder', count('none'), false) : '');
+  const input = $('.pf-input');
+  if (input) { input.focus(); input.select(); }
+  const q = projView.search.trim().toLowerCase();
+  let shown = list.filter((p) => projView.folder === 'all' || (projView.folder === 'none' ? !p.folder : p.folder === projView.folder));
+  if (q) shown = shown.filter((p) => `${p.name} ${p.root || ''}`.toLowerCase().includes(q));
+  const by = { recent: (a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)), created: (a, b) => String(b.createdAt).localeCompare(String(a.createdAt)),
+    name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) };
+  shown.sort(by[projView.sort] || by.recent);
+  const box = $('#projectList');
+  const where = projView.folder === 'all' ? '' : projView.folder === 'none' ? ' outside folders' : ' in this folder';
+  if (!list.length) { box.innerHTML = '<div class="empty small">No projects yet. Scan a folder or drop your footage on the window, and AnySync saves the project as you work.</div>'; return; }
+  if (!shown.length) { box.innerHTML = `<div class="empty small">${q ? 'No projects match that search.' : `No projects${where} yet. Drag a project here from All projects, or press New project.`}</div>`; return; }
+  const folderName = (id) => (folders.find((f) => f.id === id) || {}).name;
+  box.innerHTML = shown.map((p) => {
+    const c = p.counts || {};
+    const sync = p.synced ? `${p.stale ? 'Synced, then changed' : 'Synced'}: ${c.confirmed || 0} confirmed${c.estimated ? `, ${c.estimated} estimated` : ''}${c.unsynced ? `, ${c.unsynced} unsynced` : ''}` : 'Not synced yet';
+    const move = folders.length ? `<select class="proj-move" title="Move to a folder"><option value="">${p.folder ? 'Take out of folder' : 'Move to folder…'}</option>${folders.filter((f) => f.id !== p.folder).map((f) => `<option value="${esc(f.id)}">📁 ${esc(f.name)}</option>`).join('')}</select>` : '';
+    return `<div class="proj${p.id === currentId ? ' current' : ''}" data-id="${esc(p.id)}" draggable="true">
+      <div class="proj-main"><div class="proj-name">${esc(p.name)}${p.id === currentId ? ' <span class="badge">Open now</span>' : ''}${projView.folder === 'all' && p.folder && folderName(p.folder) ? ` <span class="proj-folder">📁 ${esc(folderName(p.folder))}</span>` : ''}</div>
+      <div class="muted small-text">Last worked on ${esc(whenText(p.updatedAt))} · ${p.cameras} camera${p.cameras === 1 ? '' : 's'}, ${p.tracks} track${p.tracks === 1 ? '' : 's'}, ${p.clips} clip${p.clips === 1 ? '' : 's'} · ${esc(sync)}${p.removed ? ` · ${p.removed} taken out` : ''}${p.proxies ? ` · ${p.proxies} prox${p.proxies === 1 ? 'y' : 'ies'}` : ''}</div>
+      ${p.root ? `<div class="muted small-text path">${esc(p.root)}</div>` : ''}</div>
+      <div class="proj-buttons">${move}<button class="btn small primary" data-act="open">Open</button><button class="btn small" data-act="delete">Delete</button></div>
+    </div>`;
+  }).join('');
+}
+async function moveProjectTo(id, folderId) {
+  const r = await guard(() => api.moveProject(id, folderId || null));
+  if (r === null && folderId) return;
+  await refreshProjects();
+}
+async function addFolder() {
+  const name = $('#newFolderName').value.trim();
+  if (!name) { $('#newFolderName').focus(); return; }
+  const f = await guard(() => api.createFolder(name));
+  if (!f) return;
+  $('#newFolderName').value = '';
+  projView.folder = f.id;
+  await refreshProjects();
+}
+async function finishRename(input, save) {
+  const id = projView.renaming;
+  projView.renaming = null;
+  if (save && input && input.value.trim()) await guard(() => api.renameFolder(id, input.value));
+  await refreshProjects();
 }
 async function deleteProjectAsk(id) {
   const row = $(`.proj[data-id="${CSS.escape(id)}"]`);
@@ -803,7 +876,7 @@ async function deleteProjectAsk(id) {
   const currentId = await api.currentProject().catch(() => null);
   await guard(() => api.deleteProject(id));
   if (id === currentId) { await guard(() => api.newProject()); resetProject(); render(); }
-  openProjectsPanel();
+  await refreshProjects();
 }
 
 function statusOf(path) {
@@ -968,6 +1041,12 @@ $('#btnExport').addEventListener('click', openExportPanel);
 $('#btnExportChange').addEventListener('click', changeExportDir);
 $('#btnExportClose').addEventListener('click', () => $('#exportPanel').classList.add('hidden'));
 $('#btnExportGo').addEventListener('click', runExport);
+$('#pjPickTemplate').addEventListener('click', async () => {
+  const dir = await api.pickProxyFolder('Choose your project template folder');
+  if (!dir) return;
+  projectFolders.template = dir; saveProjectFolders(); showProjectFolders();
+});
+$('#pjClearTemplate').addEventListener('click', () => { projectFolders.template = null; saveProjectFolders(); showProjectFolders(); });
 $('#exportPanel').addEventListener('change', (e) => {
   if (e.target.name === 'fmtSound') renderLavList();
   if (e.target.dataset && e.target.dataset.lav) { state.lavPick = state.lavPick || {}; state.lavPick[e.target.dataset.lav] = e.target.checked; }
@@ -1030,9 +1109,67 @@ $('#projectName').addEventListener('input', (e) => { state.name = e.target.value
 $('#btnProjects').addEventListener('click', openProjectsPanel);
 $('#btnNewProject').addEventListener('click', newProject);
 $('#btnProjectsClose').addEventListener('click', () => $('#projectsPanel').classList.add('hidden'));
-$('#projectList').addEventListener('click', (e) => {
+$('#btnAddFolder').addEventListener('click', addFolder);
+$('#newFolderName').addEventListener('keydown', (e) => { if (e.key === 'Enter') addFolder(); });
+$('#projSearch').addEventListener('input', (e) => { projView.search = e.target.value; renderProjects(); });
+$('#projSort').addEventListener('change', (e) => { projView.sort = e.target.value; renderProjects(); });
+$('#projFolders').addEventListener('click', async (e) => {
+  const rowEl = e.target.closest('.pf');
+  if (!rowEl || rowEl.classList.contains('editing')) return;
+  const id = rowEl.dataset.folder;
+  const act = e.target.dataset.fact;
+  if (act === 'rename') { projView.renaming = id; renderProjects(); return; }
+  if (act === 'delete') {
+    const f = projView.folders.find((x) => x.id === id);
+    const n = projView.list.filter((p) => p.folder === id).length;
+    if (!confirm(`Delete the folder "${f ? f.name : ''}"?\n\n${n ? `Its ${n} project${n === 1 ? ' is' : 's are'} kept and moved out of the folder.` : 'It is empty.'}`)) return;
+    if (projView.folder === id) projView.folder = 'all';
+    await guard(() => api.deleteFolder(id));
+    await refreshProjects();
+    return;
+  }
+  projView.folder = id;
+  renderProjects();
+});
+$('#projFolders').addEventListener('keydown', (e) => {
+  if (!e.target.classList.contains('pf-input')) return;
+  if (e.key === 'Enter') { e.preventDefault(); finishRename(e.target, true); }
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finishRename(e.target, false); }
+});
+$('#projFolders').addEventListener('focusout', (e) => { if (e.target.classList.contains('pf-input') && projView.renaming) finishRename(e.target, true); });
+// drag a project onto a folder to move it
+$('#projectList').addEventListener('dragstart', (e) => {
   const row = e.target.closest('.proj');
   if (!row) return;
+  e.dataTransfer.setData('application/x-anysync-project', row.dataset.id);
+  e.dataTransfer.effectAllowed = 'move';
+  row.classList.add('dragging-proj');
+});
+$('#projectList').addEventListener('dragend', (e) => { const row = e.target.closest('.proj'); if (row) row.classList.remove('dragging-proj'); $$('.pf.drop').forEach((x) => x.classList.remove('drop')); });
+$('#projFolders').addEventListener('dragover', (e) => {
+  const rowEl = e.target.closest('.pf');
+  if (!rowEl || rowEl.dataset.folder === 'all' || !e.dataTransfer.types.includes('application/x-anysync-project')) return;
+  e.preventDefault(); e.stopPropagation();
+  $$('.pf.drop').forEach((x) => x !== rowEl && x.classList.remove('drop'));
+  rowEl.classList.add('drop');
+});
+$('#projFolders').addEventListener('dragleave', (e) => { const rowEl = e.target.closest('.pf'); if (rowEl && !rowEl.contains(e.relatedTarget)) rowEl.classList.remove('drop'); });
+$('#projFolders').addEventListener('drop', (e) => {
+  const rowEl = e.target.closest('.pf');
+  const id = e.dataTransfer.getData('application/x-anysync-project');
+  if (!rowEl || !id || rowEl.dataset.folder === 'all') return;
+  e.preventDefault(); e.stopPropagation(); e.anysyncHandled = true;
+  rowEl.classList.remove('drop');
+  moveProjectTo(id, rowEl.dataset.folder === 'none' ? null : rowEl.dataset.folder);
+});
+$('#projectList').addEventListener('change', (e) => {
+  if (!e.target.classList.contains('proj-move')) return;
+  const row = e.target.closest('.proj');
+  moveProjectTo(row.dataset.id, e.target.value || null);
+});
+$('#projectList').addEventListener('click', (e) => {
+  const row = e.target.closest('.proj');
+  if (!row || e.target.closest('select')) return;
   const act = e.target.dataset.act || (e.target.closest('button') ? null : 'open');
   if (act === 'open') openProject(row.dataset.id);
   else if (act === 'delete') deleteProjectAsk(row.dataset.id);

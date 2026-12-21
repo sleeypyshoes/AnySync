@@ -41,10 +41,15 @@ in a `SYNCS` folder beside the rushes.
 Choose **Lav tracks only** in Export to leave out the camera sound and keep just the
 recorders you tick, or **Both** for the usual files plus a `(lavs only)` set.
 
+Tick **Project folders** in Export for a Premiere Pro project named after the shoot
+(made from a blank Premiere 2025 project; choose your own template folder for other
+versions or layouts), a DaVinci Resolve folder and a Final Cut Pro folder. Timelines
+then go in an `XML` folder. Avid needs AAF, which AnySync does not write yet.
+
 ## Projects and clean-up
 
 AnySync saves each project inside the app as you work, so there is nothing to save.
-**Projects** lists every shoot to open again or delete (deleting never touches footage,
+**Projects** lists every shoot, in folders you make (one per shoot day, say), to open again or delete (deleting never touches footage,
 proxies or exports). On the Timeline tab, select clips and press **Delete** to leave
 them out of exports, deliveries and review videos; **Ctrl+Z** puts them back.
 
@@ -117,7 +122,8 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | `src/engine/export-xmeml.js`, `export-fcpxml.js` | Write the editor files |
 | `src/engine/report.js` | The sync report |
 | `src/engine/edits.js` | Clips taken out on the Timeline tab, lav-only timelines |
-| `src/engine/projects.js` | Projects saved inside the app |
+| `src/engine/projects.js` | Projects saved inside the app, and their folders |
+| `src/engine/projectfiles.js` | Project folders and the Premiere project made on export |
 
 ## Licence
 

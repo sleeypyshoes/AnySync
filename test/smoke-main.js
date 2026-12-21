@@ -116,6 +116,20 @@ app.whenReady().then(async () => {
     const rm3 = await js(`state.synced.removed.length`);
     console.log('remove clip:', rm1, '| after undo', rm2, '| after redo', rm3);
     if (!/"removed":\["/.test(rm1) || !/removed/.test(JSON.parse(rm1).cls) || rm2 !== 0 || rm3 !== 1) errors.push('removing a clip on the timeline failed');
+    // scrubbing along the ruler must not move the page
+    const rr = await js(`(() => { const v = document.querySelector('#view-timeline'); v.scrollTop = v.scrollHeight; const r = document.querySelector('#tlRuler').getBoundingClientRect(); return { x: Math.round(r.left + 20), y: Math.round(r.top + 10), w: Math.round(r.width) }; })()`);
+    const probe = `(() => { const v = document.querySelector('#view-timeline'); return v.scrollTop + ':' + Math.round(document.querySelector('#tlRuler').getBoundingClientRect().top) + ':' + v.scrollHeight; })()`;
+    const seen = new Set([await js(probe)]);
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: rr.x, y: rr.y, button: 'left', clickCount: 1 });
+    for (let i = 1; i <= 40; i++) {
+      win.webContents.sendInputEvent({ type: 'mouseMove', x: rr.x + Math.round((rr.w - 40) * i / 40), y: rr.y, button: 'left', modifiers: ['leftButtonDown'] });
+      await sleep(60);
+      seen.add(await js(probe));
+    }
+    win.webContents.sendInputEvent({ type: 'mouseUp', x: rr.x + rr.w - 40, y: rr.y, button: 'left', clickCount: 1 });
+    await sleep(300);
+    console.log('scrub page positions:', [...seen].join(' | '));
+    if (seen.size !== 1) errors.push('the page moved while scrubbing');
     // the proxies window lists the proxies already made
     await js(`document.querySelector('#btnProxies').click()`); await sleep(1500);
     const pxList = await js(`document.querySelector('#pxMine').classList.contains('hidden') ? 'hidden' : document.querySelector('#pxMine .px-head').textContent.replace(/\\s+/g, ' ')`);
@@ -130,7 +144,11 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('#btnExport').click()`); await sleep(400);
     await js(`document.querySelector('input[name=fmtSound][value=both]').click()`); await sleep(200);
     await shot('5a-export-options');
+    await js(`document.querySelector('#pjPremiere').checked = true; document.querySelector('#pjResolve').checked = true`);
     await js(`document.querySelector('#fmtReview').checked = true; document.querySelector('#fmtReviewSize').value = '540'; document.querySelector('#btnExportGo').click()`); await sleep(1500); await shot('5-export');
+    const exportText = await js(`document.querySelector('#exportResult').textContent.replace(/\\s+/g, ' ')`);
+    console.log('export result:', exportText.slice(0, 400));
+    if (!fs.existsSync(path.join(out, 'Premiere', 'shoot.prproj')) || !fs.existsSync(path.join(out, 'XML', 'shoot.xml'))) errors.push('project folders on export failed');
     for (let i = 0; i < 400; i++) { await sleep(500); if (await js(`/ready|stopped/.test(document.querySelector('#reviewText').textContent)`)) break; }
     const rText = await js(`document.querySelector('#reviewText').textContent`);
     console.log('review bar:', rText);
@@ -151,6 +169,17 @@ app.whenReady().then(async () => {
     const projs = await js(`[...document.querySelectorAll('.proj')].map((p) => p.querySelector('.proj-name').textContent.trim() + ' | ' + p.querySelector('.small-text').textContent.trim())`);
     await shot('9-projects');
     console.log('projects:', JSON.stringify(projs));
+    // folders: make one, move the synced project into it with the menu, check the counts
+    await js(`document.querySelector('#newFolderName').value = 'Day 1'; document.querySelector('#btnAddFolder').click()`); await sleep(700);
+    await js(`document.querySelector('.pf[data-folder=all]').click()`); await sleep(200);
+    await js(`(() => { const row = [...document.querySelectorAll('.proj')].find((p) => /Synced/.test(p.textContent)); const sel = row.querySelector('.proj-move'); sel.value = sel.options[1].value; sel.dispatchEvent(new Event('change', { bubbles: true })); })()`); await sleep(800);
+    const folderView = await js(`[...document.querySelectorAll('.pf')].map((f) => f.querySelector('.pf-name').textContent.trim() + ' (' + f.querySelector('.pf-count').textContent + ')').join(' / ')`);
+    await js(`[...document.querySelectorAll('.pf')].find((f) => /Day 1/.test(f.textContent)).click()`); await sleep(300);
+    const inDay = await js(`document.querySelectorAll('#projectList .proj').length`);
+    await shot('9a-project-folders');
+    console.log('folders:', folderView, '| in Day 1:', inDay);
+    if (!/Day 1 \(1\)/.test(folderView) || inDay !== 1) errors.push('project folders failed');
+    await js(`document.querySelector('.pf[data-folder=all]').click()`); await sleep(200);
     await js(`document.querySelector('#btnNewProject').click()`); await sleep(600);
     const blank = await js(`clipCount() === 0 && !state.synced`);
     await js(`document.querySelector('#btnProjects').click()`); await sleep(800);
@@ -160,7 +189,7 @@ app.whenReady().then(async () => {
     console.log('new project blank:', blank, '| reopened:', reopened);
     if (projs.length < 2 || !blank || !/"synced":true/.test(reopened) || !/"removed":1/.test(reopened) || /"proxies":0/.test(reopened)) errors.push('projects failed');
     const status = await js(`document.querySelector('#statusLine').textContent`);
-    const files = fs.readdirSync(out, { recursive: true }).map(String).filter((f) => /\.(xml|fcpxml|csv|txt)$/.test(f));
+    const files = fs.readdirSync(out, { recursive: true }).map(String).filter((f) => /\.(xml|fcpxml|csv|txt)$/.test(f) && !/HOW TO OPEN/.test(f));
     console.log(JSON.stringify({ status, files, errors }, null, 1));
     app.exit(errors.length || files.length !== 6 ? 1 : 0); // full and lav-only timelines + Reports/
   } catch (e) { console.error(e, errors); app.exit(1); }

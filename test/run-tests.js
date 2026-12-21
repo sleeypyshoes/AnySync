@@ -133,6 +133,43 @@ function check(name, ok, detail) {
     check('a reopened project rebuilds the same timelines', rebuilt.sequences.map((s) => s.items.length).join() === synced.timelines.sequences.map((s) => s.items.length).join() && loaded.edits.removed[0] === 'x');
     check('the list shows clip counts and sync state', list[0].clips === ui.devices.reduce((n, d) => n + d.clips.length, 0) && list[0].synced && !list[1].synced && list[0].removed === 1);
     check('a project can be deleted', E.projects.deleteProject(pdir, b.id) && E.projects.listProjects(pdir).length === 1);
+    const day = E.projects.createFolder(pdir, 'Day 1');
+    const before = E.projects.loadProject(pdir, a.id).updatedAt;
+    E.projects.moveProject(pdir, a.id, day.id);
+    check('a project moves into a folder without changing when it was last worked on', E.projects.listProjects(pdir)[0].folder === day.id && E.projects.loadProject(pdir, a.id).updatedAt === before);
+    E.projects.renameFolder(pdir, day.id, 'Day one');
+    check('folders can be renamed', E.projects.listFolders(pdir)[0].name === 'Day one');
+    check('deleting a folder keeps its projects', E.projects.deleteFolder(pdir, day.id) === 1 && E.projects.listProjects(pdir).length === 1 && !E.projects.listProjects(pdir)[0].folder && !E.projects.listFolders(pdir).length);
+  }
+  // ---- project folders on export: Premiere project, Resolve and Final Cut folders, the user's template
+  {
+    const zlib = require('zlib');
+    const pjDir = path.join(outDir, 'project-folders');
+    fs.rmSync(pjDir, { recursive: true, force: true });
+    const r = E.exportAll(synced, pjDir, { premiere: true, finalcut: true, report: true, projects: { premiere: true, resolve: true, finalcut: true } });
+    const prproj = path.join(pjDir, 'Premiere', 'TEST SHOOT.prproj');
+    let px = '';
+    try { px = zlib.gunzipSync(fs.readFileSync(prproj)).toString('utf8'); } catch (_) { /* not there */ }
+    check('a Premiere project named after the shoot is made', r.projects.premiere === prproj && /<PremiereData/.test(px) && px.includes(prproj) && !/\{\{/.test(px));
+    check('timelines go in the XML folder', fs.existsSync(path.join(pjDir, 'XML', 'TEST SHOOT.xml')) && fs.existsSync(path.join(pjDir, 'XML', 'TEST SHOOT.fcpxml')));
+    check('Resolve and Final Cut folders are made', fs.existsSync(path.join(pjDir, 'DaVinci Resolve', 'HOW TO OPEN IN RESOLVE.txt')) && fs.statSync(path.join(pjDir, 'Final Cut Pro')).isDirectory());
+    fs.writeFileSync(prproj, 'pretend edit');
+    E.exportAll(synced, pjDir, { premiere: true, projects: { premiere: true } });
+    check('an existing Premiere project is never replaced', fs.readFileSync(prproj, 'utf8') === 'pretend edit');
+    // the user's own template folder, as PiPrompter uses
+    const tpl = path.join(outDir, 'my-template');
+    fs.rmSync(tpl, { recursive: true, force: true });
+    for (const d of ['Audio', 'Video', 'XML', 'Premiere/Adobe Premiere Pro Auto-Save']) fs.mkdirSync(path.join(tpl, d), { recursive: true });
+    fs.writeFileSync(path.join(tpl, 'Premiere', 'My Template.prproj'), 'blank');
+    fs.writeFileSync(path.join(tpl, 'Premiere', 'Adobe Premiere Pro Auto-Save', 'x.prproj'), 'autosave');
+    fs.writeFileSync(path.join(tpl, 'notes.txt'), 'hello');
+    const tDir = path.join(outDir, 'from-template');
+    fs.rmSync(tDir, { recursive: true, force: true });
+    const rt = E.exportAll(synced, tDir, { premiere: true, finalcut: false, report: false, projects: { premiere: true, template: tpl } });
+    check('a template folder is copied with its Premiere project renamed for the shoot',
+      fs.readFileSync(path.join(tDir, 'Premiere', 'TEST SHOOT.prproj'), 'utf8') === 'blank' && !fs.existsSync(path.join(tDir, 'Premiere', 'My Template.prproj')) &&
+      !fs.existsSync(path.join(tDir, 'Premiere', 'Adobe Premiere Pro Auto-Save')) && fs.existsSync(path.join(tDir, 'notes.txt')) && fs.existsSync(path.join(tDir, 'Audio')) &&
+      rt.files.includes(path.join(tDir, 'XML', 'TEST SHOOT.xml')));
   }
   check('exports are named after the shoot', path.basename(out.files[0]) === synced.timelines.projectName + '.xml' && path.basename(out.files[1]) === synced.timelines.projectName + '.fcpxml', out.files.map((f) => path.basename(f)).join('|'));
   {

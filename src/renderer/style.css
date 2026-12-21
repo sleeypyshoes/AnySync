@@ -267,3 +267,31 @@ body.dropping::after { content: 'Drop a folder to scan it, or files to add them'
 .px-row.none .px-name { color: var(--muted); }
 .px-settings { margin-top: 8px; }
 .px-settings summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+/* steady layout while scrubbing: nothing above the timeline changes height or width */
+.tl-note { flex-basis: 100%; min-height: 15px; line-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-note:empty { display: block; }
+.tc-sub { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tc { width: 200px; min-width: 200px; }
+.tl-info { min-height: 18px; }
+.view { overflow-anchor: none; }
+/* projects window with folders */
+.dialog.projects { width: 900px; }
+.proj-layout { display: flex; gap: 14px; margin: 12px 0; min-height: 320px; }
+.proj-side { width: 220px; flex-shrink: 0; display: flex; flex-direction: column; gap: 8px; }
+.proj-folders { display: flex; flex-direction: column; gap: 2px; max-height: 52vh; overflow: auto; }
+.pf { display: flex; align-items: center; gap: 6px; padding: 7px 8px; border-radius: 7px; cursor: pointer; border: 1px solid transparent; }
+.pf:hover { background: var(--panel2); }
+.pf.on { background: var(--panel2); border-color: var(--line); }
+.pf.drop { border-color: var(--blue); background: #16263a; }
+.pf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-count { color: var(--muted); font-size: 12px; }
+.pf-btn { display: none; background: none; border: none; color: var(--muted); cursor: pointer; padding: 0 3px; font-size: 13px; }
+.pf:hover .pf-btn { display: inline; } .pf-btn:hover { color: #fff; }
+.pf.editing { padding: 3px; } .pf-input { width: 100%; box-sizing: border-box; }
+.new-folder { display: flex; gap: 6px; } .new-folder input { flex: 1; min-width: 0; }
+.proj-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.proj-tools { display: flex; gap: 8px; } .proj-tools input { flex: 1; }
+.proj-body .proj-list { margin: 0; max-height: 52vh; }
+.proj-move { max-width: 150px; }
+.proj-folder { font-size: 11px; font-weight: 500; color: var(--muted); margin-left: 6px; }
+.proj.dragging-proj { opacity: .5; }

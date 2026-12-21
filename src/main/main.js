@@ -12,7 +12,7 @@ let proxyJob = null;
 const proxyMap = {};   // original path -> proxy path, for everything found or made
 const proxyKind = {};  // original path -> 'made' | 'reused' | 'found' | 'linked'
 let edits = { removed: [] };   // clips taken out on the Timeline tab
-let project = { id: null, createdAt: null, ui: null, stale: false };
+let project = { id: null, createdAt: null, ui: null, stale: false, folder: null };
 const projectsDir = () => path.join(app.getPath('userData'), 'projects');
 
 function createWindow() {
@@ -121,7 +121,7 @@ function saveNow() {
   for (const p of clipPaths) if (proxyMap[p]) proxies[p] = { proxy: proxyMap[p], status: proxyKind[p] || 'found' };
   try {
     const saved = engine.projects.saveProject(projectsDir(), {
-      id: project.id, createdAt: project.createdAt, ui: project.ui, stale: project.stale,
+      id: project.id, createdAt: project.createdAt, ui: project.ui, stale: project.stale, folder: project.folder || null,
       synced: lastSynced ? { result: lastSynced.result, report: lastSynced.report, projectName: lastSynced.timelines.projectName } : null,
       edits, proxies, appVersion: app.getVersion(),
     });
@@ -133,16 +133,16 @@ app.on('before-quit', () => { if (saveTimer) saveNow(); });
 
 ipcMain.handle('projects-list', () => engine.projects.listProjects(projectsDir()));
 ipcMain.handle('project-save', (_e, ui, stale) => { project.ui = ui; project.stale = !!stale; saveSoon(); return project.id; });
-ipcMain.handle('project-new', () => {
+ipcMain.handle('project-new', (_e, folderId) => {
   if (saveTimer) saveNow();
   lastSynced = null; edits = { removed: [] };
-  project = { id: null, createdAt: null, ui: null, stale: false };
+  project = { id: null, createdAt: null, ui: null, stale: false, folder: folderId || null };
   return true;
 });
 ipcMain.handle('project-open', (_e, id) => {
   if (saveTimer) saveNow();
   const p = engine.projects.loadProject(projectsDir(), id);
-  project = { id: p.id, createdAt: p.createdAt, ui: p.ui, stale: !!p.stale };
+  project = { id: p.id, createdAt: p.createdAt, ui: p.ui, stale: !!p.stale, folder: p.folder || null };
   edits = { removed: (p.edits && p.edits.removed) || [] };
   lastSynced = null;
   if (p.synced && p.synced.result) {
@@ -161,6 +161,17 @@ ipcMain.handle('project-delete', (_e, id) => {
   return engine.projects.deleteProject(projectsDir(), id);
 });
 ipcMain.handle('project-current', () => project.id);
+ipcMain.handle('folders-list', () => engine.projects.listFolders(projectsDir()));
+ipcMain.handle('folder-create', (_e, name) => engine.projects.createFolder(projectsDir(), name));
+ipcMain.handle('folder-rename', (_e, id, name) => engine.projects.renameFolder(projectsDir(), id, name));
+ipcMain.handle('folder-delete', (_e, id) => {
+  if (project.folder === id) project.folder = null;
+  return engine.projects.deleteFolder(projectsDir(), id);
+});
+ipcMain.handle('project-move', (_e, id, folderId) => {
+  if (id === project.id) { if (saveTimer) saveNow(); project.folder = folderId || null; }
+  return engine.projects.moveProject(projectsDir(), id, folderId).folder;
+});
 
 // ---------- clean-up on the Timeline tab
 ipcMain.handle('edits-set', (_e, removed) => {
