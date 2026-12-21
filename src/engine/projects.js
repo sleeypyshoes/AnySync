@@ -7,6 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const FORMAT = 1;
+let lastSave = 0;
 const fileOf = (dir, id) => path.join(dir, `${String(id).replace(/[^a-zA-Z0-9_-]/g, '')}.json`);
 
 function newId() {
@@ -16,7 +17,10 @@ function newId() {
 /** Writes the project and returns it with its id and times filled in. */
 function saveProject(dir, project) {
   fs.mkdirSync(dir, { recursive: true });
-  const now = new Date().toISOString();
+  // each save gets a later time than the one before, even within the same millisecond,
+  // so "most recent first" is always right
+  lastSave = Math.max(Date.now(), lastSave + 1);
+  const now = new Date(lastSave).toISOString();
   const p = { ...project, format: FORMAT, id: project.id || newId(), createdAt: project.createdAt || now, updatedAt: now };
   const file = fileOf(dir, p.id);
   const tmp = `${file}.${process.pid}.tmp`;
