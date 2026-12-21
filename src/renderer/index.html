@@ -14,6 +14,7 @@
   </div>
   <input id="projectName" class="project-name" type="text" placeholder="Shoot name" spellcheck="false" aria-label="Shoot name">
   <div class="actions">
+    <button id="btnProjects" class="btn" title="Your saved projects">Projects</button>
     <button id="btnScan" class="btn">Scan folder</button>
     <button id="btnAnchors" class="btn" title="Use a timeline you already synced by hand in Premiere, Resolve or Final Cut">Import synced XML</button>
     <button id="btnProxies" class="btn" title="Proxy settings">Proxies</button>
@@ -60,12 +61,28 @@
   </div>
 </div>
 
+<div id="projectsPanel" class="overlay hidden">
+  <div class="dialog wide">
+    <div class="dialog-head"><h2>Your projects</h2><span class="grow"></span><button id="btnNewProject" class="btn primary">New project</button></div>
+    <p class="muted small-text">AnySync saves each project as you work, so there is nothing to save. Deleting a project here never touches your footage, proxies or exports.</p>
+    <div id="projectList" class="proj-list"></div>
+    <div class="dialog-actions"><button id="btnProjectsClose" class="btn">Close</button></div>
+  </div>
+</div>
+
 <div id="exportPanel" class="overlay hidden">
   <div class="dialog">
     <h2>Export</h2>
     <p class="muted">Each file contains four sequences: Tight, Full day, Slow Motion and Unsynced.</p>
     <label class="check"><input type="checkbox" id="fmtPremiere" checked> Premiere Pro and DaVinci Resolve (.xml)</label>
     <label class="check"><input type="checkbox" id="fmtFinalCut" checked> Final Cut Pro (.fcpxml)</label>
+    <div class="sound-opts">
+      <div class="muted small-text">Sound in the timelines</div>
+      <label class="check tight"><input type="radio" name="fmtSound" value="all" checked> Everything: camera sound and every recorder</label>
+      <label class="check tight"><input type="radio" name="fmtSound" value="lavs"> Lav tracks only: camera sound and other tracks left out</label>
+      <label class="check tight"><input type="radio" name="fmtSound" value="both"> Both, as separate files (the lav version is named "(lavs only)")</label>
+      <div id="fmtLavs" class="lav-list"></div>
+    </div>
     <label class="check"><input type="checkbox" id="fmtReport" checked> Sync report (.csv and .txt)</label>
     <label class="check"><input type="checkbox" id="fmtReview"> Review video for producers and directors (.mp4)</label>
     <div class="review-opts muted small-text">Every camera in a grid with clip names burned in, and the video's own timecode from 00:00:00:00 for feedback.
@@ -85,6 +102,8 @@
   <div class="dialog">
     <h2>Proxies</h2>
     <p class="muted">Small copies of every camera clip, made in the background while you arrange tracks and sync. They play in AnySync's viewer, and Premiere, Resolve and Final Cut can use them for smooth editing.</p>
+    <div id="pxMine" class="px-mine hidden"></div>
+    <details id="pxSettings" class="px-settings"><summary>Settings for new proxies</summary>
     <label class="check"><input type="checkbox" id="pxAuto"> Make proxies automatically when footage is added</label>
     <div class="form-grid">
       <label for="pxRes">Resolution</label>
@@ -118,6 +137,7 @@
       <div><button id="pxPickExisting" class="btn small">Also look in a folder</button> <span id="pxExistingFolder"></span> <a id="pxClearExisting" class="link hidden">Remove</a></div></div>
     <label class="check"><input type="checkbox" id="pxHardware" checked> Use the graphics card when possible (much faster)</label>
     <div id="pxNote" class="muted small-text"></div>
+    </details>
     <div class="dialog-actions">
       <button id="btnProxyClose" class="btn">Close</button>
       <button id="btnProxyGo" class="btn primary">Make proxies now</button>

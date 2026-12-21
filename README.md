@@ -35,13 +35,25 @@ Pro, each with Footage / Audio / Sequences folders and four sequences:
 | Slow Motion | Slow-motion clips end to end |
 | Unsynced | Anything that could not be placed |
 
-Plus a sync report as `.csv` and `.txt`.
+Plus a sync report as `.csv` and `.txt`. The files are named after the shoot and saved
+in a `SYNCS` folder beside the rushes.
+
+Choose **Lav tracks only** in Export to leave out the camera sound and keep just the
+recorders you tick, or **Both** for the usual files plus a `(lavs only)` set.
+
+## Projects and clean-up
+
+AnySync saves each project inside the app as you work, so there is nothing to save.
+**Projects** lists every shoot to open again or delete (deleting never touches footage,
+proxies or exports). On the Timeline tab, select clips and press **Delete** to leave
+them out of exports, deliveries and review videos; **Ctrl+Z** puts them back.
 
 ## Proxies
 
 Tick "Make proxies automatically" (on by default) and AnySync makes H.264 or H.265 proxies in the background while you arrange tracks and sync. They keep each clip's name, frame rate, timecode and audio channels. Final Cut links them from the export; in Resolve use Link Proxy Media; in Premiere use Proxy > Attach Proxies.
 
 - **Existing proxies are used, not remade.** Before encoding, AnySync looks for proxies it made earlier, Premiere's `Proxies/<name>_Proxy`, Resolve's `Proxy/<name>`, camera-made files (Sony `SUB/<name>S03`, GoPro `.LRV`, DJI `.LRF`) and any folder you point it at, and matches them by name, length and frame rate. A run that was stopped or crashed carries on with the clips still missing.
+- **See and manage what you have.** The Proxies window lists every proxy with its size, with Show, Relink and Delete, and can find proxies you moved to another folder. Delete removes files AnySync made; proxies from an editor or camera are only unlinked.
 - **Nothing half-made lands in a synced folder.** When the proxies live inside Dropbox, Google Drive or OneDrive, each one is encoded on the local disk and moved into place when complete.
 
 ## Background jobs
@@ -104,6 +116,8 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | `src/engine/timeline.js` | Build the four sequences |
 | `src/engine/export-xmeml.js`, `export-fcpxml.js` | Write the editor files |
 | `src/engine/report.js` | The sync report |
+| `src/engine/edits.js` | Clips taken out on the Timeline tab, lav-only timelines |
+| `src/engine/projects.js` | Projects saved inside the app |
 
 ## Licence
 

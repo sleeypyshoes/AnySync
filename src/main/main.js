@@ -9,7 +9,11 @@ const updates = require('./updates');
 let win = null;
 let lastSynced = null;
 let proxyJob = null;
-const proxyMap = {}; // original path -> proxy path, for everything made this session
+const proxyMap = {};   // original path -> proxy path, for everything found or made
+const proxyKind = {};  // original path -> 'made' | 'reused' | 'found' | 'linked'
+let edits = { removed: [] };   // clips taken out on the Timeline tab
+let project = { id: null, createdAt: null, ui: null, stale: false };
+const projectsDir = () => path.join(app.getPath('userData'), 'projects');
 
 function createWindow() {
   win = new BrowserWindow({
@@ -85,20 +89,100 @@ ipcMain.handle('probe-paths', async (_e, paths) => {
 
 ipcMain.handle('read-anchors', (_e, file) => engine.readAnchors(file));
 
-ipcMain.handle('sync', (_e, project) => new Promise((resolve, reject) => {
+/** The sync with the user's clean-up applied, as deliveries and review videos use it. */
+function current() {
+  return lastSynced ? engine.applyEdits(lastSynced, { removed: edits.removed }) : null;
+}
+/** What the window needs to draw a sync. */
+function summary() {
+  if (!lastSynced) return null;
+  const tl = current().timelines;
+  return {
+    report: lastSynced.report,
+    sequences: tl.sequences.map((s) => ({ key: s.key, name: s.name, clips: s.items.length, seconds: s.items.reduce((x, it) => Math.max(x, it.startF + it.durF), 0) / tl.rate.fps })),
+    rate: tl.rate,
+    removed: edits.removed.slice(),
+    recorders: engine.recorders(lastSynced),
+  };
+}
+
+// ---------- projects, kept inside the app and saved as you work
+let saveTimer = null;
+function saveSoon() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 600);
+}
+function saveNow() {
+  clearTimeout(saveTimer); saveTimer = null;
+  if (!project.ui) return null;
+  const clipPaths = new Set((project.ui.devices || []).flatMap((d) => (d.clips || []).map((c) => c.path)));
+  if (!clipPaths.size) return null;   // nothing worth keeping yet
+  const proxies = {};
+  for (const p of clipPaths) if (proxyMap[p]) proxies[p] = { proxy: proxyMap[p], status: proxyKind[p] || 'found' };
+  try {
+    const saved = engine.projects.saveProject(projectsDir(), {
+      id: project.id, createdAt: project.createdAt, ui: project.ui, stale: project.stale,
+      synced: lastSynced ? { result: lastSynced.result, report: lastSynced.report, projectName: lastSynced.timelines.projectName } : null,
+      edits, proxies, appVersion: app.getVersion(),
+    });
+    project.id = saved.id; project.createdAt = saved.createdAt;
+    return saved.id;
+  } catch (e) { logProblem('saving the project', e); return null; }
+}
+app.on('before-quit', () => { if (saveTimer) saveNow(); });
+
+ipcMain.handle('projects-list', () => engine.projects.listProjects(projectsDir()));
+ipcMain.handle('project-save', (_e, ui, stale) => { project.ui = ui; project.stale = !!stale; saveSoon(); return project.id; });
+ipcMain.handle('project-new', () => {
+  if (saveTimer) saveNow();
+  lastSynced = null; edits = { removed: [] };
+  project = { id: null, createdAt: null, ui: null, stale: false };
+  return true;
+});
+ipcMain.handle('project-open', (_e, id) => {
+  if (saveTimer) saveNow();
+  const p = engine.projects.loadProject(projectsDir(), id);
+  project = { id: p.id, createdAt: p.createdAt, ui: p.ui, stale: !!p.stale };
+  edits = { removed: (p.edits && p.edits.removed) || [] };
+  lastSynced = null;
+  if (p.synced && p.synced.result) {
+    const name = p.synced.projectName || (p.ui && p.ui.name) || 'Untitled shoot';
+    lastSynced = { result: p.synced.result, report: p.synced.report, timelines: engine.buildTimelines(p.synced.result, name) };
+  }
+  // proxies whose files are still there
+  const proxies = {};
+  for (const [orig, v] of Object.entries(p.proxies || {})) {
+    if (v && v.proxy && fs.existsSync(v.proxy)) { proxyMap[orig] = v.proxy; proxyKind[orig] = v.status; proxies[orig] = v; }
+  }
+  return { id: p.id, ui: p.ui, stale: !!p.stale, synced: summary(), proxies };
+});
+ipcMain.handle('project-delete', (_e, id) => {
+  if (id === project.id) { clearTimeout(saveTimer); saveTimer = null; project.id = null; project.createdAt = null; }
+  return engine.projects.deleteProject(projectsDir(), id);
+});
+ipcMain.handle('project-current', () => project.id);
+
+// ---------- clean-up on the Timeline tab
+ipcMain.handle('edits-set', (_e, removed) => {
+  edits = { removed: Array.isArray(removed) ? removed.map(String) : [] };
+  saveSoon();
+  return summary();
+});
+
+ipcMain.handle('sync', (_e, input) => new Promise((resolve, reject) => {
   const worker = new Worker(path.join(__dirname, 'worker.js'), {
-    workerData: { project, options: { cacheDir: path.join(app.getPath('userData'), 'fingerprints') } },
+    workerData: { project: input, options: { cacheDir: path.join(app.getPath('userData'), 'fingerprints') } },
   });
   worker.on('message', (m) => {
     if (m.type === 'progress') send('progress', m.progress);
     else if (m.type === 'done') {
       lastSynced = m.synced;
-      const tl = m.synced.timelines;
-      resolve({
-        report: m.synced.report,
-        sequences: tl.sequences.map((s) => ({ key: s.key, name: s.name, clips: s.items.length, seconds: s.items.reduce((x, it) => Math.max(x, it.startF + it.durF), 0) / tl.rate.fps })),
-        rate: tl.rate,
-      });
+      // clips taken out earlier stay out if they are still part of the shoot
+      const still = new Set(m.synced.result.clips.map((c) => c.path));
+      edits = { removed: edits.removed.filter((p) => still.has(p)) };
+      project.stale = false;
+      saveSoon();
+      resolve(summary());
     } else if (m.type === 'error') reject(new Error(m.message));
   });
   worker.on('error', reject);
@@ -106,7 +190,7 @@ ipcMain.handle('sync', (_e, project) => new Promise((resolve, reject) => {
 
 ipcMain.handle('export', (_e, outDir, formats) => {
   if (!lastSynced) throw new Error('Sync first, then export.');
-  return engine.exportAll(lastSynced, outDir, formats, proxyMap);
+  return engine.exportAll(lastSynced, outDir, formats, proxyMap, edits);
 });
 
 ipcMain.handle('proxy-options', () => engine.proxyOptions);
@@ -117,7 +201,7 @@ let deliverJob = null;
 ipcMain.handle('cloud-folders', () => engine.findCloudFolders());
 ipcMain.handle('deliver-plan', (_e, options) => {
   if (!lastSynced) throw new Error('Sync first, then deliver.');
-  const plan = engine.planDelivery(lastSynced, { ...options, proxies: proxyMap });
+  const plan = engine.planDelivery(current(), { ...options, proxies: proxyMap });
   const count = (role) => plan.files.filter((f) => f.role === role).length;
   return { root: plan.root, files: plan.files.length, totalBytes: plan.totalBytes, alreadyBytes: plan.alreadyBytes, freeBytes: plan.freeBytes,
     warnings: plan.warnings, proxies: count('proxy'), originals: count('original'), audio: count('audio') };
@@ -125,7 +209,7 @@ ipcMain.handle('deliver-plan', (_e, options) => {
 ipcMain.handle('deliver-start', (_e, options) => {
   if (!lastSynced) throw new Error('Sync first, then deliver.');
   if (deliverJob) throw new Error('A delivery is already running.');
-  const job = engine.deliver(lastSynced, { ...options, proxies: proxyMap }, (ev) => send('deliver-event', ev));
+  const job = engine.deliver(current(), { ...options, proxies: proxyMap }, (ev) => send('deliver-event', ev));
   deliverJob = job;
   job.promise.catch((e) => send('deliver-event', { type: 'error', message: e.message })).finally(() => { deliverJob = null; });
   return true;
@@ -143,7 +227,7 @@ ipcMain.handle('review-start', (_e, opts) => {
   const label = opts.sequence === 'full' ? 'Full day' : 'Tight';
   const out = path.join(opts.dir, `${name} - ${label} review.mp4`);
   let job = null;
-  job = engine.renderReview(lastSynced.timelines, { ...opts, out, proxies: proxyMap }, (ev) => { if (!job || reviewJob === job) send('review-event', ev); });
+  job = engine.renderReview(current().timelines, { ...opts, out, proxies: proxyMap }, (ev) => { if (!job || reviewJob === job) send('review-event', ev); });
   reviewJob = job;
   job.promise.catch((e) => { if (reviewJob === job) send('review-event', { type: 'error', message: e.message }); }).finally(() => { if (reviewJob === job) reviewJob = null; });
   return out;
@@ -165,7 +249,7 @@ ipcMain.handle('proxies-start', async (_e, clips, settings) => {
     await old.promise.catch(() => {});   // let it let go of its files before the next run starts
   }
   const job = engine.makeProxies(clips, settings, (ev) => {
-    if (ev.type === 'clip' && ev.result.proxy) proxyMap[ev.result.path] = ev.result.proxy;
+    if (ev.type === 'clip' && ev.result.proxy) { proxyMap[ev.result.path] = ev.result.proxy; proxyKind[ev.result.path] = ev.result.status; saveSoon(); }
     if (proxyJob === job) send('proxy-event', ev);
   });
   proxyJob = job;
@@ -177,3 +261,32 @@ ipcMain.handle('proxies-cancel', () => { if (proxyJob) proxyJob.cancel(); return
 ipcMain.handle('proxies-pause', (_e, paused) => (proxyJob ? (paused ? proxyJob.pause() : proxyJob.resume()) : false));
 
 ipcMain.handle('show-in-folder', (_e, file) => shell.showItemInFolder(file));
+
+// ---------- managing proxies that already exist
+const proxyEntry = (p) => ({ path: p, proxy: proxyMap[p], status: proxyKind[p] || 'found' });
+ipcMain.handle('proxies-list', (_e, paths) => engine.proxyTools.info(paths.filter((p) => proxyMap[p]).map(proxyEntry)));
+ipcMain.handle('proxies-delete', async (_e, paths) => {
+  if (proxyJob) throw new Error('Stop the proxies that are being made first.');
+  const entries = paths.filter((p) => proxyMap[p]).map(proxyEntry);
+  const r = await engine.proxyTools.remove(entries);
+  for (const e of entries) { delete proxyMap[e.path]; delete proxyKind[e.path]; }
+  saveSoon();
+  return r;
+});
+ipcMain.handle('proxies-link', async (_e, clip) => {
+  const r = await dialog.showOpenDialog(win, { title: `Choose the proxy for ${clip.name}`, defaultPath: path.dirname(clip.path), properties: ['openFile'],
+    filters: [{ name: 'Video', extensions: ['mp4', 'mov', 'm4v', 'mxf', 'lrv', 'lrf'] }] });
+  if (r.canceled) return null;
+  const linked = await engine.proxyTools.link(clip, r.filePaths[0]);
+  proxyMap[clip.path] = linked.proxy; proxyKind[clip.path] = 'linked';
+  saveSoon();
+  return linked;
+});
+ipcMain.handle('proxies-relink', async (_e, clips) => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose the folder your proxies are in', properties: ['openDirectory'] });
+  if (r.canceled) return null;
+  const found = await engine.proxyTools.relink(clips, r.filePaths[0]);
+  for (const f of found) { proxyMap[f.path] = f.proxy; proxyKind[f.path] = 'linked'; }
+  saveSoon();
+  return { folder: r.filePaths[0], found };
+});

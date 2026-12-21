@@ -13,6 +13,8 @@ const proxy = require('./proxy');
 const { deliver, planDelivery } = require('./deliver');
 const { findCloudFolders } = require('./cloud');
 const { renderReview } = require('./review');
+const { applyEdits, recorders } = require('./edits');
+const projects = require('./projects');
 
 /** Syncs and returns { result, report, timelines }. */
 async function sync(project, options) {
@@ -58,20 +60,31 @@ function stamp(d = new Date()) {
  * Writes the chosen files into outDir and returns their paths.
  * Timelines go at the top of the folder, reports in Reports/. Files from an earlier
  * export that would be replaced are first moved to "Older exports/<date time>/".
+ *   formats.sound       'all' (default), 'lavs' or 'both': lav-only timelines keep just
+ *                       the recorders in formats.lavDevices (default: all of them)
+ *   edits.removed       clips taken out on the Timeline tab
  */
-function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, report: true }, proxies = null) {
-  const { result, report, timelines } = synced;
+function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, report: true }, proxies = null, edits = {}) {
   // proxies: { [original path]: proxy path } for clips that have one
-  for (const c of result.clips) c.proxyPath = proxies && proxies[c.path] ? proxies[c.path] : null;
+  for (const c of synced.result.clips) c.proxyPath = proxies && proxies[c.path] ? proxies[c.path] : null;
   const t0 = Date.now();
   fs.mkdirSync(outDir, { recursive: true });
-  const base = safeName(timelines.projectName);
+  const removed = edits.removed || [];
+  const sound = formats.sound || 'all';
+  const variants = [];
+  if (sound !== 'lavs') variants.push(applyEdits(synced, { removed }));
+  if (sound === 'lavs' || sound === 'both') variants.push(applyEdits(synced, { removed, sound: 'lavs', lavDevices: formats.lavDevices, suffix: ' (lavs only)' }));
+  const { report, timelines } = synced;
   const plan = [];
-  if (formats.premiere) plan.push([path.join(outDir, `${base}.xml`), () => exportXmeml(timelines, result)]);
-  if (formats.finalcut) plan.push([path.join(outDir, `${base}.fcpxml`), () => exportFcpxml(timelines, result, {
-    // Only on a Mac: a library path written on Windows means nothing to Final Cut
-    libraryPath: formats.fcpLibrary !== false && process.platform === 'darwin' ? path.join(outDir, `${base}.fcpbundle`) : null,
-  })]);
+  for (const v of variants) {
+    const base = safeName(v.timelines.projectName);
+    if (formats.premiere) plan.push([path.join(outDir, `${base}.xml`), () => exportXmeml(v.timelines, v.result)]);
+    if (formats.finalcut) plan.push([path.join(outDir, `${base}.fcpxml`), () => exportFcpxml(v.timelines, v.result, {
+      // Only on a Mac: a library path written on Windows means nothing to Final Cut
+      libraryPath: formats.fcpLibrary !== false && process.platform === 'darwin' ? path.join(outDir, `${safeName(timelines.projectName)}.fcpbundle`) : null,
+    })]);
+  }
+  const base = safeName(timelines.projectName);
   if (formats.report) {
     plan.push([path.join(outDir, 'Reports', `${base} sync report.csv`), () => reportCsv(report)]);
     plan.push([path.join(outDir, 'Reports', `${base} sync report.txt`), () => reportText(report, timelines.projectName)]);
@@ -92,4 +105,4 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   return { files: written, dir: outDir, older: kept.length ? older : null, ms: Date.now() - t0 };
 }
 
-module.exports = { defaultExportDir, commonFolder, renderReview, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };
+module.exports = { applyEdits, recorders, projects, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };

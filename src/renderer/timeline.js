@@ -17,7 +17,9 @@
     playing: false, wallStart: 0, headStart: 0,
     listen: 'auto',      // device id, 'auto' or 'all'
     volume: 0.9,
-    selected: null,
+    selected: null,      // the clip the info line describes
+    sel: new Set(),      // selected clips (Ctrl or Shift click adds)
+    undo: [], redo: [],  // earlier and later lists of removed clips
     tiles: new Map(),    // device id -> { el, video, clip }
     audio: new Map(),    // device id -> { el, clip }
     raf: 0, lastSync: 0,
@@ -47,7 +49,10 @@
   const fps = () => (state.synced && state.synced.rate && state.synced.rate.fps) || 25;
   const proxyOf = (clip) => { const p = state.proxyStatus.get(clip.path); return p && p.proxy ? p.proxy : null; };
   const playable = (clip) => proxyOf(clip) || clip.path;
-  const clipAt = (devId, t) => tl.clips.find((c) => c.deviceId === devId && t >= c.start && t < c.start + c.duration) || null;
+  const removedSet = () => new Set((state.synced && state.synced.removed) || []);
+  const isRemoved = (c) => removedSet().has(c.path);
+  // removed clips are skipped by the viewer, just as they are left out of the exports
+  const clipAt = (devId, t) => { const out = removedSet(); return tl.clips.find((c) => c.deviceId === devId && t >= c.start && t < c.start + c.duration && !out.has(c.path)) || null; };
   const lanesW = () => Math.max(100, ($('#tlLanes') || { clientWidth: 800 }).clientWidth);
 
   function build() {
@@ -62,7 +67,48 @@
     const firstCam = tl.clips.filter((c) => c.kind === 'video').sort((a, b) => a.start - b.start)[0];
     tl.playhead = firstCam ? firstCam.start : tl.t0;
     tl.selected = null;
+    tl.sel.clear();
+    tl.undo = []; tl.redo = [];
     stop();
+  }
+
+  // ---------- clean-up: taking clips out of the exports
+  async function setRemoved(list, record = true) {
+    const before = (state.synced.removed || []).slice();
+    const res = await guard(() => api.setRemoved(list));
+    if (!res) return;
+    if (record) { tl.undo.push(before); if (tl.undo.length > 200) tl.undo.shift(); tl.redo = []; }
+    // keep the same object so the view keeps its zoom and playhead
+    Object.assign(state.synced, res);
+    drawLanes(); drawOthers(); drawEditBar(); syncMedia(true);
+    if (tl.selected) showInfo(tl.clips.find((c) => c.path === tl.selected) || state.synced.report.clips.find((c) => c.path === tl.selected));
+    if (typeof renderStatus === 'function') renderStatus();
+  }
+  /** Delete key: takes the selected clips out, or puts them back if they are all out already. */
+  function toggleSelected() {
+    if (!tl.sel.size) { toast('Click a clip first, then press Delete to take it out of the exports.', true); return; }
+    const out = removedSet();
+    const all = [...tl.sel].every((p) => out.has(p));
+    for (const p of tl.sel) { if (all) out.delete(p); else out.add(p); }
+    setRemoved([...out]);
+  }
+  function undo() { if (!tl.undo.length) return; tl.redo.push((state.synced.removed || []).slice()); setRemoved(tl.undo.pop(), false); }
+  function redo() { if (!tl.redo.length) return; tl.undo.push((state.synced.removed || []).slice()); setRemoved(tl.redo.pop(), false); }
+  tl.undoRemove = undo; tl.redoRemove = redo; tl.toggleSelected = toggleSelected;
+
+  function drawEditBar() {
+    const bar = $('#tlEdit');
+    if (!bar) return;
+    const n = (state.synced.removed || []).length;
+    const out = removedSet();
+    const selN = tl.sel.size;
+    const allOut = selN && [...tl.sel].every((p) => out.has(p));
+    $('#tlRemove').disabled = !selN;
+    $('#tlRemove').textContent = allOut ? (selN > 1 ? `Put ${selN} clips back` : 'Put clip back') : (selN > 1 ? `Remove ${selN} clips` : 'Remove clip');
+    $('#tlUndo').disabled = !tl.undo.length;
+    $('#tlRedo').disabled = !tl.redo.length;
+    $('#tlRestore').classList.toggle('hidden', !n);
+    $('#tlEditNote').textContent = n ? `${n} clip${n === 1 ? '' : 's'} taken out: left out of exports, deliveries and review videos` : 'Select clips and press Delete to leave them out of the exports. Ctrl or Shift click selects more.';
   }
 
   // ---------- page
@@ -75,6 +121,7 @@
     }
     drawLanes();
     drawOthers();
+    drawEditBar();
   };
 
   function paintPage(view) {
@@ -94,13 +141,20 @@
         </div>
       </div>
       <div class="tl-bar">
-        <div class="legend"><span><i style="background:var(--green)"></i>Confirmed by audio</span><span><i style="background:var(--orange)"></i>Estimated from clock or timecode</span></div>
+        <div class="legend"><span><i style="background:var(--green)"></i>Confirmed by audio</span><span><i style="background:var(--orange)"></i>Estimated from clock or timecode</span><span><i class="lg-removed"></i>Taken out</span></div>
         <span class="muted tl-help">Ctrl + scroll or pinch to zoom · scroll or drag to move · click to jump · Space to play</span>
         <span class="grow"></span>
         <button id="tlOut" class="btn small" title="Zoom out (−)">−</button>
         <input id="tlZoom" type="range" min="0" max="1000" step="1" title="Zoom">
         <button id="tlIn" class="btn small" title="Zoom in (+)">+</button>
         <button id="tlFit" class="btn small" title="Show the whole day (F)">Fit</button>
+      </div>
+      <div id="tlEdit" class="tl-edit">
+        <button id="tlRemove" class="btn small" title="Take the selected clips out of the exports (Delete)">Remove clip</button>
+        <button id="tlUndo" class="btn small" title="Undo (Ctrl+Z)">Undo</button>
+        <button id="tlRedo" class="btn small" title="Redo (Ctrl+Shift+Z)">Redo</button>
+        <span id="tlEditNote" class="muted"></span>
+        <a id="tlRestore" class="link hidden">Put everything back</a>
       </div>
       <div class="tl2">
         <div class="tl2-labels"><div class="ruler-label">Time of day</div>${tl.devs.map((d) => `<div class="lab" title="${esc(d.name)}">${d.type === 'audio' ? '🎙' : '🎥'} ${esc(d.name)}</div>`).join('')}</div>
@@ -170,14 +224,16 @@
     $('#tlRuler').innerHTML = ruler;
     // clips: only those on screen, positioned in pixels
     let html = '';
+    const out = removedSet();
     tl.devs.forEach((d, row) => {
       html += `<div class="lane2" style="top:${row * LANE_H}px">`;
       for (const c of tl.clips) {
         if (c.deviceId !== d.id || c.start > b || c.start + c.duration < a) continue;
         const x = xOf(c.start), w = Math.max(2, c.duration * tl.pps);
-        const sel = tl.selected === c.path ? ' sel' : '';
+        const sel = tl.sel.has(c.path) ? ' sel' : '';
         const px = proxyOf(c) ? ' has-proxy' : '';
-        html += `<div class="blk2 ${c.status}${sel}${px}" data-path="${esc(c.path)}" style="left:${x.toFixed(1)}px;width:${w.toFixed(1)}px">${w > 46 ? `<span>${esc(c.name)}</span>` : ''}</div>`;
+        const gone = out.has(c.path) ? ' removed' : '';
+        html += `<div class="blk2 ${c.status}${sel}${px}${gone}" data-path="${esc(c.path)}" style="left:${x.toFixed(1)}px;width:${w.toFixed(1)}px">${w > 46 ? `<span>${esc(c.name)}</span>` : ''}</div>`;
       }
       html += '</div>';
     });
@@ -203,7 +259,15 @@
     const box = $('#tlOthers');
     if (!box) return;
     const others = state.synced.report.clips.filter((c) => c.status === 'slowmo' || c.status === 'unsynced');
-    const chips = (st) => others.filter((c) => c.status === st).map((c) => `<span class="chip" title="${esc(c.reason || c.method)}">${esc(c.device)} · ${esc(c.name)}</span>`).join('') || '<span class="muted">None</span>';
+    const out = removedSet();
+    const chips = (st) => others.filter((c) => c.status === st).map((c) => `<span class="chip clickable${out.has(c.path) ? ' removed' : ''}" data-path="${esc(c.path)}" title="${out.has(c.path) ? 'Taken out of the exports. Click to put it back.' : 'Click to take it out of the exports.'} ${esc(c.reason || c.method)}">${esc(c.device)} · ${esc(c.name)}</span>`).join('') || '<span class="muted">None</span>';
+    box.onclick = (e) => {
+      const chip = e.target.closest('.chip[data-path]');
+      if (!chip) return;
+      const set = removedSet();
+      if (set.has(chip.dataset.path)) set.delete(chip.dataset.path); else set.add(chip.dataset.path);
+      setRemoved([...set]);
+    };
     box.innerHTML = `<div><h3>Slow Motion sequence</h3><div class="chips">${chips('slowmo')}</div></div><div><h3>Unsynced sequence</h3><div class="chips">${chips('unsynced')}</div></div>`;
   }
 
@@ -211,7 +275,8 @@
     const box = $('#tlInfo');
     if (!c) { box.innerHTML = ''; return; }
     const px = proxyOf(c);
-    box.innerHTML = `<b>${esc(c.device)} · ${esc(c.name)}</b> · <span class="badge ${c.status}">${labelOf(c.status)}</span> ${esc(c.method)}${c.matchedTo ? ` (matched to ${esc(c.matchedTo)})` : ''} · starts ${esc(c.timelineTime)}, runs ${dur(c.duration)}${c.shiftTc ? ` · moved ${esc(c.shiftTc)} from its own clock` : ''}${c.reason ? ` · ${esc(c.reason)}` : ''} · ${px ? 'previewing its proxy' : c.kind === 'video' ? 'no proxy yet, previewing the original' : 'sound file'}`;
+    const gone = isRemoved(c) ? `<span class="badge removed">Taken out</span> ` : '';
+    box.innerHTML = `${gone}<b>${esc(c.device)} · ${esc(c.name)}</b> · <span class="badge ${c.status}">${labelOf(c.status)}</span> ${esc(c.method)}${c.matchedTo ? ` (matched to ${esc(c.matchedTo)})` : ''} · starts ${esc(c.timelineTime)}, runs ${dur(c.duration)}${c.shiftTc ? ` · moved ${esc(c.shiftTc)} from its own clock` : ''}${c.reason ? ` · ${esc(c.reason)}` : ''} · ${px ? 'previewing its proxy' : c.kind === 'video' ? 'no proxy yet, previewing the original' : 'sound file'}`;
   }
 
   // ---------- playback
@@ -233,6 +298,12 @@
     for (const a of tl.audio.values()) { try { a.el.pause(); } catch (_) { /* gone */ } }
   }
   tl.stop = stop;
+  /** Stops playback and lets go of every file, so proxies can be deleted or swapped. */
+  tl.release = function release() {
+    stop();
+    for (const t of tl.tiles.values()) { try { t.video.removeAttribute('src'); t.video.load(); } catch (_) { /* gone */ } t.clip = null; }
+    for (const a of tl.audio.values()) { try { a.el.removeAttribute('src'); a.el.load(); } catch (_) { /* gone */ } a.clip = null; }
+  };
   function loop() {
     if (!tl.playing) return;
     tl.playhead = now();
@@ -317,6 +388,10 @@
     $('#tlListen').onchange = (e) => { tl.listen = e.target.value; syncMedia(true); };
     $('#tlVol').oninput = (e) => { tl.volume = Number(e.target.value); syncMedia(false); };
     $('#tlFit').onclick = fit;
+    $('#tlRemove').onclick = toggleSelected;
+    $('#tlUndo').onclick = undo;
+    $('#tlRedo').onclick = redo;
+    $('#tlRestore').onclick = () => setRemoved([]);
     $('#tlIn').onclick = () => zoomAt(tl.pps * 1.6, lanesW() / 2);
     $('#tlOut').onclick = () => zoomAt(tl.pps / 1.6, lanesW() / 2);
     $('#tlZoom').oninput = (e) => zoomAt(sliderToZoom(Number(e.target.value)), Math.max(0, Math.min(lanesW(), xOf(tl.playhead))));
@@ -362,10 +437,15 @@
       const x = e.clientX - lanes.getBoundingClientRect().left;
       const blk = e.target.closest('.blk2');
       const c = blk ? tl.clips.find((q) => q.path === blk.dataset.path) : null;
+      const add = e.ctrlKey || e.metaKey || e.shiftKey;
+      if (!c) { if (!add) tl.sel.clear(); }
+      else if (add) { if (tl.sel.has(c.path)) tl.sel.delete(c.path); else tl.sel.add(c.path); }
+      else { tl.sel.clear(); tl.sel.add(c.path); }
       tl.selected = c ? c.path : null;
       showInfo(c);
       seek(tOf(x));
       drawLanes();
+      drawEditBar();
     });
     lanes.addEventListener('dblclick', (e) => {
       const blk = e.target.closest('.blk2');
@@ -389,7 +469,11 @@
     else if (e.key === 'ArrowRight') { e.preventDefault(); seek(tl.playhead + (e.shiftKey ? 1 : frame)); }
     else if (e.key === '+' || e.key === '=') zoomAt(tl.pps * 1.6, Math.max(0, Math.min(lanesW(), xOf(tl.playhead))));
     else if (e.key === '-' || e.key === '_') zoomAt(tl.pps / 1.6, Math.max(0, Math.min(lanesW(), xOf(tl.playhead))));
-    else if (e.key === 'f' || e.key === 'F') fit();
+    else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey) fit();
+    else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); toggleSelected(); }
+    else if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
+    else if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); redo(); }
+    else if (e.key === 'Escape') { tl.sel.clear(); drawLanes(); drawEditBar(); }
     else if (e.key === 'Home') seek(tl.t0);
     else if (e.key === 'End') seek(tl.t1);
   });

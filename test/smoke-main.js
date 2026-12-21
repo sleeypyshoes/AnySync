@@ -98,10 +98,39 @@ app.whenReady().then(async () => {
     console.log('zoom', pps0.toFixed(4), '->', pps1.toFixed(4), '| playing at', tc, '|', JSON.stringify(vstate));
     if (!(pps1 > pps0 * 1.5)) errors.push('ctrl+wheel did not zoom');
     if (!vstate.some((v) => !v.off && v.time > 0.5 && v.ready >= 2)) errors.push('no camera tile played');
+    // clean-up: click a clip, press Delete, undo, redo (real mouse and key events)
+    await js(`document.querySelector('#tlFit').click()`); await sleep(300);
+    const pt = await js(`(() => { const b = [...document.querySelectorAll('.blk2.confirmed')].find((x) => x.getBoundingClientRect().width > 12); const r = b.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), path: b.dataset.path }; })()`);
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+    win.webContents.sendInputEvent({ type: 'mouseUp', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+    await sleep(300);
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Delete' }); win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Delete' });
+    await sleep(700);
+    const rm1 = await js(`JSON.stringify({ removed: state.synced.removed, cls: document.querySelector('.blk2[data-path="' + CSS.escape(${JSON.stringify(pt.path)}) + '"]').className, status: document.querySelector('#statusLine').textContent, note: document.querySelector('#tlEditNote').textContent })`);
+    await shot('2c-clip-removed');
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Z', modifiers: ['control'] }); win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Z', modifiers: ['control'] });
+    await sleep(700);
+    const rm2 = await js(`state.synced.removed.length`);
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Z', modifiers: ['control', 'shift'] }); win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Z', modifiers: ['control', 'shift'] });
+    await sleep(700);
+    const rm3 = await js(`state.synced.removed.length`);
+    console.log('remove clip:', rm1, '| after undo', rm2, '| after redo', rm3);
+    if (!/"removed":\["/.test(rm1) || !/removed/.test(JSON.parse(rm1).cls) || rm2 !== 0 || rm3 !== 1) errors.push('removing a clip on the timeline failed');
+    // the proxies window lists the proxies already made
+    await js(`document.querySelector('#btnProxies').click()`); await sleep(1500);
+    const pxList = await js(`document.querySelector('#pxMine').classList.contains('hidden') ? 'hidden' : document.querySelector('#pxMine .px-head').textContent.replace(/\\s+/g, ' ')`);
+    await js(`document.querySelector('#pxMine details').open = true`); await sleep(200);
+    await shot('6b-proxy-list');
+    await js(`document.querySelector('#btnProxyClose').click()`); await sleep(200);
+    console.log('proxy list:', pxList);
+    if (!/have proxies/.test(pxList)) errors.push('proxy list missing');
     await js(`document.querySelector('[data-tab=tracks]').click()`);
     nextDir = out;
     await js(`state.exportDir = ${JSON.stringify(out)}`);
-    await js(`document.querySelector('#btnExport').click(); document.querySelector('#fmtReview').checked = true; document.querySelector('#fmtReviewSize').value = '540'; document.querySelector('#btnExportGo').click()`); await sleep(1500); await shot('5-export');
+    await js(`document.querySelector('#btnExport').click()`); await sleep(400);
+    await js(`document.querySelector('input[name=fmtSound][value=both]').click()`); await sleep(200);
+    await shot('5a-export-options');
+    await js(`document.querySelector('#fmtReview').checked = true; document.querySelector('#fmtReviewSize').value = '540'; document.querySelector('#btnExportGo').click()`); await sleep(1500); await shot('5-export');
     for (let i = 0; i < 400; i++) { await sleep(500); if (await js(`/ready|stopped/.test(document.querySelector('#reviewText').textContent)`)) break; }
     const rText = await js(`document.querySelector('#reviewText').textContent`);
     console.log('review bar:', rText);
@@ -112,14 +141,27 @@ app.whenReady().then(async () => {
     const destText = await js(`document.querySelector('#dlDest').textContent + ' | ' + document.querySelector('#dlPlan').textContent`);
     console.log('deliver dialog:', destText.replace(/\s+/g, ' ').slice(0, 300));
     await js(`document.querySelector('#btnDeliverGo').click()`);
-    for (let i = 0; i < 120; i++) { await sleep(500); if (await js(`/Delivery ready|stopped/.test(document.querySelector('#deliverText').textContent)`)) break; }
+    for (let i = 0; i < 360; i++) { await sleep(500); if (await js(`/Delivery ready|stopped/.test(document.querySelector('#deliverText').textContent)`)) break; }
     const dText = await js(`document.querySelector('#deliverText').textContent`);
-    console.log('deliver bar:', dText);
+    console.log('deliver bar:', dText, '|', await js(`document.querySelector('#deliverDetail').textContent`));
     await shot('8-delivered');
     if (!/Delivery ready to Dropbox/.test(dText)) errors.push('delivery failed');
+    // projects: listed, a new one, then the synced one reopened with its clean-up
+    await js(`document.querySelector('#btnProjects').click()`); await sleep(800);
+    const projs = await js(`[...document.querySelectorAll('.proj')].map((p) => p.querySelector('.proj-name').textContent.trim() + ' | ' + p.querySelector('.small-text').textContent.trim())`);
+    await shot('9-projects');
+    console.log('projects:', JSON.stringify(projs));
+    await js(`document.querySelector('#btnNewProject').click()`); await sleep(600);
+    const blank = await js(`clipCount() === 0 && !state.synced`);
+    await js(`document.querySelector('#btnProjects').click()`); await sleep(800);
+    await js(`[...document.querySelectorAll('.proj')].find((p) => /Synced/.test(p.textContent)).querySelector('[data-act=open]').click()`); await sleep(1500);
+    const reopened = await js(`JSON.stringify({ clips: clipCount(), synced: !!state.synced, removed: state.synced && state.synced.removed.length, tab: document.querySelector('.tab.active').dataset.tab, blocks: document.querySelectorAll('.blk2').length, proxies: state.proxyStatus.size })`);
+    await shot('9b-reopened');
+    console.log('new project blank:', blank, '| reopened:', reopened);
+    if (projs.length < 2 || !blank || !/"synced":true/.test(reopened) || !/"removed":1/.test(reopened) || /"proxies":0/.test(reopened)) errors.push('projects failed');
     const status = await js(`document.querySelector('#statusLine').textContent`);
     const files = fs.readdirSync(out, { recursive: true }).map(String).filter((f) => /\.(xml|fcpxml|csv|txt)$/.test(f));
     console.log(JSON.stringify({ status, files, errors }, null, 1));
-    app.exit(errors.length || files.length !== 4 ? 1 : 0); // timelines + Reports/
+    app.exit(errors.length || files.length !== 6 ? 1 : 0); // full and lav-only timelines + Reports/
   } catch (e) { console.error(e, errors); app.exit(1); }
 });

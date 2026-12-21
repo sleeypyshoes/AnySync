@@ -194,6 +194,7 @@ async function scanFolder() {
   const res = await guard(() => api.scan(root));
   idle();
   if (!res) return;
+  if (clipCount()) { await guard(() => api.newProject()); resetProject(); }   // the old project stays saved
   state.root = root;
   state.exportDir = null;
   state.devices = [];
@@ -274,6 +275,7 @@ async function runSync() {
   idle();
   if (!res) return;
   state.synced = res; state.stale = false;
+  if (window.TL) window.TL.built = null;
   showTab(res.report.counts.unsynced || res.report.warnings.length ? 'report' : 'timeline');
   render();
 }
@@ -284,8 +286,19 @@ async function exportDir() {
   const paths = state.devices.flatMap((d) => d.clips.map((c) => c.path));
   return (await guard(() => api.defaultExportDir(state.root, paths))) || null;
 }
+function renderLavList() {
+  const recs = (state.synced && state.synced.recorders) || [];
+  const sound = ($$('input[name=fmtSound]').find((r) => r.checked) || {}).value || 'all';
+  const box = $('#fmtLavs');
+  if (!state.lavPick) state.lavPick = {};
+  box.classList.toggle('hidden', sound === 'all');
+  box.innerHTML = recs.length
+    ? `<div class="muted small-text">Keep these recorders:</div>` + recs.map((r) => `<label class="check tight"><input type="checkbox" data-lav="${esc(r.id)}" ${state.lavPick[r.id] === false ? '' : 'checked'}> 🎙 ${esc(r.name)}</label>`).join('')
+    : '<div class="warn small-text">There are no separate sound recorders in this shoot, so a lav-only timeline would have no sound.</div>';
+}
 async function openExportPanel() {
   $('#exportResult').innerHTML = '';
+  renderLavList();
   $('#exportDir').textContent = (await exportDir()) || 'Choose a folder';
   $('#exportPanel').classList.remove('hidden');
 }
@@ -296,7 +309,10 @@ async function changeExportDir() {
   $('#exportDir').textContent = dir;
 }
 async function runExport() {
-  const formats = { premiere: $('#fmtPremiere').checked, finalcut: $('#fmtFinalCut').checked, report: $('#fmtReport').checked };
+  const sound = ($$('input[name=fmtSound]').find((r) => r.checked) || {}).value || 'all';
+  const lavDevices = ((state.synced && state.synced.recorders) || []).filter((r) => state.lavPick && state.lavPick[r.id] !== false).map((r) => r.id);
+  if (sound !== 'all' && !lavDevices.length && ($('#fmtPremiere').checked || $('#fmtFinalCut').checked)) { toast('Tick at least one recorder to keep, or choose Everything.'); return; }
+  const formats = { premiere: $('#fmtPremiere').checked, finalcut: $('#fmtFinalCut').checked, report: $('#fmtReport').checked, sound, lavDevices };
   if (!formats.premiere && !formats.finalcut && !formats.report && !$('#fmtReview').checked) { toast('Tick at least one thing to export.'); return; }
   let dir = await exportDir();
   if (!dir) { await changeExportDir(); dir = state.exportDir; }
@@ -309,6 +325,7 @@ async function runExport() {
   const box = $('#exportResult');
   box.innerHTML = `<div>Saved ${res.files.length} file${res.files.length === 1 ? '' : 's'} · <a data-open="${esc(dir)}">Open the folder</a></div>` +
     res.files.map((f) => `<div><a data-file="${esc(f)}">${esc(f.slice(dir.length).replace(/^[\\/]/, ''))}</a></div>`).join('') +
+    ((state.synced.removed || []).length ? `<div class="muted">${state.synced.removed.length} clip${state.synced.removed.length === 1 ? ' you took out is' : 's you took out are'} left out.</div>` : '') +
     (res.older ? `<div class="muted">The previous export was moved to ${esc(res.older.slice(dir.length).replace(/^[\\/]/, ''))}.</div>` : '') +
     ($('#fmtReview').checked ? `<div class="muted">The review video is rendering into Review videos; its progress is at the bottom of the window.</div>` : '');
   const ps = state.proxy && state.proxy.summary;
@@ -442,7 +459,94 @@ function openProxyPanel() {
   $('#pxNote').textContent = canPlayHevc ? 'Proxies keep each clip\'s file name, frame rate, timecode and audio channels, so editors can attach them.'
     : 'H.265 is turned off because this computer cannot play it in the viewer. Proxies keep each clip\'s file name, frame rate, timecode and audio channels, so editors can attach them.';
   $('#proxyPanel').classList.remove('hidden');
+  renderMyProxies();
 }
+
+// ---------- proxies you already have
+const PROXY_SOURCE = { made: 'Made by AnySync', reused: 'Made by AnySync', found: 'Made by your editor or camera', linked: 'Linked by you' };
+const mineToDelete = (i) => i.status === 'made' || i.status === 'reused';
+async function renderMyProxies() {
+  const box = $('#pxMine');
+  const clips = allVideoClips();
+  const info = clips.length ? ((await guard(() => api.listProxies(clips.map((c) => c.path)))) || []) : [];
+  const byPath = new Map(info.filter((i) => i.exists).map((i) => [i.path, i]));
+  // forget proxies whose files have gone
+  for (const i of info) if (!i.exists) state.proxyStatus.delete(i.path);
+  const have = [...byPath.values()];
+  const missing = clips.filter((c) => !byPath.has(c.path));
+  $('#btnProxyGo').textContent = !have.length ? 'Make proxies now' : missing.length ? `Make the ${missing.length} missing` : 'Check them again';
+  if (!have.length) { box.classList.add('hidden'); box.innerHTML = ''; $('#pxSettings').open = true; return; }
+  $('#pxSettings').open = false;
+  box.classList.remove('hidden');
+  const total = have.reduce((n, i) => n + i.bytes, 0);
+  const mine = have.filter(mineToDelete);
+  const mineBytes = mine.reduce((n, i) => n + i.bytes, 0);
+  const running = !!(state.proxy && state.proxy.running);
+  const devices = state.devices.filter((d) => d.clips.some((c) => c.kind === 'video'));
+  box.innerHTML = `<div class="px-head"><div><b>${have.length} of ${clips.length} camera clip${clips.length === 1 ? ' has a proxy' : 's have proxies'}</b> · ${gb(total)} on disk${mine.length < have.length ? ` (${gb(mineBytes)} made by AnySync)` : ''}</div>
+      <div class="px-actions">
+        <button class="btn small" data-px="relink-folder" title="Point AnySync at a folder of proxies, for example after moving them">Find proxies in a folder</button>
+        <button class="btn small danger" data-px="delete-all" ${running || !have.length ? 'disabled' : ''} title="${running ? 'Stop the proxies being made first' : ''}">Delete all proxies</button>
+      </div></div>` +
+    devices.map((d) => {
+      const vc = d.clips.filter((c) => c.kind === 'video');
+      const got = vc.filter((c) => byPath.has(c.path));
+      const bytes = got.reduce((n, c) => n + byPath.get(c.path).bytes, 0);
+      const rows = vc.map((c) => {
+        const i = byPath.get(c.path);
+        if (!i) return `<div class="px-row none" data-path="${esc(c.path)}"><span class="px-name">${esc(c.name)}</span><span class="muted">No proxy</span><span class="grow"></span><button class="btn small" data-px="link">Link a file</button></div>`;
+        return `<div class="px-row" data-path="${esc(c.path)}"><span class="px-name" title="${esc(i.proxy)}">${esc(c.name)}</span><span class="muted">${gb(i.bytes)} · ${esc(PROXY_SOURCE[i.status] || 'Found')}</span><span class="grow"></span>
+          <button class="btn small" data-px="show">Show</button><button class="btn small" data-px="link">Relink</button><button class="btn small" data-px="delete" ${running ? 'disabled' : ''}>${mineToDelete(i) ? 'Delete' : 'Unlink'}</button></div>`;
+      }).join('');
+      return `<details class="px-dev"><summary>🎥 ${esc(d.name)} · ${got.length} of ${vc.length} · ${gb(bytes)}</summary>${rows}</details>`;
+    }).join('') +
+    `<div class="muted small-text">Delete removes the files AnySync made. Proxies made by your editor or camera are only unlinked, never deleted.${running ? ' Proxies are being made now, so deleting is off until they finish or you press Stop.' : ''}</div>`;
+}
+function proxyTarget(path) {
+  return allVideoClips().find((c) => c.path === path) || null;
+}
+async function deleteProxyPaths(paths, label) {
+  const entries = paths.map((p) => state.proxyStatus.get(p)).filter((e) => e && e.proxy);
+  if (!entries.length) return;
+  const del = entries.filter(mineToDelete).length;
+  const unl = entries.length - del;
+  const what = [del ? `delete ${del} prox${del === 1 ? 'y' : 'ies'} AnySync made` : '', unl ? `unlink ${unl} made by your editor or camera (their files stay)` : ''].filter(Boolean).join(' and ');
+  if (!confirm(`${label}\n\nThis will ${what}. Your camera files are not touched.`)) return;
+  if (window.TL && window.TL.release) window.TL.release();   // let go of files the viewer is playing
+  const r = await guard(() => api.deleteProxies(paths));
+  if (!r) return;
+  for (const p of [...r.deleted, ...r.unlinked, ...r.failed.map((f) => f.path)]) state.proxyStatus.delete(p);
+  toast([r.deleted.length ? `Deleted ${r.deleted.length} prox${r.deleted.length === 1 ? 'y' : 'ies'}, freeing ${gb(r.bytes)}.` : '', r.unlinked.length ? `Unlinked ${r.unlinked.length}.` : '',
+    r.failed.length ? `${r.failed.length} could not be deleted yet because another program is using ${r.failed.length === 1 ? 'it' : 'them'}; AnySync will keep trying for a few seconds.` : ''].filter(Boolean).join(' '), !r.failed.length);
+  renderTracks(); renderTimeline();
+  renderMyProxies();
+}
+$('#pxMine').addEventListener('click', async (e) => {
+  const act = e.target.dataset.px;
+  if (!act) return;
+  const row = e.target.closest('.px-row');
+  const path = row ? row.dataset.path : null;
+  if (act === 'show') { const st = state.proxyStatus.get(path); if (st) api.showInFolder(st.proxy); }
+  else if (act === 'link') {
+    const clip = proxyTarget(path);
+    if (!clip) return;
+    if (window.TL && window.TL.release) window.TL.release();
+    const r = await guard(() => api.linkProxy(clip));
+    if (r) { state.proxyStatus.set(r.path, r); toast(`Linked ${clip.name} to ${r.proxy.split(/[\\/]/).pop()}.`, true); renderTracks(); renderTimeline(); renderMyProxies(); }
+  } else if (act === 'delete') {
+    const clip = proxyTarget(path);
+    deleteProxyPaths([path], `Remove the proxy for ${clip ? clip.name : 'this clip'}?`);
+  } else if (act === 'delete-all') {
+    deleteProxyPaths([...state.proxyStatus.keys()].filter((p) => proxyTarget(p)), 'Remove every proxy in this project?');
+  } else if (act === 'relink-folder') {
+    if (window.TL && window.TL.release) window.TL.release();
+    const r = await guard(() => api.relinkProxies(allVideoClips()));
+    if (!r) return;
+    for (const f of r.found) state.proxyStatus.set(f.path, f);
+    toast(r.found.length ? `Found ${r.found.length} prox${r.found.length === 1 ? 'y' : 'ies'} in that folder and linked ${r.found.length === 1 ? 'it' : 'them'}.` : 'No proxies of these clips were found in that folder. They need the same name, length and frame rate as the camera files.', true);
+    renderTracks(); renderTimeline(); renderMyProxies();
+  }
+});
 function showExistingFolder() {
   $('#pxExistingFolder').textContent = proxySettings.existingFolder || '';
   $('#pxClearExisting').classList.toggle('hidden', !proxySettings.existingFolder);
@@ -605,16 +709,101 @@ function render() {
   $('#btnSync').textContent = state.synced && !state.stale ? 'Sync again' : 'Sync';
   $('#btnExport').disabled = !state.synced || state.stale;
   $('#btnDeliver').disabled = !state.synced || state.stale;
+  renderStatus();
+  renderTracks();
+  renderTimeline();
+  renderReport();
+  persist();
+}
+
+function renderStatus() {
   const s = $('#statusLine');
   if (!clipCount()) s.textContent = '';
   else if (state.stale) s.innerHTML = '<span class="warn">Tracks changed since the last sync. Sync again before exporting.</span>';
   else if (state.synced) {
     const c = state.synced.report.counts;
-    s.textContent = `${c.confirmed || 0} confirmed · ${c.estimated || 0} estimated · ${c.slowmo || 0} slow motion · ${c.unsynced || 0} unsynced`;
+    const out = (state.synced.removed || []).length;
+    s.textContent = `${c.confirmed || 0} confirmed · ${c.estimated || 0} estimated · ${c.slowmo || 0} slow motion · ${c.unsynced || 0} unsynced${out ? ` · ${out} taken out` : ''}`;
   } else s.textContent = `${state.devices.length} tracks · ${clipCount()} clips · not synced yet`;
-  renderTracks();
-  renderTimeline();
-  renderReport();
+}
+
+// ---------- projects: saved inside the app as you work
+function snapshotUi() {
+  return {
+    name: state.name, nameAuto: !!state.nameAuto, root: state.root, exportDir: state.exportDir || null, anchors: state.anchors,
+    devices: state.devices.map((d) => ({ id: d.id, name: d.name, type: d.type, clips: d.clips, manualText: d.manualText || '' })),
+  };
+}
+function persist() {
+  if (!clipCount()) return;
+  api.saveProject(snapshotUi(), !!state.stale).catch(() => {});
+}
+function resetProject() {
+  if (window.TL) window.TL.stop();
+  Object.assign(state, { name: '', nameAuto: false, root: null, devices: [], anchors: null, synced: null, stale: false, exportDir: null, lastOutDir: null, deliverDest: null });
+  state.selected.clear();
+  state.proxyStatus = new Map();
+  $('#projectName').value = '';
+}
+async function newProject() {
+  await guard(() => api.newProject());
+  resetProject();
+  $('#projectsPanel').classList.add('hidden');
+  showTab('tracks');
+  render();
+}
+async function openProject(id) {
+  busy('Opening project', '', null);
+  const res = await guard(() => api.openProject(id));
+  idle();
+  if (!res) return;
+  resetProject();
+  const ui = res.ui || {};
+  state.name = ui.name || ''; state.nameAuto = !!ui.nameAuto; state.root = ui.root || null; state.exportDir = ui.exportDir || null; state.anchors = ui.anchors || null;
+  state.devices = (ui.devices || []).map((d) => ({ ...d, open: false, manualText: d.manualText || '' }));
+  for (const d of state.devices) { const m = /^local(\d+)$/.exec(d.id); if (m) localId = Math.max(localId, Number(m[1]) + 1); }
+  state.synced = res.synced; state.stale = !!res.stale && !!res.synced;
+  for (const [orig, v] of Object.entries(res.proxies || {})) state.proxyStatus.set(orig, { path: orig, proxy: v.proxy, status: v.status });
+  $('#projectName').value = state.name;
+  $('#projectsPanel').classList.add('hidden');
+  showTab(state.synced ? 'timeline' : 'tracks');
+  render();
+}
+function whenText(iso) {
+  if (!iso) return '';
+  const d = new Date(iso), now = new Date();
+  const t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return `today at ${t}`;
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return `yesterday at ${t}`;
+  return `${d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' })} at ${t}`;
+}
+async function openProjectsPanel() {
+  const list = (await guard(() => api.listProjects())) || [];
+  const currentId = await api.currentProject().catch(() => null);
+  const box = $('#projectList');
+  if (!list.length) box.innerHTML = '<div class="empty small">No projects yet. Scan a folder or drop your footage on the window, and AnySync saves the project as you work.</div>';
+  else box.innerHTML = list.map((p) => {
+    const c = p.counts || {};
+    const sync = p.synced ? `${p.stale ? 'Synced, then changed' : 'Synced'}: ${c.confirmed || 0} confirmed${c.estimated ? `, ${c.estimated} estimated` : ''}${c.unsynced ? `, ${c.unsynced} unsynced` : ''}` : 'Not synced yet';
+    return `<div class="proj${p.id === currentId ? ' current' : ''}" data-id="${esc(p.id)}">
+      <div class="proj-main"><div class="proj-name">${esc(p.name)}${p.id === currentId ? ' <span class="badge">Open now</span>' : ''}</div>
+      <div class="muted small-text">Last worked on ${esc(whenText(p.updatedAt))} · ${p.cameras} camera${p.cameras === 1 ? '' : 's'}, ${p.tracks} track${p.tracks === 1 ? '' : 's'}, ${p.clips} clip${p.clips === 1 ? '' : 's'} · ${esc(sync)}${p.removed ? ` · ${p.removed} taken out` : ''}${p.proxies ? ` · ${p.proxies} prox${p.proxies === 1 ? 'y' : 'ies'}` : ''}</div>
+      ${p.root ? `<div class="muted small-text path">${esc(p.root)}</div>` : ''}</div>
+      <div class="proj-buttons"><button class="btn small primary" data-act="open">Open</button><button class="btn small" data-act="delete">Delete</button></div>
+    </div>`;
+  }).join('');
+  $('#btnProjectsClose').classList.toggle('hidden', !clipCount());
+  $('#projectsPanel').classList.remove('hidden');
+}
+async function deleteProjectAsk(id) {
+  const row = $(`.proj[data-id="${CSS.escape(id)}"]`);
+  const name = row ? $('.proj-name', row).textContent.replace('Open now', '').trim() : 'this project';
+  if (!confirm(`Delete "${name}" from AnySync?\n\nOnly the project is deleted. Your footage, proxies and exported files are not touched.`)) return;
+  const currentId = await api.currentProject().catch(() => null);
+  await guard(() => api.deleteProject(id));
+  if (id === currentId) { await guard(() => api.newProject()); resetProject(); render(); }
+  openProjectsPanel();
 }
 
 function statusOf(path) {
@@ -779,6 +968,10 @@ $('#btnExport').addEventListener('click', openExportPanel);
 $('#btnExportChange').addEventListener('click', changeExportDir);
 $('#btnExportClose').addEventListener('click', () => $('#exportPanel').classList.add('hidden'));
 $('#btnExportGo').addEventListener('click', runExport);
+$('#exportPanel').addEventListener('change', (e) => {
+  if (e.target.name === 'fmtSound') renderLavList();
+  if (e.target.dataset && e.target.dataset.lav) { state.lavPick = state.lavPick || {}; state.lavPick[e.target.dataset.lav] = e.target.checked; }
+});
 $('#btnProxies').addEventListener('click', openProxyPanel);
 $('#btnDeliver').addEventListener('click', openDeliverPanel);
 $('#btnDeliverClose').addEventListener('click', () => $('#deliverPanel').classList.add('hidden'));
@@ -833,7 +1026,17 @@ $('#btnProxyCancel').addEventListener('click', () => {
   else { state.proxy = null; renderProxyBar(); }
 });
 $('#exportResult').addEventListener('click', (e) => { const d = e.target.dataset || {}; if (d.file) api.showInFolder(d.file); else if (d.open) api.openPath(d.open); });
-$('#projectName').addEventListener('input', (e) => { state.name = e.target.value.trim(); state.nameAuto = false; if (state.synced) { state.stale = true; render(); } });
+$('#projectName').addEventListener('input', (e) => { state.name = e.target.value.trim(); state.nameAuto = false; if (state.synced) { state.stale = true; render(); } else persist(); });
+$('#btnProjects').addEventListener('click', openProjectsPanel);
+$('#btnNewProject').addEventListener('click', newProject);
+$('#btnProjectsClose').addEventListener('click', () => $('#projectsPanel').classList.add('hidden'));
+$('#projectList').addEventListener('click', (e) => {
+  const row = e.target.closest('.proj');
+  if (!row) return;
+  const act = e.target.dataset.act || (e.target.closest('button') ? null : 'open');
+  if (act === 'open') openProject(row.dataset.id);
+  else if (act === 'delete') deleteProjectAsk(row.dataset.id);
+});
 $$('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
 
 const tracks = $('#view-tracks');
@@ -989,3 +1192,4 @@ $('#updateNotes').addEventListener('click', () => {
 $('#btnNotesClose').addEventListener('click', () => $('#notesPanel').classList.add('hidden'));
 
 render();
+api.listProjects().then((list) => { if (list && list.length && !clipCount()) openProjectsPanel(); }).catch(() => {});

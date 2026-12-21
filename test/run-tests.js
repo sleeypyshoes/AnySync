@@ -92,6 +92,48 @@ function check(name, ok, detail) {
   const assetIds = new Set(fall.filter((n) => n.name === 'asset').map((n) => n.attrs.id));
   check('fcpxml: four projects', fall.filter((n) => n.name === 'project').length === 4);
   check('fcpxml: every clip points at an asset', fall.filter((n) => n.name === 'asset-clip').every((n) => assetIds.has(n.attrs.ref)));
+  // ---- clean-up on the Timeline tab: clips taken out, lav-only sound
+  {
+    const cut = result.clips.find((c) => c.status === 'confirmed' && c.kind === 'video');
+    const ed = E.applyEdits(synced, { removed: [cut.path] });
+    check('a clip taken out is left out of every timeline', !ed.timelines.sequences.some((s) => s.items.some((it) => it.clip.path === cut.path)) &&
+      synced.timelines.sequences.some((s) => s.items.some((it) => it.clip.path === cut.path)));
+    check('taking a clip out leaves the sync itself alone', synced.result.clips.some((c) => c.path === cut.path));
+    const cleanDir = path.join(outDir, 'clean');
+    fs.rmSync(cleanDir, { recursive: true, force: true });
+    const recs = E.recorders(synced);
+    const keepIds = recs.filter((r) => r.name !== 'MIC3_OTHER').map((r) => r.id);
+    const outC = E.exportAll(synced, cleanDir, { premiere: true, finalcut: true, report: false, sound: 'both', lavDevices: keepIds }, null, { removed: [cut.path] });
+    const names = outC.files.map((f) => path.basename(f)).sort();
+    check('both sound versions are written', names.join('|') === ['TEST SHOOT (lavs only).fcpxml', 'TEST SHOOT (lavs only).xml', 'TEST SHOOT.fcpxml', 'TEST SHOOT.xml'].join('|'), names.join('|'));
+    const full = fs.readFileSync(path.join(cleanDir, 'TEST SHOOT.xml'), 'utf8');
+    const lav = fs.readFileSync(path.join(cleanDir, 'TEST SHOOT (lavs only).xml'), 'utf8');
+    check('exports leave out the clip that was taken out', !full.includes(`<name>${cut.name}</name>`) && !lav.includes(`<name>${cut.name}</name>`));
+    const lx = [...walk(parseXml(lav))];
+    const camFiles = new Set(result.clips.filter((c) => c.kind === 'video').map((c) => c.name));
+    const camAudio = lx.filter((n) => n.name === 'clipitem' && n.children.some((c) => c.name === 'sourcetrack') && camFiles.has((n.children.find((c) => c.name === 'name') || {}).text));
+    check('lav-only timelines have no camera sound', camAudio.length === 0, camAudio.length + ' camera sound clips');
+    check('lav-only timelines keep the chosen recorders and drop the others', lav.includes('MIC1') && !lav.includes('MIC3_OTHER') && full.includes('MIC3_OTHER'));
+    const fullCamAudio = [...walk(parseXml(full))].filter((n) => n.name === 'clipitem' && n.children.some((c) => c.name === 'sourcetrack') && camFiles.has((n.children.find((c) => c.name === 'name') || {}).text));
+    check('the full version keeps camera sound', fullCamAudio.length > 0);
+  }
+  // ---- projects kept inside the app
+  {
+    const pdir = path.join(outDir, 'projects');
+    fs.rmSync(pdir, { recursive: true, force: true });
+    const ui = { name: 'TEST SHOOT', root, devices: scan.devices.map((d) => ({ id: d.id, name: d.name, type: d.type, clips: d.clips.map((c) => ({ path: c.path, name: c.name, kind: c.kind, duration: c.duration })) })) };
+    const a = E.projects.saveProject(pdir, { ui, synced: { result: synced.result, report: synced.report, projectName: 'TEST SHOOT' }, edits: { removed: ['x'] }, proxies: {} });
+    const b = E.projects.saveProject(pdir, { ui: { ...ui, name: 'Second' }, synced: null, edits: { removed: [] } });
+    const again1 = E.projects.saveProject(pdir, { ...E.projects.loadProject(pdir, a.id), ui: { ...ui, name: 'TEST SHOOT renamed' } });
+    const list = E.projects.listProjects(pdir);
+    check('projects are listed, most recent first', list.length === 2 && list[0].id === a.id && list[0].name === 'TEST SHOOT renamed' && list[1].name === 'Second', list.map((p) => p.name).join('|'));
+    check('a saved project keeps its id and creation time', again1.id === a.id && again1.createdAt === a.createdAt);
+    const loaded = E.projects.loadProject(pdir, a.id);
+    const rebuilt = E.buildTimelines(loaded.synced.result, loaded.synced.projectName);
+    check('a reopened project rebuilds the same timelines', rebuilt.sequences.map((s) => s.items.length).join() === synced.timelines.sequences.map((s) => s.items.length).join() && loaded.edits.removed[0] === 'x');
+    check('the list shows clip counts and sync state', list[0].clips === ui.devices.reduce((n, d) => n + d.clips.length, 0) && list[0].synced && !list[1].synced && list[0].removed === 1);
+    check('a project can be deleted', E.projects.deleteProject(pdir, b.id) && E.projects.listProjects(pdir).length === 1);
+  }
   check('exports are named after the shoot', path.basename(out.files[0]) === synced.timelines.projectName + '.xml' && path.basename(out.files[1]) === synced.timelines.projectName + '.fcpxml', out.files.map((f) => path.basename(f)).join('|'));
   {
     const lib = path.join(syncsDir, 'TEST SHOOT.fcpbundle');
@@ -165,6 +207,29 @@ function check(name, ok, detail) {
   const px2 = await again2.promise;
   check('existing proxies are reused, not remade', px2.reused === fxClips.length && px2.made === 0);
   check('proxies leave no scratch files behind', !fs.readdirSync(pxDir, { recursive: true }).map(String).some((f) => /part|tmp/i.test(f)));
+
+  // ---- managing proxies that already exist: list, relink from a folder, link by hand, delete
+  const T = E.proxyTools;
+  const infos = T.info(px.results.map((r) => ({ path: r.path, proxy: r.proxy, status: 'made' })));
+  check('proxy list gives each file size', infos.every((i) => i.exists && i.bytes > 1000), infos.map((i) => i.bytes).join(','));
+  const movedDir = path.join(outDir, 'moved-proxies', 'deep');
+  fs.rmSync(path.join(outDir, 'moved-proxies'), { recursive: true, force: true });
+  fs.mkdirSync(movedDir, { recursive: true });
+  for (const r of px.results) fs.copyFileSync(r.proxy, path.join(movedDir, path.basename(r.proxy)));
+  const relinked = await T.relink(fxClips, path.join(outDir, 'moved-proxies'));
+  check('proxies moved to another folder are found again', relinked.length === fxClips.length && relinked.every((f) => f.proxy.startsWith(movedDir)), String(relinked.length));
+  const linkOk = await T.link(fxClips[0], path.join(movedDir, path.basename(px.results.find((r) => r.path === fxClips[0].path).proxy)));
+  check('a proxy can be linked by hand', linkOk.status === 'linked');
+  let refusedLink = false;
+  try { await T.link(fxClips[0], fxClips[1] ? px.results.find((r) => r.path === fxClips[1].path).proxy : '/nope.mp4'); } catch (_) { refusedLink = true; }
+  check('a file that is not the clip\'s proxy is refused', refusedLink || fxClips.length < 2 || Math.abs(fxClips[0].duration - fxClips[1].duration) < 0.5);
+  const delRes = await T.remove([
+    { path: fxClips[0].path, proxy: path.join(movedDir, path.basename(px.results[0].proxy)), status: 'made' },
+    { path: 'editor-made', proxy: path.join(movedDir, path.basename(px.results[px.results.length - 1].proxy)), status: 'found' },
+  ]);
+  check('deleting removes AnySync\'s proxy and only unlinks one an editor made',
+    delRes.deleted.length === 1 && delRes.unlinked.length === 1 && !fs.existsSync(path.join(movedDir, path.basename(px.results[0].proxy))) &&
+    fs.existsSync(path.join(movedDir, path.basename(px.results[px.results.length - 1].proxy))));
 
   // ---- background jobs: pause, time left, live still, scratch files kept out of synced folders
   const jobsLib = require('../src/engine/jobs');

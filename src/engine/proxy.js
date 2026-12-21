@@ -491,4 +491,55 @@ function makeProxies(clips, userSettings, onEvent = () => {}, runOptions = {}) {
   };
 }
 
-module.exports = { makeProxies, proxyPathFor, pickEncoder, targetSize, findExistingProxy, proxyStems, isCloudPath, RESOLUTIONS, CODECS, QUALITY, DEFAULTS };
+// ---------- managing proxies that already exist (Proxies window)
+
+/** Size and presence of each proxy: [{ path, proxy, status }] -> same with bytes and exists. */
+function proxyInfo(entries) {
+  return entries.map((e) => {
+    let bytes = 0, exists = false;
+    try { const st = fs.statSync(e.proxy); exists = st.isFile(); bytes = st.size; } catch (_) { /* gone */ }
+    return { ...e, bytes, exists };
+  });
+}
+
+/** True when AnySync made this proxy, so deleting it from disk is safe. */
+function madeByAnySync(entry) {
+  return entry.status === 'made' || entry.status === 'reused';
+}
+
+/**
+ * Deletes AnySync's own proxy files. Proxies made by an editor or a camera, or
+ * linked by hand, are only forgotten, never deleted. Returns { deleted, unlinked, failed, bytes }.
+ */
+async function deleteProxies(entries) {
+  const out = { deleted: [], unlinked: [], failed: [], bytes: 0 };
+  for (const e of entries) {
+    if (!madeByAnySync(e)) { out.unlinked.push(e.path); continue; }
+    let size = 0;
+    try { size = fs.statSync(e.proxy).size; } catch (_) { /* already gone */ }
+    // a file in use (say, by another app) is retried in the background for a while
+    if (removeQuietly(e.proxy)) { out.deleted.push(e.path); out.bytes += size; } else out.failed.push({ path: e.path, error: 'in use by another program' });
+  }
+  return out;
+}
+
+/** Links one file by hand as a clip's proxy, if it really is one. */
+async function linkProxy(clip, file) {
+  if (!(await matchesClip(file, clip))) {
+    throw new Error(`${path.basename(file)} is not a proxy of ${clip.name}: its length or frame rate is different.`);
+  }
+  return { path: clip.path, name: clip.name, proxy: file, status: 'linked', error: null };
+}
+
+/** Looks through a folder for proxies of these clips. Returns the ones it found. */
+async function relinkFromFolder(clips, folder) {
+  const ctx = { dirs: new Map(), userIndex: indexFolder(folder) };
+  const found = [];
+  await mapLimit(clips.filter((c) => c.kind === 'video'), 4, async (clip) => {
+    const f = await findExistingProxy(clip, {}, ctx);
+    if (f) found.push({ path: clip.path, name: clip.name, proxy: f, status: 'linked', error: null });
+  });
+  return found;
+}
+
+module.exports = { proxyInfo, madeByAnySync, deleteProxies, linkProxy, relinkFromFolder, makeProxies, proxyPathFor, pickEncoder, targetSize, findExistingProxy, proxyStems, isCloudPath, RESOLUTIONS, CODECS, QUALITY, DEFAULTS };

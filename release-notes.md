@@ -1,6 +1,10 @@
-AnySync 0.7.0
+AnySync 0.8.0
 
-- New viewer on the Timeline tab: every camera plays side by side from its proxy, with sound from the recorders, any single track, or everything at once (an echo means a clip is off). Space plays and pauses, the arrow keys step a frame (Shift for a second).
-- The timeline is rebuilt: Ctrl + scroll or pinch zooms where the mouse is, scroll or drag moves along the day, Fit shows everything, double-click a clip to zoom to it. The ruler shows time of day down to the frame, and clips show their names.
-- Export no longer asks for a folder: it saves into a SYNCS folder in the shoot folder, with timelines at the top, reports in Reports and review videos in Review videos. Anything an earlier export would overwrite is moved to Older exports first. Change picks a different folder.
-- Exported timelines are named after the shoot (for example My Shoot.xml and My Shoot.fcpxml), so Premiere's File > Open suggests a project with the same name. On a Mac, opening the .fcpxml makes Final Cut create a My Shoot library beside it, with a My Shoot event inside.
+- Projects are saved inside AnySync as you work: there is nothing to save. Projects (top left) lists every shoot you have worked on, with its clips, sync state and proxies, to open again or delete. AnySync opens on this list. Deleting a project never touches your footage, proxies or exports.
+- Clean up before exporting: on the Timeline tab, click a clip (Ctrl or Shift click for more) and press Delete to take it out. It stays on the timeline, greyed out, so you can put it back; Ctrl+Z undoes and Ctrl+Shift+Z redoes. Clips taken out are left out of exports, deliveries and review videos. Slow Motion and Unsynced clips can be taken out by clicking them.
+- Lav-only timelines: in Export, choose "Lav tracks only" to leave out the camera sound and keep just the recorders you tick, or "Both" to get the usual files plus a "(lavs only)" set.
+- The Proxies window now starts with the proxies you already have: how many clips have one, the space they take on disk, and per clip Show, Relink and Delete. "Find proxies in a folder" links proxies you moved. Delete removes files AnySync made; proxies made by your editor or camera are only unlinked, never deleted. The settings for new proxies are folded underneath.
+
+Also in 0.7.0, if you skipped it:
+- A viewer on the Timeline tab plays every camera from its proxy, with sound from the recorders. The timeline zooms smoothly with Ctrl + scroll or a pinch.
+- Export saves straight into a SYNCS folder beside your rushes, and the timelines are named after the shoot (for example My Shoot.xml), so Premiere suggests a project with the same name. On a Mac, Final Cut makes a library named after the shoot.
