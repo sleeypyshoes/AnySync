@@ -11,6 +11,10 @@ your editor opens directly, with every device on its own track.
 - **Scan a folder** and get one track per camera and recorder, or drop files into
   the Cameras and Audio columns yourself. Merge, split, reorder and rename tracks
   before syncing.
+- **Knows a tidy shoot folder.** With `Footage/<camera>` and `Audio/<recorder>`
+  inside the shoot, every camera and recorder gets its own track, named after its
+  folder. A `shoot.json` beside them can give the shoot and its devices better names.
+  AnySync's own `SYNCS` and `Review videos` folders are never read as footage.
 - **Finds one clock offset per device.** A few probe clips per device are matched
   by sound, searching first near where the clocks say, then within ten minutes,
   then across the whole day. A device is only locked when separate probes agree.
@@ -21,7 +25,8 @@ your editor opens directly, with every device on its own track.
 - **Slow motion** is set aside in its own sequence and never synced.
 - **Shows its working.** The report lists the clock and timecode difference of
   every track, the difference between every pair of tracks, how each clip was
-  placed, match scores, drift, and how long each stage took.
+  placed, match scores, drift, how long each stage took, and any file that could
+  not be used.
 
 ## What you get
 
@@ -143,6 +148,7 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | File | Job |
 | --- | --- |
 | `src/engine/probe.js`, `scan.js` | Read metadata, group files into devices |
+| `src/engine/shootfolder.js` | Which folder is which camera or recorder, and `shoot.json` |
 | `src/engine/audio.js` | Turn audio into compact fingerprints (cached on disk) |
 | `src/engine/correlate.js` | Find where one fingerprint fits inside another |
 | `src/engine/sync.js` | Reference choice, probes, device offsets, fine-tune, refine |

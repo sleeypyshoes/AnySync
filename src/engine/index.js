@@ -20,6 +20,8 @@ const { makeProjectFolders } = require('./projectfiles');
 /** Syncs and returns { result, report, timelines }. */
 async function sync(project, options) {
   const result = await runSync(project, options);
+  // files the scan could not use, so the report can say they are missing
+  result.skipped = (project.skipped || []).map((s) => ({ track: s.track || '', name: path.basename(s.path), reason: s.reason }));
   const timelines = buildTimelines(result, project.name || 'Untitled shoot');
   const report = buildReport(result, timelines.rate.fps);
   return { result, report, timelines };

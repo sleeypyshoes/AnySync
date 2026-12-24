@@ -11,6 +11,7 @@ const state = {
   root: null,
   devices: [],        // { id, name, type: 'camera'|'audio', clips: [], open, manualText }
   anchors: null,
+  skipped: [],        // files the scan could not use: { path, track, reason }
   synced: null,       // { report, sequences, rate }
   stale: false,
   selected: new Set(),
@@ -199,14 +200,22 @@ async function scanFolder() {
   state.exportDir = null;
   state.devices = [];
   state.synced = null; state.stale = false; state.selected.clear();
+  state.skipped = [];
+  noteSkipped(res.skipped);
   addDevices(res.devices);
-  if (!state.name || state.nameAuto) { state.name = root.replace(/[\\/]+$/, '').split(/[\\/]/).pop(); state.nameAuto = true; $('#projectName').value = state.name; }
+  if (!state.name || state.nameAuto) { state.name = res.name || root.replace(/[\\/]+$/, '').split(/[\\/]/).pop(); state.nameAuto = true; $('#projectName').value = state.name; }
   render();
   if (proxySettings.auto) startProxies();
   if (!res.devices.length) toast('No video or audio files were found in that folder.');
+  else if (res.note) toast(res.note, true);
   else if (res.skipped.length) toast(`${res.skipped.length} file${res.skipped.length > 1 ? 's were' : ' was'} skipped (too short, empty or unreadable).`, true);
 }
 
+/** Remembers files that could not be used, for the report. */
+function noteSkipped(list) {
+  const known = new Set(state.skipped.map((s) => s.path));
+  state.skipped.push(...list.filter((s) => !known.has(s.path)));
+}
 /** Sorts what was dropped into folders and loose files (as paths on disk). */
 function splitDrop(dt) {
   const dirs = [], files = [];
@@ -223,25 +232,28 @@ function splitDrop(dt) {
 async function addDropped({ dirs, files }, type) {
   if (!dirs.length && !files.length) return;
   const fresh = !clipCount();
-  let added = 0, skipped = 0;
+  let added = 0, skipped = 0, note = null;
   for (const dir of dirs) {
     busy('Reading files', dir, 0);
     const res = await guard(() => api.scan(dir));
     if (!res) continue;
     addDevices(res.devices);
+    noteSkipped(res.skipped);
+    note = note || res.note;
     added += res.devices.length; skipped += res.skipped.length;
     if (!state.root) state.root = dir;
-    if (fresh && (!state.name || state.nameAuto)) { state.name = dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop(); state.nameAuto = true; $('#projectName').value = state.name; }
+    if (fresh && (!state.name || state.nameAuto)) { state.name = res.name || dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop(); state.nameAuto = true; $('#projectName').value = state.name; }
   }
   if (files.length) {
     busy('Reading files', '', 0);
     const res = await guard(() => api.probePaths(files));
-    if (res) { addDevices(res.devices, type || undefined); added += res.devices.length; skipped += res.skipped.length; }
+    if (res) { noteSkipped(res.skipped); addDevices(res.devices, type || undefined); added += res.devices.length; skipped += res.skipped.length; }
   }
   idle();
   if (!added) { toast('No video or audio files were found in what you dropped.'); return; }
   changed();
-  if (skipped) toast(`${skipped} file${skipped > 1 ? 's were' : ' was'} skipped (too short, empty or unreadable).`, true);
+  if (note) toast(note, true);
+  else if (skipped) toast(`${skipped} file${skipped > 1 ? 's were' : ' was'} skipped (too short, empty or unreadable).`, true);
   if (proxySettings.auto) startProxies();
 }
 
@@ -269,6 +281,7 @@ async function runSync() {
     name: state.name || 'Untitled shoot',
     devices: state.devices.map((d) => ({ id: d.id, name: d.name, type: d.type, clips: d.clips })),
     anchors: state.anchors,
+    skipped: state.skipped,
     manualOffsets,
   };
   const res = await guard(() => api.sync(project));
@@ -827,7 +840,7 @@ function renderStatus() {
 // ---------- projects: saved inside the app as you work
 function snapshotUi() {
   return {
-    name: state.name, nameAuto: !!state.nameAuto, root: state.root, exportDir: state.exportDir || null, anchors: state.anchors,
+    name: state.name, nameAuto: !!state.nameAuto, root: state.root, exportDir: state.exportDir || null, anchors: state.anchors, skipped: state.skipped,
     devices: state.devices.map((d) => ({ id: d.id, name: d.name, type: d.type, clips: d.clips, manualText: d.manualText || '' })),
   };
 }
@@ -837,7 +850,7 @@ function persist() {
 }
 function resetProject() {
   if (window.TL) window.TL.stop();
-  Object.assign(state, { name: '', nameAuto: false, root: null, devices: [], anchors: null, synced: null, stale: false, exportDir: null, lastOutDir: null, deliverDest: null });
+  Object.assign(state, { name: '', nameAuto: false, root: null, devices: [], skipped: [], anchors: null, synced: null, stale: false, exportDir: null, lastOutDir: null, deliverDest: null });
   state.selected.clear();
   state.proxyStatus = new Map();
   $('#projectName').value = '';
@@ -857,7 +870,7 @@ async function openProject(id) {
   if (!res) return;
   resetProject();
   const ui = res.ui || {};
-  state.name = ui.name || ''; state.nameAuto = !!ui.nameAuto; state.root = ui.root || null; state.exportDir = ui.exportDir || null; state.anchors = ui.anchors || null;
+  state.name = ui.name || ''; state.nameAuto = !!ui.nameAuto; state.root = ui.root || null; state.exportDir = ui.exportDir || null; state.anchors = ui.anchors || null; state.skipped = ui.skipped || [];
   state.devices = (ui.devices || []).map((d) => ({ ...d, open: false, manualText: d.manualText || '' }));
   for (const d of state.devices) { const m = /^local(\d+)$/.exec(d.id); if (m) localId = Math.max(localId, Number(m[1]) + 1); }
   state.synced = res.synced; state.stale = !!res.stale && !!res.synced;
@@ -1088,6 +1101,10 @@ function renderReport() {
     html += `<h3 class="sec">Clock difference between every pair of tracks</h3><p class="sub">Each cell is the row's clock minus the column's clock. A plus sign means the row's clock is ahead.</p><table><tr><th></th>${rep.matrix.map((r) => `<th>${esc(r.name)}</th>`).join('')}</tr>`;
     for (const r of rep.matrix) html += `<tr><th>${esc(r.name)}</th>${r.cells.map((x) => `<td class="mono">${x.tc ? esc(x.tc) : '<span class="muted">·</span>'}</td>`).join('')}</tr>`;
     html += '</table>';
+  }
+
+  if (rep.skipped && rep.skipped.length) {
+    html += `<h3 class="sec">Files left out</h3><table><tr><th>Track</th><th>File</th><th>Why</th></tr>${rep.skipped.map((s) => `<tr><td>${esc(s.track)}</td><td>${esc(s.name)}</td><td>${esc(s.reason)}</td></tr>`).join('')}</table>`;
   }
 
   html += `<h3 class="sec">Time taken</h3><table>${rep.timings.map((t) => `<tr><td>${esc(t.label)}</td><td class="num">${esc(t.text)}</td><td class="muted">${esc(t.note)}</td></tr>`).join('')}</table>`;

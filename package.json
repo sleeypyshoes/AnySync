@@ -8,7 +8,7 @@
   "author": "AnySync contributors",
   "scripts": {
     "start": "electron .",
-    "test": "node test/run-tests.js && node test/no-recorder.js",
+    "test": "node test/run-tests.js && node test/no-recorder.js && node test/shoot-folder.js",
     "dist:win": "electron-builder --win --x64",
     "dist:mac": "electron-builder --mac",
     "dist:linux": "electron-builder --linux",
