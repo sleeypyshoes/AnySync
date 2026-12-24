@@ -19,6 +19,7 @@ const { writeWhole } = require('./jobs');
 const { isShoot } = require('./shootfolder');
 const { ownFolder, writeSync, readSync, syncedAt } = require('./syncfile');
 const { makeProjectFolders } = require('./projectfiles');
+const { finalCutTakes } = require('./fcpx-proxy');
 
 /** Syncs and returns { result, report, timelines }. */
 async function sync(project, options) {
@@ -75,7 +76,14 @@ function stamp(d = new Date()) {
  */
 function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, report: true }, proxies = null, edits = {}) {
   // proxies: { [original path]: proxy path } for clips that have one
-  for (const c of synced.result.clips) c.proxyPath = proxies && proxies[c.path] ? proxies[c.path] : null;
+  // Only the Final Cut files link them, so one Final Cut would refuse is left out here.
+  let proxiesLeftOut = 0;
+  for (const c of synced.result.clips) {
+    c.proxyPath = null;
+    if (!proxies || !proxies[c.path]) continue;
+    if (finalCutTakes(proxies[c.path])) c.proxyPath = proxies[c.path];
+    else proxiesLeftOut++;
+  }
   const t0 = Date.now();
   fs.mkdirSync(outDir, { recursive: true });
   const removed = edits.removed || [];
@@ -117,7 +125,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     writeWhole(file, text);
     written.push(file);
   }
-  return { files: written, dir: outDir, older: kept.length ? older : null, ms: Date.now() - t0,
+  return { files: written, dir: outDir, proxiesLeftOut, older: kept.length ? older : null, ms: Date.now() - t0,
     projects: { premiere: folders.premiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
 }
 
