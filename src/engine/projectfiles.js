@@ -114,6 +114,11 @@ function makeProjectFolders(outDir, name, opts = {}) {
       `2. Choose File > Import > Timeline and pick ${path.join(rel(out.xmlDir), `${name}.xml`)} (in this folder's parent).`,
       '3. Untick "Automatically set project settings" only if you want to keep your own frame rate.',
       '',
+      ...(opts.resolveMulticam ? [
+        `For the multicam timelines, import ${name} multicam for Resolve.fcpxml the same way.`,
+        `If the multicam clips do not come in well, import ${name} cuts for Resolve.xml instead: the same cuts, made of the camera files.`,
+        '',
+      ] : []),
       'Resolve keeps projects in its own database, so it cannot be handed a ready-made project file.',
       'Use File > Export Project to save a .drp backup in this folder when you are done.',
       '',

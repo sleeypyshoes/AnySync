@@ -48,6 +48,27 @@ Under **More options**, choose **Lav tracks only** for the sound to leave out th
 sound and keep just the recorders you tick, or **Both versions** for the usual files plus
 a `(lavs only)` set. Avid needs AAF, which AnySync does not write yet.
 
+## Multicam and auto cut
+
+With two or more cameras, Export also writes multicam timelines in a file of their own. A take is a
+stretch where at least one camera kept rolling, and each take gets two timelines:
+
+- **Everything in sync**: the whole take uncut, every camera and every sound on its own track. Camera
+  sound is switched off wherever a recorder was running.
+- **Multicam**: one multicam clip on the main camera, ready to cut. Turn on **Auto cut** and this one is
+  already cut: it changes camera in the pauses between sentences, holds the main camera longest and
+  never picks a camera that wasn't rolling. Nothing that was said is taken out, and the same
+  footage always gives the same cut.
+
+| Editor | File | How the sound works |
+| --- | --- | --- |
+| Premiere Pro | `<shoot> multicam.xml` | Each cut's sound comes from inside Everything in sync, so it follows when you stretch a cut, and a sound you turn off there is off in every cut |
+| Final Cut Pro | `<shoot> multicam.fcpxml` | Every recorder is an angle of the multicam clip, so picture and sound are one clip |
+| DaVinci Resolve | `<shoot> multicam for Resolve.fcpxml` | As Final Cut |
+| DaVinci Resolve | `<shoot> cuts for Resolve.xml` | The same cuts made of the camera and sound files, in case the multicam clips don't come in well |
+
+Only clips confirmed by audio are used. Estimated clips are in the Full day timeline.
+
 ## Look
 
 AnySync shares its colours, fonts and five looks (Midnight, Purple, Dark, Blue, Light) with
@@ -142,6 +163,8 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | `src/engine/anchors.js` | Read a timeline the user already synced |
 | `src/engine/timeline.js` | Build the four sequences |
 | `src/engine/export-xmeml.js`, `export-fcpxml.js` | Write the editor files |
+| `src/engine/multicam.js`, `autocut.js`, `levels.js` | Multicam takes, and choosing the cuts from the pauses |
+| `src/engine/export-multicam-xmeml.js`, `export-multicam-fcpxml.js` | Write the multicam timelines |
 | `src/engine/report.js` | The sync report |
 | `src/engine/edits.js` | Clips taken out on the Timeline tab, lav-only timelines |
 | `src/engine/projects.js` | Projects saved inside the app, and their folders |

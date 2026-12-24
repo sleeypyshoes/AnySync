@@ -117,6 +117,115 @@ function check(name, ok, detail) {
     const fullCamAudio = [...walk(parseXml(full))].filter((n) => n.name === 'clipitem' && n.children.some((c) => c.name === 'sourcetrack') && camFiles.has((n.children.find((c) => c.name === 'name') || {}).text));
     check('the full version keeps camera sound', fullCamAudio.length > 0);
   }
+  // ---- multicam timelines and auto cut
+  {
+    const levels = await E.multicamLevels(synced);
+    const made = () => E.buildMulticam(synced, { autoCut: true, levels });
+    const mc = made();
+    const kid = (n, name) => n.children.find((c) => c.name === name);
+    const num = (n, name) => Number(kid(n, name).text);
+    check('auto cut: a take for every stretch with a camera rolling', mc.takes.length === 7, String(mc.takes.length));
+    check('auto cut: the same shoot gives the same cut', JSON.stringify(mc.takes.map((t) => t.shots)) === JSON.stringify(made().takes.map((t) => t.shots)));
+    check('auto cut: changes camera where two were rolling', mc.takes.filter((t) => t.cameras.length > 1).every((t) => new Set(t.shots.map((s) => s.camera)).size > 1));
+    check('auto cut: every take is covered from start to end', mc.takes.every((t) => t.shots[0].startF === t.startF && t.shots[t.shots.length - 1].endF === t.endF && t.shots.every((s, i) => !i || s.startF === t.shots[i - 1].endF)));
+    check('auto cut: never shows a camera that was not rolling', mc.takes.every((t) => t.shots.every((s) => s.clip.startF <= s.startF && s.endF <= s.clip.endF)));
+    const uncut = E.buildMulticam(synced, {});
+    check('without auto cut a camera is only left when it stops', uncut.takes.every((t) => t.shots.every((s, i) => i === t.shots.length - 1 || s.endF === s.clip.endF)));
+    // the sound: recorders play, a camera only where no recorder ran, and no stretch is left silent
+    const quiet = mc.takes.filter((t) => t.recorders.length).flatMap((t) => t.cameras).flatMap((d) => d.clips).every((p) => p.sound.every((s) => !s.on));
+    const alone = mc.takes.find((t) => !t.recorders.length);
+    const on = alone.cameras.flatMap((d) => d.clips).flatMap((p) => p.sound).filter((s) => s.on).sort((a, b) => a.startF - b.startF);
+    check('camera sound is off under a recorder', quiet);
+    check('camera sound fills in where no recorder ran, once', on[0].startF === alone.startF && on[on.length - 1].endF === alone.endF && on.every((s, i) => !i || s.startF === on[i - 1].endF), JSON.stringify(on));
+
+    const mdir = path.join(outDir, 'multicam');
+    fs.rmSync(mdir, { recursive: true, force: true });
+    const o = E.exportAll(synced, mdir, { report: false, multicam: { premiere: true, resolve: true, finalcut: true, autoCut: true, levels } });
+    check('multicam files are written for each editor', o.files.map((f) => path.basename(f)).join('|') === 'TEST SHOOT multicam.xml|TEST SHOOT multicam.fcpxml|TEST SHOOT multicam for Resolve.fcpxml|TEST SHOOT cuts for Resolve.xml', o.files.map((f) => path.basename(f)).join('|'));
+
+    for (const [label, file] of [['Premiere', o.files[0]], ['Resolve cuts', o.files[3]]]) {
+      const nodes = [...walk(parseXml(fs.readFileSync(file, 'utf8')))];
+      const seqs = nodes.filter((n) => n.name === 'sequence' && n.children.length);
+      check(`${label}: two timelines per take`, seqs.length === 14 && seqs.filter((s) => / - Auto cut$/.test(kid(s, 'name').text)).length === 7);
+      const ids = nodes.filter((n) => n.name === 'clipitem' || n.name === 'clip' && n.children.length).map((n) => n.attrs.id);
+      check(`${label}: no id is used twice`, new Set(ids).size === ids.length);
+      // read the links back the way Premiere does: by track number and position, never by id
+      let groups = 0, wrong = 0, bad = 0;
+      for (const s of seqs) {
+        const m = kid(s, 'media');
+        const tracks = { video: m.children.find((c) => c.name === 'video').children.filter((c) => c.name === 'track'), audio: m.children.find((c) => c.name === 'audio').children.filter((c) => c.name === 'track') };
+        const items = (t) => t.children.filter((c) => c.name === 'clipitem' || c.name === 'transitionitem');
+        for (const item of [...tracks.video, ...tracks.audio].flatMap(items)) {
+          if (!(num(item, 'end') > num(item, 'start')) || !(num(item, 'out') > num(item, 'in')) || num(item, 'in') < 0 || num(item, 'out') > num(item, 'duration')) bad++;
+        }
+        for (const pic of items(tracks.video[0])) {
+          const linked = pic.children.filter((c) => c.name === 'link').map((l) => items(tracks[kid(l, 'mediatype').text][num(l, 'trackindex') - 1])[num(l, 'clipindex') - 1]);
+          if (!linked.length) continue;
+          groups++;
+          if (!linked.includes(pic) || linked.some((x) => !x || num(x, 'start') < num(pic, 'start') || num(x, 'end') > num(pic, 'end') || x.children.filter((c) => c.name === 'link').length !== linked.length)) wrong++;
+        }
+      }
+      check(`${label}: every picture is linked to its own sound`, groups > 14 && wrong === 0, `${groups} groups, ${wrong} wrong`);
+      check(`${label}: every piece has valid in/out/start/end`, bad === 0, bad + ' bad');
+    }
+
+    const px = [...walk(parseXml(fs.readFileSync(o.files[0], 'utf8')))];
+    const full = px.filter((n) => n.name === 'multiclip').map((n) => ({ id: n.attrs.id, full: n.children.filter((c) => c.name === 'angle').every((a) => kid(a, 'clip').children.length), live: n.children.filter((c) => c.name === 'angle' && kid(c, 'activevideoangle').text === 'TRUE').length }));
+    check('Premiere: each multicam clip is described in full once, at its first use', full.length > 0 && full.every((m, i) => m.full === (full.findIndex((x) => x.id === m.id) === i)));
+    check('Premiere: one live camera per cut', full.every((m) => m.live === 1));
+    // the picture and the sound of each cut are the same moment as in Everything in sync
+    let off = 0, cuts = 0;
+    mc.takes.forEach((t, i) => {
+      const seq = px.find((n) => n.name === 'sequence' && n.children.length && kid(n, 'name').text === `TEST SHOOT - Take ${i + 1} - Auto cut`);
+      const m = kid(seq, 'media');
+      const pics = kid(kid(m, 'video'), 'track').children.filter((c) => c.name === 'clipitem');
+      const sounds = kid(kid(m, 'audio'), 'track').children.filter((c) => c.name === 'clipitem');
+      const delays = {};
+      pics.forEach((p, k) => {
+        cuts++;
+        const s = t.shots[k];
+        const mcl = kid(p, 'multiclip');
+        if (mcl) {
+          const live = mcl.children.filter((c) => c.name === 'angle').find((a) => kid(a, 'activevideoangle').text === 'TRUE');
+          for (const a of mcl.children.filter((c) => c.name === 'angle')) { const c = kid(a, 'clip'); if (c.children.length) delays[c.attrs.id] = num(kid(kid(kid(kid(c, 'media'), 'video'), 'track'), 'clipitem'), 'mediadelay'); }
+          if (num(p, 'in') - delays[kid(live, 'clip').attrs.id] !== s.startF - s.clip.startF) off++;
+        } else if (num(p, 'in') !== s.startF - s.clip.startF) off++;
+        if (num(sounds[k], 'in') !== s.startF || num(sounds[k], 'start') !== num(p, 'start')) off++;
+      });
+    });
+    check('Premiere: picture and sound of every cut show the same moment', cuts > 14 && off === 0, `${cuts} cuts, ${off} off`);
+
+    for (const f of [o.files[1], o.files[2]]) {
+      const nodes = [...walk(parseXml(fs.readFileSync(f, 'utf8')))];
+      const label = /Resolve/.test(f) ? 'Resolve multicam' : 'Final Cut';
+      const time = (v) => { const [a, b] = v.replace('s', '').split('/'); return Number(a) / Number(b || 1); };
+      const angles = new Set(nodes.filter((n) => n.name === 'mc-angle').map((n) => n.attrs.angleID));
+      const used = nodes.filter((n) => n.name === 'mc-source');
+      check(`${label}: a multicam clip per take, and every angle used exists`, nodes.filter((n) => n.name === 'multicam').length === 7 && used.length > 14 && used.every((n) => angles.has(n.attrs.angleID)));
+      check(`${label}: one picture per cut, and sound with it`, nodes.filter((n) => n.name === 'mc-clip').every((n) => n.children.filter((c) => ['all', 'video'].includes(c.attrs.srcEnable)).length === 1 && n.children.some((c) => ['all', 'audio'].includes(c.attrs.srcEnable))));
+      // pieces in an angle or a project follow each other without holes or overlaps
+      const rows = nodes.filter((n) => n.name === 'mc-angle' || n.name === 'spine');
+      check(`${label}: angles and cuts run on without holes`, rows.every((r) => { let at = 0; return r.children.every((c) => { const ok = Math.abs(time(c.attrs.offset) - at) < 1e-6; at += time(c.attrs.duration); return ok; }); }));
+    }
+    const oneCam = E.exportAll(E.applyEdits(synced, { removed: result.clips.filter((c) => c.deviceName === 'CAM2_FX30').map((c) => c.path) }), path.join(mdir, 'one'), { multicam: { premiere: true } });
+    check('one camera: no multicam file, and it says so', oneCam.multicamSkipped && oneCam.files.length === 0);
+  }
+  {
+    const { chooseShots, findPauses } = require('../src/engine/autocut');
+    const pauses = Array.from({ length: 60 }, (_, i) => ({ start: 4 + i * 5, end: 5 + i * 5 }));
+    const three = { cameras: [[{ startF: 0, endF: 7500 }], [{ startF: 0, endF: 7500 }], [{ startF: 2500, endF: 5000 }]], startF: 0, endF: 7500, pauses, fps: 25, seed: 'x' };
+    const shots = chooseShots(three);
+    const length = (cam) => { const l = shots.filter((s) => s.camera === cam).map((s) => s.endF - s.startF); return l.reduce((a, b) => a + b, 0) / l.length; };
+    check('auto cut: no shot under 3 s, all three cameras used, main camera held longest', Math.min(...shots.map((s) => s.endF - s.startF)) >= 75 && new Set(shots.map((s) => s.camera)).size === 3 && length(0) > length(1), `${shots.length} shots`);
+    check('auto cut: every change is at a pause', shots.slice(1).every((s) => s.startF === 2500 || s.startF === 5000 || pauses.some((p) => s.startF / 25 >= p.start - 0.4 && s.startF / 25 <= p.end)));
+    const stops = chooseShots({ cameras: [[{ startF: 0, endF: 500 }, { startF: 501, endF: 1000 }], [{ startF: 510, endF: 1000 }]], startF: 0, endF: 1000, fps: 25 });
+    check('auto cut: a frame between two clips of a camera is stepped over', stops.length === 2 && stops[1].startF === 501 && stops[1].camera === 0, JSON.stringify(stops));
+    const hum = new Float32Array(3000).fill(-40);
+    check('auto cut: a steady hum is not taken for pauses', findPauses([{ levels: hum, at: 0, from: 0, to: 30 }], 30).length === 0);
+    const talk = new Float32Array(3000).fill(-60); talk.fill(-20, 100, 1000); talk.fill(-20, 1100, 2900);
+    const found = findPauses([{ levels: talk, at: 2, from: 0, to: 30 }], 32);
+    check('auto cut: finds a one second pause where it is', found.length === 1 && Math.abs(found[0].start - 12) < 0.05 && Math.abs(found[0].end - 13) < 0.05, JSON.stringify(found));
+  }
   // ---- projects kept inside the app
   {
     const pdir = path.join(outDir, 'projects');

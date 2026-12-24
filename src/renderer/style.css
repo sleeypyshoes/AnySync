@@ -337,6 +337,10 @@ body.resizing-rows, body.resizing-rows * { cursor: row-resize !important; }
 .opt-grid select, .opt-grid .text-input { width: 100%; box-sizing: border-box; }
 .opt-grid .review-opts { margin: 4px 0 0 22px; }
 .deliver-dialog .opt-grid { margin-top: 12px; }
+.mc-opts { display: flex; flex-direction: column; gap: 10px; margin: 14px 0 4px; }
+.mc-opts .switch { align-items: flex-start; } .mc-opts .switch i { margin-top: 2px; }
+.mc-opts .switch b { display: block; font-size: 13px; }
+#autoCutRow { margin-left: 38px; } #mainCamRow { margin: 8px 0 0 38px; } #mainCamRow select { width: auto; margin-left: 6px; }
 .switch-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding-top: 3px; }
 .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .switch input { position: absolute; opacity: 0; width: 0; height: 0; }

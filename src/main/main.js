@@ -200,8 +200,16 @@ ipcMain.handle('sync', (_e, input) => new Promise((resolve, reject) => {
   worker.on('error', reject);
 }));
 
-ipcMain.handle('export', (_e, outDir, formats) => {
+ipcMain.handle('export', async (_e, outDir, formats) => {
   if (!lastSynced) throw new Error('Sync first, then export.');
+  const mc = formats.multicam;
+  if (mc && mc.autoCut && (mc.premiere || mc.resolve || mc.finalcut)) {
+    // auto cut listens for the pauses first
+    mc.levels = await engine.multicamLevels(current(), {
+      cacheDir: path.join(app.getPath('userData'), 'fingerprints'),
+      onProgress: (done, total, file) => send('progress', { stage: 'Finding the pauses for auto cut', detail: path.basename(file), fraction: done / total }),
+    });
+  }
   return engine.exportAll(lastSynced, outDir, formats, proxyMap, edits);
 });
 

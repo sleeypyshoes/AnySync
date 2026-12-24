@@ -297,7 +297,7 @@ function renderLavList() {
     : '<div class="warn small-text">There are no separate sound recorders in this shoot, so a lav-only timeline would have no sound.</div>';
 }
 // Export choices are remembered, so most days it's open and press Export.
-const EXPORT_DEFAULTS = { editors: { premiere: true, resolve: false, finalcut: false }, projectFolders: true, template: null, sound: 'all', report: true, review: false, reviewSeq: 'tight', reviewSize: '720' };
+const EXPORT_DEFAULTS = { editors: { premiere: true, resolve: false, finalcut: false }, multicam: true, autoCut: false, projectFolders: true, template: null, sound: 'all', report: true, review: false, reviewSeq: 'tight', reviewSize: '720' };
 function loadExportPrefs() {
   let p = null;
   try { p = JSON.parse(localStorage.getItem('anysync.exportPrefs') || 'null'); } catch (_) { p = null; }
@@ -316,6 +316,9 @@ const saveExportPrefs = () => localStorage.setItem('anysync.exportPrefs', JSON.s
 function readExportForm() {
   for (const b of $$('.ed-chip')) exportPrefs.editors[b.dataset.ed] = b.classList.contains('on');
   exportPrefs.sound = soundChoice();
+  exportPrefs.multicam = $('#exMulticam').checked;
+  exportPrefs.autoCut = $('#exAutoCut').checked;
+  state.mainCam = $('#exMainCam').value || null;
   exportPrefs.projectFolders = $('#exProjects').checked;
   exportPrefs.report = $('#fmtReport').checked;
   exportPrefs.review = $('#fmtReview').checked;
@@ -323,9 +326,14 @@ function readExportForm() {
   exportPrefs.reviewSize = $('#fmtReviewSize').value;
   saveExportPrefs();
 }
+const exportCameras = () => state.devices.filter((d) => d.clips.some((c) => c.kind === 'video'));
 function showExportForm() {
   for (const b of $$('.ed-chip')) { const on = !!exportPrefs.editors[b.dataset.ed]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
   $('#fmtSound').value = exportPrefs.sound;
+  $('#exMulticam').checked = !!exportPrefs.multicam;
+  $('#exAutoCut').checked = !!exportPrefs.autoCut;
+  $('#exMainCam').innerHTML = exportCameras().map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
+  if (exportCameras().some((d) => d.id === state.mainCam)) $('#exMainCam').value = state.mainCam;
   $('#exProjects').checked = !!exportPrefs.projectFolders;
   $('#fmtReport').checked = !!exportPrefs.report;
   $('#fmtReview').checked = !!exportPrefs.review;
@@ -344,6 +352,11 @@ function updateExportSummary() {
   $('#reviewOpts').classList.toggle('hidden', !$('#fmtReview').checked);
   renderLavList();
   const editors = $$('.ed-chip.on').length;
+  const several = exportCameras().length > 1;
+  $('#exMulticam').disabled = !several || !editors;
+  $('#autoCutRow').classList.toggle('hidden', !several || !editors || !$('#exMulticam').checked);
+  $('#mainCamRow').classList.toggle('hidden', !$('#exAutoCut').checked);
+  $('#mcOneCam').classList.toggle('hidden', several);
   const any = editors || $('#fmtReport').checked || $('#fmtReview').checked;
   $('#btnExportGo').disabled = !any;
   $('#btnExportGo').textContent = editors ? 'Export' : any ? 'Save' : 'Pick an editor';
@@ -370,12 +383,16 @@ async function runExport() {
   const projects = exportPrefs.projectFolders
     ? { premiere: !!ed.premiere, resolve: !!ed.resolve, finalcut: !!ed.finalcut, template: exportPrefs.template || null }
     : { premiere: false, resolve: false, finalcut: false, template: null };
-  const formats = { premiere: !!(ed.premiere || ed.resolve), finalcut: !!ed.finalcut, report: !!exportPrefs.report, sound, lavDevices, projects };
+  const multicam = exportPrefs.multicam && exportCameras().length > 1
+    ? { premiere: !!ed.premiere, resolve: !!ed.resolve, finalcut: !!ed.finalcut, autoCut: !!exportPrefs.autoCut, main: state.mainCam || null } : null;
+  const formats = { multicam, premiere: !!(ed.premiere || ed.resolve), finalcut: !!ed.finalcut, report: !!exportPrefs.report, sound, lavDevices, projects };
   if (!formats.premiere && !formats.finalcut && !formats.report && !exportPrefs.review) { toast('Pick at least one editor to export for.'); return; }
   let dir = await exportDir();
   if (!dir) { await changeExportDir(); dir = state.exportDir; }
   if (!dir) return;
+  if (multicam && multicam.autoCut) busy('Finding the pauses for auto cut', '', null);
   const res = await guard(() => api.exportAll(dir, formats));
+  idle();
   if (!res) return;
   state.lastOutDir = dir;
   const sep = dir.includes('\\') ? '\\' : '/';
@@ -388,6 +405,12 @@ async function runExport() {
       res.projects.resolve ? 'Resolve folder made, with how to open it.' : '',
       res.projects.finalcut ? 'Final Cut folder made: open the .fcpxml on your Mac and the library is made there.' : '',
     ].filter(Boolean).join(' ')}</div>` : '') +
+    (multicam && !res.multicamSkipped ? `<div class="muted">${[
+      multicam.premiere ? 'In Premiere, import the file ending multicam.xml.' : '',
+      multicam.finalcut ? 'In Final Cut, open the one ending multicam.fcpxml.' : '',
+      multicam.resolve ? 'In Resolve, import multicam for Resolve.fcpxml, or cuts for Resolve.xml if the multicam clips do not come in well.' : '',
+    ].filter(Boolean).join(' ')}</div>` : '') +
+    (res.multicamSkipped ? '<div class="muted">No multicam timelines: two cameras were never confirmed rolling at the same time.</div>' : '') +
     ((state.synced.removed || []).length ? `<div class="muted">${state.synced.removed.length} clip${state.synced.removed.length === 1 ? ' you took out is' : 's you took out are'} left out.</div>` : '') +
     (res.older ? `<div class="muted">The previous export was moved to ${esc(res.older.slice(dir.length).replace(/^[\\/]/, ''))}.</div>` : '') +
     (exportPrefs.review ? `<div class="muted">The review video is rendering into Review videos; its progress is at the bottom of the window.</div>` : '');

@@ -171,15 +171,19 @@ app.whenReady().then(async () => {
     await js(`for (const ed of ['resolve', 'finalcut']) { const c = document.querySelector('.ed-chip[data-ed=' + ed + ']'); if (!c.classList.contains('on')) c.click(); }`);
     await js(`document.querySelector('#exMore').open = true; const s = document.querySelector('#fmtSound'); s.value = 'both'; s.dispatchEvent(new Event('change', { bubbles: true }))`); await sleep(200);
     await js(`const r = document.querySelector('#fmtReview'); r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); document.querySelector('#fmtReviewSize').value = '540'; document.querySelector('#fmtReviewSize').dispatchEvent(new Event('change', { bubbles: true }))`); await sleep(200);
+    await js(`const a = document.querySelector('#exAutoCut'); a.checked = true; a.dispatchEvent(new Event('change', { bubbles: true }))`); await sleep(200);
+    await js(`document.querySelector('.export-dialog').scrollTop = 0`);
     await shot('5b-export-more');
     console.log('export editors on at first:', chips0, '| summary:', await js(`document.querySelector('#exMoreSum').textContent`));
     if (chips0 !== 'premiere') errors.push('Premiere should be the default editor');
-    await js(`document.querySelector('#btnExportGo').click()`); await sleep(1500); await shot('5-export');
+    await js(`document.querySelector('#btnExportGo').click()`); await sleep(500); await waitIdle(); await sleep(1000); await shot('5-export');
     const prefs = await js(`localStorage.getItem('anysync.exportPrefs')`);
     if (!/"resolve":true/.test(prefs) || !/"sound":"both"/.test(prefs)) errors.push('export choices were not remembered');
     const exportText = await js(`document.querySelector('#exportResult').textContent.replace(/\\s+/g, ' ')`);
     console.log('export result:', exportText.slice(0, 400));
     if (!fs.existsSync(path.join(out, 'Premiere', 'shoot.prproj')) || !fs.existsSync(path.join(out, 'XML', 'shoot.xml'))) errors.push('project folders on export failed');
+    for (const f of ['multicam.xml', 'multicam.fcpxml', 'multicam for Resolve.fcpxml', 'cuts for Resolve.xml']) if (!fs.existsSync(path.join(out, 'XML', `shoot ${f}`))) errors.push(`${f} is missing from the export`);
+    if (!/ - Auto cut</.test(fs.readFileSync(path.join(out, 'XML', 'shoot multicam.xml'), 'utf8'))) errors.push('auto cut was not exported');
     for (let i = 0; i < 400; i++) { await sleep(500); if (await js(`/ready|stopped/.test(document.querySelector('#reviewText').textContent)`)) break; }
     const rText = await js(`document.querySelector('#reviewText').textContent`);
     console.log('review bar:', rText);
@@ -241,6 +245,6 @@ app.whenReady().then(async () => {
     const status = await js(`document.querySelector('#statusLine').textContent`);
     const files = fs.readdirSync(out, { recursive: true }).map(String).filter((f) => /\.(xml|fcpxml|csv|txt)$/.test(f) && !/HOW TO OPEN/.test(f));
     console.log(JSON.stringify({ status, files, errors }, null, 1));
-    app.exit(errors.length || files.length !== 6 ? 1 : 0); // full and lav-only timelines + Reports/
+    app.exit(errors.length || files.length !== 14 ? 1 : 0); // full and lav-only timelines, the same two as multicam, and Reports/
   } catch (e) { console.error(e, errors); app.exit(1); }
 });
