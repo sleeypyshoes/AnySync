@@ -5,6 +5,14 @@ const call = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
 
 contextBridge.exposeInMainWorld('anysync', {
   pickFolder: call('pick-folder'),
+  startFolder: call('start-folder'),
+  findShoot: call('find-shoot'),
+  onOpenFolder: (fn) => ipcRenderer.on('open-folder', (_e, dir) => fn(dir)),
+  fullScreen: call('full-screen'),
+  isFullScreen: call('is-full-screen'),
+  onFullScreen: (fn) => ipcRenderer.on('full-screen', (_e, on) => fn(on)),
+  sharedTheme: call('shared-theme'),
+  shareTheme: call('share-theme'),
   pickXml: call('pick-xml'),
   pickOutDir: call('pick-outdir'),
   scan: call('scan'),

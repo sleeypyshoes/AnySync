@@ -17,7 +17,7 @@ const { applyEdits, recorders } = require('./edits');
 const projects = require('./projects');
 const { writeWhole } = require('./jobs');
 const { isShoot } = require('./shootfolder');
-const { ownFolder, writeSync, readSync } = require('./syncfile');
+const { ownFolder, writeSync, readSync, syncedAt } = require('./syncfile');
 const { makeProjectFolders } = require('./projectfiles');
 
 /** Syncs and returns { result, report, timelines }. */
@@ -121,4 +121,4 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     projects: { premiere: folders.premiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
 }
 
-module.exports = { isShoot, writeSync, readSync, applyEdits, recorders, projects, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };
+module.exports = { isShoot, writeSync, readSync, syncedAt, applyEdits, recorders, projects, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };

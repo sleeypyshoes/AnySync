@@ -80,6 +80,9 @@ const sidecar = (serial, ...to) => fs.writeFileSync(path.join(root, ...to), `<No
   const without = await E.sync({ name: 'Intro', devices: (await E.scanFolder(root)).devices }, {});
   check('nothing left out: the report does not mention it', !/LEFT OUT/.test(reportText(without.report, 'Intro')));
 
+  const { version } = require('../package.json');
+  check('suite-app.json has the same version as the app', require('../suite-app.json').version === version, version);
+
   console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

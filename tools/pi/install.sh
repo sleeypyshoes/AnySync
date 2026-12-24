@@ -33,5 +33,18 @@ cat > "$bin/anysync" <<EOF
 exec node "$home/src/cli.js" "\$@"
 EOF
 chmod +x "$bin/anysync"
+# tell the other GORILLAGEAR Studio apps on this Pi where it is
+node - "$home" "$bin/anysync" <<'EOF'
+const fs = require('fs'), path = require('path'), os = require('os');
+const [app, launch] = process.argv.slice(2);
+const dir = process.env.GORILLAGEAR_STUDIO_DIR || path.join(os.homedir(), '.local/share/gorillagear/studio');
+const file = path.join(dir, 'apps', 'anysync.json');
+let before = {};
+try { before = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { /* first time */ }
+const manifest = JSON.parse(fs.readFileSync(path.join(app, 'suite-app.json'), 'utf8'));
+fs.mkdirSync(path.dirname(file), { recursive: true });
+fs.writeFileSync(file + '.new', JSON.stringify({ ...manifest, installed_at: before.installed_at || new Date().toISOString(), launch: [launch] }, null, 2));
+fs.renameSync(file + '.new', file);
+EOF
 echo "AnySync is ready. Try it on a copy of a shoot:"
 echo "  $bin/anysync --sync \"/path/to/shoot\" --again --time"

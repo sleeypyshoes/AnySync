@@ -93,4 +93,10 @@ function readSync(root, files) {
   } catch (_) { return null; }   // damaged by hand, say: syncing again puts it right
 }
 
-module.exports = { ownFolder, syncFileOf, writeSync, readSync };
+/** When the sync in a shoot folder was made (ISO time), or null. */
+function syncedAt(root) {
+  const d = isShoot(root) ? readRaw(syncFileOf(root)) : null;
+  return d && d.synced ? d.synced.at : null;
+}
+
+module.exports = { syncedAt, ownFolder, syncFileOf, writeSync, readSync };

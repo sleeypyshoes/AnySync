@@ -74,12 +74,12 @@ and use the names in `style.css` instead of typing a colour. Green means OK, ora
 check this, and purple means chosen or under way. The GorillaGear name and wordmark are not
 covered by the MIT licence: if you fork AnySync, replace them with your own.
 
-## Projects and clean-up
+## Shoots and clean-up
 
-AnySync saves each project inside the app as you work, so there is nothing to save.
-**Projects** lists every shoot: click one for its details, double-click to open it.
-Make folders (one per shoot day, say), drag projects onto them and drag folders into
-order. Deleting a project never touches footage, proxies or exports. Every window
+AnySync saves each shoot inside the app as you work, so there is nothing to save.
+**Shoots** lists them all: click one for its details, double-click to open it.
+Make folders (one per shoot day, say), drag shoots onto them and drag folders into
+order. Deleting a shoot never touches footage, proxies or exports. Every window
 closes with Escape or a click outside it. On the Timeline tab, select clips and press **Delete** to leave
 them out of exports, deliveries and review videos; **Ctrl+Z** puts them back.
 
@@ -149,6 +149,15 @@ syncs, and `--again` syncs afresh even when the shoot already holds an up-to-dat
 `npm run dist:pi` packs this for a Raspberry Pi 4 or 5 with the 64-bit system. It uses
 the Pi's own Node (18.15 or newer), ffmpeg and ffprobe.
 
+## Window options
+
+`--open <folder>` opens a shoot folder, `--fullscreen` and `--window` choose how. Starting
+AnySync again brings the open window forward. F11 or the button at the top right goes
+full screen, and Escape leaves it. The window opens where you left it.
+
+AnySync is part of GORILLAGEAR Studio (`suite-app.json`), and needs none of it. An
+installed copy says it is there in the shared Studio folder, and follows its colours.
+
 ## Tests
 
 ```
@@ -183,7 +192,7 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | `src/engine/export-xmeml.js`, `export-fcpxml.js` | Write the editor files |
 | `src/engine/report.js` | The sync report |
 | `src/engine/edits.js` | Clips taken out on the Timeline tab, lav-only timelines |
-| `src/engine/projects.js` | Projects saved inside the app, and their folders |
+| `src/engine/projects.js` | Shoots saved inside the app, and their folders |
 | `src/engine/projectfiles.js` | Project folders and the Premiere project made on export |
 
 ## Licence

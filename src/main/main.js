@@ -12,6 +12,14 @@ const path = require('path');
 const { Worker } = require('worker_threads');
 const engine = require('../engine');
 const updates = require('./updates');
+const studio = require('./studio');
+const { startOptions, lastPlace, look } = require('./window');
+
+// one copy at a time: starting AnySync again brings this window forward
+const start = startOptions(process.argv);
+// the options are sent along ready-made: the argv that second-instance gets can be in another order
+if (!app.requestSingleInstanceLock(start)) { app.exit(0); return; }
+let openNext = start.folder;   // the folder to open once the page is ready
 
 let win = null;
 let lastSynced = null;
@@ -23,9 +31,12 @@ let project = { id: null, createdAt: null, ui: null, stale: false, folder: null 
 const projectsDir = () => path.join(app.getPath('userData'), 'projects');
 
 function createWindow() {
+  const place = lastPlace();
   win = new BrowserWindow({
     width: 1320,
     height: 880,
+    ...place.bounds,
+    fullscreen: !!start.fullScreen,
     minWidth: 980,
     minHeight: 640,
     backgroundColor: '#0C0B14',   // the Midnight theme's background, until the page has loaded
@@ -33,12 +44,32 @@ function createWindow() {
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false },
   });
+  if (place.maximized && !start.fullScreen) win.maximize();
+  look(win, (on) => send('full-screen', on));
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.on('closed', () => { win = null; });
 }
 
+app.on('second-instance', (_e, _argv, _cwd, sent) => {
+  const o = sent || {};
+  if (!win) { openNext = o.folder || null; if (app.isReady()) createWindow(); return; }
+  if (win.isMinimized()) win.restore();
+  win.show(); win.focus();
+  if (o.fullScreen != null) win.setFullScreen(o.fullScreen);
+  if (o.folder) send('open-folder', o.folder);
+});
+// an installed copy tells the other studio apps it is here; one run from source keeps quiet
+const inStudio = !!process.env.GORILLAGEAR_STUDIO_DIR || (process.platform === 'win32' ? updates.canSelfUpdate() : app.isPackaged);
+app.on('will-quit', () => { if (inStudio) studio.stopped(); });
+ipcMain.handle('start-folder', () => { const f = openNext; openNext = null; return f; });
+ipcMain.handle('full-screen', (_e, on) => { if (win) win.setFullScreen(on == null ? !win.isFullScreen() : !!on); });
+ipcMain.handle('is-full-screen', () => !!(win && win.isFullScreen()));
+ipcMain.handle('shared-theme', () => (inStudio ? studio.sharedTheme() : null));
+ipcMain.handle('share-theme', (_e, name) => { if (inStudio) studio.shareTheme(name); });
+
 app.whenReady().then(() => {
   createWindow();
+  if (inStudio) studio.started([process.env.APPIMAGE || process.execPath]);
   updates.init({ onState: (st) => send('update-state', st), isBusy: () => !!(proxyJob || deliverJob || reviewJob) });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
@@ -103,6 +134,16 @@ ipcMain.handle('open-saved-sync', (_e, root) => {
   const { result } = lastSynced;
   const devices = result.devices.map((d) => ({ id: d.id, name: d.name, type: d.type, clips: result.clips.filter((c) => c.deviceId === d.id) }));
   return { devices, name: lastSynced.timelines.projectName, machine: saved.machine, at: saved.at, synced: summary() };
+});
+/**
+ * The shoot saved in the app for a folder, unless the folder itself holds a newer sync
+ * (made overnight on another machine, say). Returns its id, or null to scan the folder.
+ */
+ipcMain.handle('find-shoot', (_e, root) => {
+  const key = (p) => { const r = path.resolve(p); return process.platform === 'linux' ? r : r.toLowerCase(); };
+  const p = engine.projects.listProjects(projectsDir()).find((x) => x.root && key(x.root) === key(root));
+  const at = p && engine.syncedAt(root);
+  return p && !(at && String(p.updatedAt) < at) ? p.id : null;
 });
 function saveToShoot() {
   const root = project.ui && project.ui.root;

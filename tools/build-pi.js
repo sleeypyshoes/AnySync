@@ -18,6 +18,9 @@ fs.rmSync(stage, { recursive: true, force: true });
 fs.mkdirSync(path.join(stage, 'src'), { recursive: true });
 for (const f of ['src/cli.js', 'src/engine', 'src/assets', 'LICENSE']) fs.cpSync(path.join(root, f), path.join(stage, f), { recursive: true });
 fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify({ name: 'anysync', version, license: 'MIT', private: true }, null, 2) + '\n');
+// what this version does: no window, so nothing to open, and it is updated by hand for now
+const { window: _w, updates: _u, ...suite } = require('../suite-app.json');
+fs.writeFileSync(path.join(stage, 'suite-app.json'), JSON.stringify({ ...suite, version, runs_on: ['pi'], window: { desktop: false, fullscreen: false }, provides: { 'shoot.sync': 1, 'export.timeline': 1 } }, null, 2) + '\n');
 for (const f of ['install.sh', 'READ ME.txt']) fs.copyFileSync(path.join(__dirname, 'pi', f), path.join(stage, f));
 fs.chmodSync(path.join(stage, 'install.sh'), 0o755);
 fs.chmodSync(path.join(stage, 'src', 'cli.js'), 0o755);

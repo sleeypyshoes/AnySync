@@ -190,7 +190,17 @@ function mergeDevices(fromId, intoId) {
 // ---------- top-level commands
 async function scanFolder() {
   const root = await api.pickFolder();
-  if (!root) return;
+  if (root) await scanRoot(root);
+}
+/** Opens a shoot folder another app or the hub asked for: carries on with it if AnySync has it already. */
+async function openFolder(root) {
+  if (!root || root === state.root) return;
+  if (!$('#progress').classList.contains('hidden')) { toast('AnySync is busy. Open that shoot again when this has finished.'); return; }
+  $$('.overlay').forEach((o) => { if (o.id !== 'progress') o.classList.add('hidden'); });
+  const id = await api.findShoot(root).catch(() => null);
+  if (id) await openProject(id); else await scanRoot(root);
+}
+async function scanRoot(root) {
   busy('Reading files', root, 0);
   const res = await guard(() => api.scan(root));
   idle();
@@ -629,7 +639,7 @@ $('#pxMine').addEventListener('click', async (e) => {
     const clip = proxyTarget(path);
     deleteProxyPaths([path], `Remove the proxy for ${clip ? clip.name : 'this clip'}?`);
   } else if (act === 'delete-all') {
-    deleteProxyPaths([...state.proxyStatus.keys()].filter((p) => proxyTarget(p)), 'Remove every proxy in this project?');
+    deleteProxyPaths([...state.proxyStatus.keys()].filter((p) => proxyTarget(p)), 'Remove every proxy in this shoot?');
   } else if (act === 'relink-folder') {
     if (window.TL && window.TL.release) window.TL.release();
     const r = await guard(() => api.relinkProxies(allVideoClips()));
@@ -880,7 +890,7 @@ async function newProject() {
   render();
 }
 async function openProject(id) {
-  busy('Opening project', '', null);
+  busy('Opening shoot', '', null);
   const res = await guard(() => api.openProject(id));
   idle();
   if (!res) return;
@@ -922,10 +932,10 @@ function renderProjects() {
   const count = (id) => list.filter((p) => (id === 'none' ? !p.folder : p.folder === id)).length;
   const row = (id, icon, name, n, editable) => {
     if (projView.renaming === id) return `<div class="pf editing" data-folder="${esc(id)}"><input class="text-input pf-input" value="${esc(name)}" spellcheck="false"></div>`;
-    return `<div class="pf${projView.folder === id ? ' on' : ''}${editable ? ' real' : ''}" data-folder="${esc(id)}"${editable ? ' draggable="true" title="Drag to reorder. Drop projects here to move them in."' : ''}><span class="pf-name">${icon} ${esc(name)}</span><span class="pf-count">${n}</span>` +
-      (editable ? `<button class="pf-btn" data-fact="rename" title="Rename">✎</button><button class="pf-btn" data-fact="delete" title="Delete folder (keeps its projects)">×</button>` : '') + '</div>';
+    return `<div class="pf${projView.folder === id ? ' on' : ''}${editable ? ' real' : ''}" data-folder="${esc(id)}"${editable ? ' draggable="true" title="Drag to reorder. Drop shoots here to move them in."' : ''}><span class="pf-name">${icon} ${esc(name)}</span><span class="pf-count">${n}</span>` +
+      (editable ? `<button class="pf-btn" data-fact="rename" title="Rename">✎</button><button class="pf-btn" data-fact="delete" title="Delete folder (keeps its shoots)">×</button>` : '') + '</div>';
   };
-  $('#projFolders').innerHTML = row('all', '🗂', 'All projects', list.length, false) +
+  $('#projFolders').innerHTML = row('all', '🗂', 'All shoots', list.length, false) +
     folders.map((f) => row(f.id, '📁', f.name, count(f.id), true)).join('') +
     (folders.length ? row('none', '·', 'Not in a folder', count('none'), false) : '');
   const input = $('.pf-input');
@@ -938,8 +948,8 @@ function renderProjects() {
   shown.sort(by[projView.sort] || by.recent);
   const box = $('#projectList');
   const where = projView.folder === 'all' ? '' : projView.folder === 'none' ? ' outside folders' : ' in this folder';
-  if (!list.length) { box.innerHTML = '<div class="empty small">No projects yet. Scan a folder or drop your footage on the window, and AnySync saves the project as you work.</div>'; return; }
-  if (!shown.length) { box.innerHTML = `<div class="empty small">${q ? 'No projects match that search.' : `No projects${where} yet. Drag a project onto this folder on the left, or press New project.`}</div>`; return; }
+  if (!list.length) { box.innerHTML = '<div class="empty small">No shoots yet. Scan a folder or drop your footage on the window, and AnySync saves the shoot as you work.</div>'; return; }
+  if (!shown.length) { box.innerHTML = `<div class="empty small">${q ? 'No shoots match that search.' : `No shoots${where} yet. Drag a shoot onto this folder on the left, or press New shoot.`}</div>`; return; }
   const folderName = (id) => (folders.find((f) => f.id === id) || {}).name;
   box.innerHTML = shown.map((p) => {
     const c = p.counts || {};
@@ -991,8 +1001,8 @@ async function finishRename(input, save) {
 }
 async function deleteProjectAsk(id) {
   const row = $(`.proj[data-id="${CSS.escape(id)}"]`);
-  const name = row ? $('.proj-name', row).textContent.replace('Open now', '').trim() : 'this project';
-  if (!confirm(`Delete "${name}" from AnySync?\n\nOnly the project is deleted. Your footage, proxies and exported files are not touched.`)) return;
+  const name = row ? $('.proj-name', row).textContent.replace('Open now', '').trim() : 'this shoot';
+  if (!confirm(`Delete "${name}" from AnySync?\n\nOnly AnySync's copy of the work is deleted. Your footage, proxies and exported files are not touched.`)) return;
   const currentId = await api.currentProject().catch(() => null);
   await guard(() => api.deleteProject(id));
   if (id === currentId) { await guard(() => api.newProject()); resetProject(); render(); }
@@ -1064,7 +1074,7 @@ function card(d, n, type) {
         <button class="btn small ghost" data-act="up" title="Move up">↑</button>
         <button class="btn small ghost" data-act="down" title="Move down">↓</button>
         <button class="btn small" data-act="toggle">${d.open ? 'Hide clips' : 'Show clips'}</button>
-        <button class="btn small ghost" data-act="remove" title="Remove this track from the project (files are not touched)">✕</button>
+        <button class="btn small ghost" data-act="remove" title="Remove this track from the shoot (files are not touched)">✕</button>
       </span>
     </div>${body}</div>`;
 }
@@ -1259,7 +1269,7 @@ $('#projFolders').addEventListener('click', async (e) => {
   if (act === 'delete') {
     const f = projView.folders.find((x) => x.id === id);
     const n = projView.list.filter((p) => p.folder === id).length;
-    if (!confirm(`Delete the folder "${f ? f.name : ''}"?\n\n${n ? `Its ${n} project${n === 1 ? ' is' : 's are'} kept and moved out of the folder.` : 'It is empty.'}`)) return;
+    if (!confirm(`Delete the folder "${f ? f.name : ''}"?\n\n${n ? `Its ${n} shoot${n === 1 ? ' is' : 's are'} kept and moved out of the folder.` : 'It is empty.'}`)) return;
     if (projView.folder === id) projView.folder = 'all';
     await guard(() => api.deleteFolder(id));
     await refreshProjects();
@@ -1364,7 +1374,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || e.defaultPrevented) return;
   const open = $$('.overlay').filter((o) => !o.classList.contains('hidden') && o.id !== 'progress');
-  if (!open.length) return;
+  if (!open.length) { api.isFullScreen().then((on) => { if (on) api.fullScreen(false); }); return; }
   e.preventDefault();
   open[open.length - 1].classList.add('hidden');
 });
@@ -1532,9 +1542,32 @@ $('#themes').addEventListener('click', (e) => {
   const pick = e.target.closest('.theme');
   if (!pick) return;
   Theme.choose(pick.dataset.ggTheme);
+  api.shareTheme(Theme.current()).catch(() => {});
   renderThemes();
   $(`#themes [data-gg-theme="${Theme.current()}"]`).focus();
 });
 
+/** The colours chosen in any of the studio's apps, picked up when this window comes forward. */
+async function followTheme() {
+  const name = await api.sharedTheme().catch(() => null);
+  if (name && name !== Theme.current() && Theme.NAMES.some(([id]) => id === name)) Theme.choose(name);
+}
+window.addEventListener('focus', followTheme);
+followTheme();
+
+// ---------- full screen
+function showFullScreen(on) {
+  $('#btnFull').setAttribute('aria-pressed', String(!!on));
+  $('#btnFull').title = on ? 'Leave full screen (F11 or Escape)' : 'Full screen (F11)';
+}
+$('#btnFull').addEventListener('click', () => api.fullScreen());
+api.onFullScreen(showFullScreen);
+api.isFullScreen().then(showFullScreen).catch(() => {});
+
 render();
-api.listProjects().then((list) => { if (list && list.length && !clipCount()) openProjectsPanel(); }).catch(() => {});
+api.onOpenFolder(openFolder);
+api.startFolder().then(async (dir) => {
+  if (dir) { await openFolder(dir); return; }
+  const list = await api.listProjects();
+  if (list && list.length && !clipCount()) openProjectsPanel();
+}).catch(() => {});
