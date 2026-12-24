@@ -23,7 +23,7 @@ if (!second) {
     fs.writeFileSync(path.join(shoot(n), 'shoot.json'), JSON.stringify({ format: 'shoot', version: 1, name }));
   }
   fs.mkdirSync(path.join(work, 'data'));
-  fs.writeFileSync(path.join(work, 'data', 'window.json'), JSON.stringify({ bounds: { x: 40, y: 30, width: 1100, height: 700 } }));
+  fs.writeFileSync(path.join(work, 'data', 'window.json'), JSON.stringify({ bounds: { x: 40, y: 30, width: 1000, height: 660 } }));
   fs.mkdirSync(path.join(work, 'studio'));
   fs.writeFileSync(path.join(work, 'studio', 'settings.json'), JSON.stringify({ version: 1, theme: 'blue', other: 'kept' }));
   process.argv.push('--open', shoot('one'));
@@ -42,7 +42,7 @@ if (!second) app.whenReady().then(async () => {
   try {
     check('--open opens that shoot folder', await until(async () => (await name()) === 'First shoot'), await name());
     const b = win.getNormalBounds();
-    check('the window opens where it was left', b.width === 1100 && b.height === 700 && b.x === 40 && b.y === 30, JSON.stringify(b));
+    check('the window opens where it was left', b.width === 1000 && b.height === 660 && b.x === 40 && b.y === 30, JSON.stringify(b));
     check('it says it is installed and running', studio('apps/anysync.json').launch[0] === process.execPath && studio('running/anysync.json').pid === process.pid);
     check('it follows the shared colours', await js(`document.documentElement.dataset.ggTheme`) === 'blue');
     await js(`document.querySelector('#lookLink').click()`);
