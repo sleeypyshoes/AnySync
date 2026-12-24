@@ -88,6 +88,10 @@ event in Final Cut) named after it, with two timelines:
   never picks a camera that wasn't rolling. Nothing that was said is taken out, and the same
   footage always gives the same cut.
 
+Recordings much shorter than the shoot's longest take (under a tenth of it, and under five
+minutes) are gathered one after another in **Short clips** when there are two or more. A
+recording with a name from the PiPrompter is always a take.
+
 Takes recorded with the PiPrompter keep the name they had there, numbered in shooting order
 (`01 Intro`, `02 Outro`). AnySync finds it in the `session_….json` kept with the sound, or in the name
 of the delivered folder. That file also holds the script, which AnySync never keeps or passes on. If

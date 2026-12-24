@@ -1,7 +1,8 @@
 'use strict';
 // Turns a sync into multicam takes, for the multicam exports. A take is a stretch where at
-// least one camera was rolling without a break. This is the plain description every
-// editor's writer works from; nothing here knows about XML.
+// least one camera was rolling without a break. Recordings much shorter than the shoot's
+// longest take are not takes of their own: they go one after another in "Short clips". This
+// is the plain description every editor's writer works from; nothing here knows about XML.
 const { secondsOfDay } = require('./sync');
 const { chooseShots, findPauses } = require('./autocut');
 const { loadLevels } = require('./levels');
@@ -9,6 +10,9 @@ const { mapLimit } = require('./scan');
 const { takeNames } = require('./takenames');
 
 const SPARE_SECONDS = 10;   // recorder sound kept either side of a take, so a cut can be stretched
+const SHORT_CLIPS = 'Short clips';
+const SHORT_PART = 0.1, SHORT_SECONDS = 300;   // short: under a tenth of the longest take, and under five minutes
+const SHORT_GAP_SECONDS = 1;                   // left between two short clips on their timeline
 
 /**
  * Takes made of the clips confirmed by audio, on a timeline of whole frames per take.
@@ -40,22 +44,32 @@ function buildMulticam(synced, options = {}) {
     else stretches.push({ start: c.start, end: endOf(c) });
   }
 
-  const names = nameTakes(stretches, confirmed, tl.projectName);
-  const takes = stretches.map((st, i) => {
+  const called = recordedNames(stretches, confirmed);
+  const lengthOf = (st) => st.end - st.start;
+  const longest = Math.max(0, ...stretches.map(lengthOf));
+  // a recording with a name of its own is a take, however short
+  const short = stretches.filter((st, i) => !called[i] && lengthOf(st) < Math.min(SHORT_SECONDS, longest * SHORT_PART));
+  const gathered = short.length > 1 ? short : [];
+  const own = stretches.map((st, i) => ({ st, name: called[i] })).filter(({ st }) => !gathered.includes(st));
+  const names = nameTakes(own.map((t) => t.st), own.map((t) => t.name), tl.projectName);
+  const groups = own.map((t, i) => ({ ...names[i], parts: [t.st], spare: SPARE_SECONDS }));
+  if (gathered.length) groups.push({ name: SHORT_CLIPS, folder: SHORT_CLIPS, fullName: `${tl.projectName} - ${SHORT_CLIPS}`, parts: gathered, spare: 0 });
+
+  /** One stretch laid out in frames from baseF on, with up to spare seconds of recorder sound either side. */
+  function layOut(st, baseF, spare) {
     const touching = confirmed.filter((c) => c.start < st.end && endOf(c) > st.start);
     const sound = touching.filter((c) => c.kind !== 'video');
-    const spareBefore = sound.length ? Math.min(SPARE_SECONDS, Math.max(0, st.start - Math.min(...sound.map((c) => c.start)))) : 0;
-    const startF = Math.floor(spareBefore * fps);
+    const spareBefore = sound.length ? Math.min(spare, Math.max(0, st.start - Math.min(...sound.map((c) => c.start)))) : 0;
+    const startF = baseF + Math.floor(spareBefore * fps);
     const zero = st.start - startF / fps;       // the moment frame 0 stands for
     const F = (t) => Math.round((t - zero) * fps);
     const endF = Math.max(startF + 1, F(st.end));
-    const lastF = endF + Math.round(SPARE_SECONDS * fps);
-
+    const lastF = endF + Math.round(spare * fps);
     const place = (t) => {
       const clips = [];
       for (const c of touching.filter((x) => x.deviceId === t.deviceId).sort((a, b) => a.start - b.start)) {
         const at = F(c.start);
-        const p = { clip: c, startF: Math.max(0, at), endF: c.kind === 'video' ? F(endOf(c)) : Math.min(lastF, F(endOf(c))), sound: [] };
+        const p = { clip: c, startF: Math.max(baseF, at), endF: c.kind === 'video' ? F(endOf(c)) : Math.min(lastF, F(endOf(c))), sound: [] };
         const prev = clips[clips.length - 1];
         // one device cannot record two clips at once, so one of the two positions is slightly off
         if (prev && prev.endF > p.startF) prev.endF = p.startF;
@@ -63,10 +77,23 @@ function buildMulticam(synced, options = {}) {
         p.inF = p.startF - at;
         if (p.endF > p.startF) clips.push(p);
       }
-      return { deviceId: t.deviceId, name: t.name, channels: Math.max(0, ...clips.map((p) => (p.clip.hasAudio ? Math.min(p.clip.audioChannels || 1, 8) : 0))), clips };
+      return { deviceId: t.deviceId, name: t.name, clips };
     };
-    const cameras = tl.tracks.filter((t) => t.hasVideo).map(place).filter((d) => d.clips.length);
-    const recorders = tl.tracks.filter((t) => !t.hasVideo).map(place).filter((d) => d.clips.length);
+    return { startF, endF, lastF, touching, devices: tl.tracks.map(place) };
+  }
+
+  const takes = groups.map(({ parts, spare, ...names }) => {
+    const laid = [];
+    for (const st of parts) {
+      const before = laid[laid.length - 1];
+      laid.push(layOut(st, before ? Math.max(before.lastF, before.endF) + Math.round(SHORT_GAP_SECONDS * fps) : 0, spare));
+    }
+    const { startF } = laid[0], { endF, lastF } = laid[laid.length - 1];
+    const devicesOf = (video) => tl.tracks.map((t, i) => ({ t, i })).filter(({ t }) => !!t.hasVideo === video).map(({ t, i }) => {
+      const clips = laid.flatMap((l) => l.devices[i].clips);
+      return { deviceId: t.deviceId, name: t.name, channels: Math.max(0, ...clips.map((p) => (p.clip.hasAudio ? Math.min(p.clip.audioChannels || 1, 8) : 0))), clips };
+    }).filter((d) => d.clips.length);
+    const cameras = devicesOf(true), recorders = devicesOf(false);
 
     // Recorders play. A camera's own sound only plays where nothing better was recording.
     const covered = new Uint8Array(Math.max(lastF, endF));
@@ -81,14 +108,14 @@ function buildMulticam(synced, options = {}) {
     const playing = [...cameras, ...recorders].flatMap((d) => d.clips).flatMap((p) => p.sound.filter((s) => s.on).map((s) => ({ ...s, clip: p.clip, inF: p.inF + s.startF - p.startF })));
     const pauses = !options.autoCut || cameras.length < 2 ? [] : findPauses(
       playing.filter((p) => levels.has(p.clip.path)).map((p) => ({ levels: levels.get(p.clip.path), at: p.startF / fps, from: p.inF / fps, to: (p.inF + p.endF - p.startF) / fps })), endF / fps);
-    const first = touching.find((c) => c.kind === 'video' && c.start === st.start);
+    const first = laid[0].touching.find((c) => c.kind === 'video' && c.start === parts[0].start);
     const shots = chooseShots({
       cameras: cameras.map((d) => d.clips), startF, endF, main: mainIndex, pauses, fps, seed: `${first.clockStart}|${first.name}`,
     }).map((s) => ({ ...s, clip: cameras[s.camera].clips.find((p) => p.startF <= s.startF && s.startF < p.endF) }));
 
     return {
-      ...names[i],
-      startTod: secondsOfDay(st.start), startF, endF,
+      ...names,
+      startTod: secondsOfDay(parts[0].start), startF, endF,
       lengthF: Math.max(endF, ...playing.map((p) => p.endF)),
       cameras, recorders, shots,
     };
@@ -96,14 +123,10 @@ function buildMulticam(synced, options = {}) {
   return { projectName: tl.projectName, rate: tl.rate, width: tl.width, height: tl.height, autoCut: !!options.autoCut, takes };
 }
 
-/**
- * What each take is called: its name on the PiPrompter, or else "Take 1", "Take 2" by order.
- * Named takes get their number on the folder, so folders stay in shooting order.
- */
-function nameTakes(stretches, clips, projectName) {
+/** What each stretch was called on the PiPrompter, or null. */
+function recordedNames(stretches, clips) {
   const known = takeNames(clips.map((c) => c.path));
-  const pad = String(stretches.length).length;
-  let names = stretches.map((st) => {
+  return stretches.map((st) => {
     // seconds of the take each name was recorded for, sound first: a camera can roll across several
     const found = new Map();
     const count = (list) => {
@@ -119,6 +142,14 @@ function nameTakes(stretches, clips, projectName) {
     const all = [...found].filter(([, s]) => s >= Math.min(longest, 5)).map(([name]) => name);
     return all.length > 2 ? `${all[0]} + ${all.length - 1} more` : all.join(' + ') || null;
   });
+}
+
+/**
+ * What each take is called: its name on the PiPrompter, or else "Take 1", "Take 2" by order.
+ * Named takes get their number on the folder, so folders stay in shooting order.
+ */
+function nameTakes(stretches, names, projectName) {
+  const pad = String(stretches.length).length;
   const anyNamed = names.some(Boolean);
   if (!anyNamed && names.length === 1) return [{ name: projectName, folder: projectName, fullName: projectName }];
   const base = names.map((name, i) => name || `Take ${String(i + 1).padStart(pad, '0')}`);
