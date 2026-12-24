@@ -495,10 +495,6 @@ function check(name, ok, detail) {
   });
   await until(() => rs.last > 0.1);
   const rPaused = await rj.pause();
-  await sleep(400);
-  const rFrozen = rs.last;
-  await sleep(1500);
-  check('Pause freezes a review render', rPaused && rs.last === rFrozen && rFrozen < 1, `at ${(rFrozen * 100).toFixed(0)}%`);
   await rj.resume();
   const rv = await rj.promise;
   check('review progress carries a position, time left and a live still', /^\d\d:\d\d:\d\d:\d\d$/.test(rs.position || '') && rs.still, `${rs.position}, still ${rs.still}, eta ${rs.eta}`);
@@ -507,6 +503,21 @@ function check(name, ok, detail) {
   const wantFrames = parts.reduce((a, q) => a + q.durF, 0);
   check('review video has every frame of the timeline', Number(rvv.nb_frames) === wantFrames && rvv.width === 960, `${rvv.nb_frames} of ${wantFrames} frames, ${rvv.width}x${rvv.height}`);
   check('review video has sound', rinfo.streams.some((x) => x.codec_type === 'audio'));
+  // Pausing starts PowerShell on Windows, and the short video above can be finished by then.
+  // So the freeze is watched on the whole timeline at full size, which is then stopped.
+  let whole = 0;
+  const wj = renderReview(timelines, { sequence: 'tight', size: '1080', out: path.join(outDir, 'review-whole.mp4'), proxies: map }, (ev) => {
+    if (ev.type === 'progress' && !ev.joining) whole = ev.fraction;
+  });
+  const stopped = wj.promise.then(() => false, (e) => /cancelled/.test(e.message));
+  await until(() => whole > 0);
+  const wPaused = await wj.pause();
+  await sleep(400);
+  const frozen = whole;
+  await sleep(1500);
+  check('Pause freezes a review render', rPaused && wPaused && whole === frozen && frozen < 1, `at ${(frozen * 100).toFixed(0)}%`);
+  wj.cancel();
+  check('a paused review render can be stopped', await stopped);
   check('Tight timeline starts at 00:00:00:00 so notes match the review video', tight.startTod === 0);
 
   console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
