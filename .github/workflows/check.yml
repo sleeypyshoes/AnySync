@@ -1,0 +1,47 @@
+name: Check
+# On a pull request: AnySync on Windows, from its source and as people get it. Publishes nothing.
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  # the whole window, from scanning a shoot to delivering it
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: choco install ffmpeg -y --no-progress
+      - run: npm ci
+      - run: npm test         # also makes the shoot and the long clip that the window test uses
+      - run: mkdir "$env:USERPROFILE\Dropbox"
+      - run: npx electron --no-sandbox test/smoke-main.js test/fixtures/shoot test/out/smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window
+          path: test/out/smoke/*.png
+  # the installer: put it on, open the installed app, and sync a shoot with what came in it
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: choco install ffmpeg -y --no-progress
+      - run: npm ci
+      - run: node test/make-fixtures.js
+      - run: npx electron-builder --win nsis --x64 --publish never
+      - run: Start-Process -Wait -FilePath (Get-ChildItem dist\AnySync-Setup-*.exe).FullName -ArgumentList '/S'
+      - run: npm install --no-save playwright-core@1
+      - run: node test/installed.js
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed
+          path: test/out/installed/*.png
