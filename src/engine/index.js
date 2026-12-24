@@ -147,7 +147,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   const made = plan.map(([file, make]) => [file, make()]);   // nothing is moved aside until everything is ready
   for (const [file] of made) {
     if (!fs.existsSync(file)) continue;
-    const to = path.join(older, path.relative(file.startsWith(ownDir + path.sep) ? ownDir : outDir, file));
+    const to = path.join(older, path.relative([ownDir, outDir].find((d) => file.startsWith(d + path.sep)) || folders.home, file));
     try { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(file, to); kept.push(to); } catch (_) { /* overwritten instead */ }
   }
   const written = [];
@@ -156,7 +156,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     written.push(file);
   }
   return { files: written, dir: outDir, proxiesLeftOut, multicamSkipped, older: kept.length ? older : null, ms: Date.now() - t0,
-    projects: { premiere: folders.premiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
+    projects: { home: folders.home, premiere: folders.premiere, premiereYear: folders.premiereYear, earlierPremiere: folders.earlierPremiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
 }
 
 module.exports = { isShoot, writeSync, readSync, syncedAt, buildMulticam, multicamLevels: levelsFor, applyEdits, recorders, projects, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };

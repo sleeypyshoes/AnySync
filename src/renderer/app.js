@@ -437,10 +437,13 @@ async function runExport() {
   const sep = dir.includes('\\') ? '\\' : '/';
   if (exportPrefs.review) startReview(dir.replace(/[\\/]+$/, '') + sep + 'Review videos', $('#fmtReviewSeq').value, $('#fmtReviewSize').value);
   const box = $('#exportResult');
+  // a path as it is inside the export folder, or inside the shoot when it is beside that folder
+  const shown = (f) => { const base = [dir, res.projects.home].find((d) => d && f.startsWith(d.replace(/[\\/]+$/, '') + sep)); return base ? f.slice(base.length).replace(/^[\\/]/, '') : f; };
   box.innerHTML = `<div>Saved ${res.files.length} file${res.files.length === 1 ? '' : 's'} · <a data-open="${esc(dir)}">Open the folder</a></div>` +
-    res.files.map((f) => `<div><a data-file="${esc(f)}">${esc(f.slice(dir.length).replace(/^[\\/]/, ''))}</a></div>`).join('') +
+    res.files.map((f) => `<div><a data-file="${esc(f)}">${esc(shown(f))}</a></div>`).join('') +
     (res.projects && (res.projects.made.length || res.projects.kept.length) ? `<div class="muted">${[
-      res.projects.premiere ? `Premiere project: <a data-file="${esc(res.projects.premiere)}">${esc(res.projects.premiere.slice(dir.length).replace(/^[\\/]/, ''))}</a>${res.projects.kept.includes(res.projects.premiere) ? ' (already there, left as it was)' : ''}. Open it and import the .xml.` : '',
+      res.projects.premiere ? `Premiere project: <a data-file="${esc(res.projects.premiere)}">${esc(shown(res.projects.premiere))}</a>${res.projects.kept.includes(res.projects.premiere) ? ' (already there, left as it was)' : res.projects.premiereYear ? `, for Premiere ${res.projects.premiereYear}` : ''}. Open it and import the .xml.` : '',
+      res.projects.earlierPremiere ? `An earlier project is still in <a data-file="${esc(res.projects.earlierPremiere)}">${esc(shown(res.projects.earlierPremiere))}</a>, untouched.` : '',
       res.projects.resolve ? 'Resolve folder made, with how to open it.' : '',
       res.projects.finalcut ? 'Final Cut folder made: open the .fcpxml on your Mac and the library is made there.' : '',
     ].filter(Boolean).join(' ')}</div>` : '') +
