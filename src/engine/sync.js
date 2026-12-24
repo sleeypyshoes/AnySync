@@ -348,8 +348,11 @@ async function runSync(project, options = {}) {
         const separate = Math.abs(other - h.seg.start) >= Math.min(len, h.seg.len) * 0.9 && len >= 5 * FRAME_RATE;
         if (separate) {
           const predicted = c.deviceTime + other / FRAME_RATE + h.offset;
-          const m2 = search(c, other, len, predicted, 2, false);
-          if (m2 && m2.strong && Math.abs(m2.time - predicted) < 0.15) group = [h, h];
+          const m2 = search(c, other, len, predicted, opt.agreeTolerance, false);
+          // Within one recording the two parts must line up exactly. In two different
+          // recordings they can be further apart: camera clocks only tick once a second.
+          const tolerance = m2 && m2.to === h.m.to ? 0.15 : opt.agreeTolerance;
+          if (m2 && m2.strong && Math.abs(m2.time - predicted) <= tolerance) group = [h, h];
         }
       }
       if (group.length >= 2) {
