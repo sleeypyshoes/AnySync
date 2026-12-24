@@ -147,7 +147,7 @@ pauses. `--editors premiere,resolve,finalcut` picks the editors, `--editors none
 syncs, and `--again` syncs afresh even when the shoot already holds an up-to-date sync.
 
 `npm run dist:pi` packs this for a Raspberry Pi 4 or 5 with the 64-bit system. It uses
-the Pi's own Node (18.15 or newer), ffmpeg and ffprobe.
+the Pi's own Node (18.15 or newer), ffmpeg and ffprobe. It hasn't been tried on a real Pi yet.
 
 ## Window options
 
