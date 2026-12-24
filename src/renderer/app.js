@@ -392,8 +392,12 @@ async function runExport() {
     (res.older ? `<div class="muted">The previous export was moved to ${esc(res.older.slice(dir.length).replace(/^[\\/]/, ''))}.</div>` : '') +
     (exportPrefs.review ? `<div class="muted">The review video is rendering into Review videos; its progress is at the bottom of the window.</div>` : '');
   const ps = state.proxy && state.proxy.summary;
+  const left = res.proxiesLeftOut;
+  if (left) {
+    box.innerHTML += `<div class="muted" style="margin-top:8px">${left} prox${left === 1 ? 'y is' : 'ies are'} in a format Final Cut can't open, so ${left === 1 ? 'that clip uses its' : 'those clips use their'} original file${left === 1 ? '' : 's'} there. To get proxies for ${left === 1 ? 'it' : 'them'} in Final Cut, open Proxies, untick "Use proxies that already exist" and make them again.</div>`;
+  }
   if (ps && (ps.made || ps.reused || ps.found)) {
-    box.innerHTML += `<div class="muted" style="margin-top:8px">Proxies: Final Cut attaches them automatically. In Resolve, select the clips and use Link Proxy Media. In Premiere, select the clips, choose Proxy > Attach Proxies and point it at the first proxy.</div>`;
+    box.innerHTML += `<div class="muted" style="margin-top:8px">Proxies: Final Cut attaches ${left ? 'the ones it can open' : 'them'} automatically. In Resolve, select the clips and use Link Proxy Media. In Premiere, select the clips, choose Proxy > Attach Proxies and point it at the first proxy.</div>`;
   }
 }
 

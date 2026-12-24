@@ -10,6 +10,7 @@ const { exportXmeml } = require('./export-xmeml');
 const { exportFcpxml } = require('./export-fcpxml');
 const { buildReport, reportCsv, reportText } = require('./report');
 const proxy = require('./proxy');
+const { finalCutTakes } = require('./fcpx-proxy');
 const { deliver, planDelivery } = require('./deliver');
 const { findCloudFolders } = require('./cloud');
 const { renderReview } = require('./review');
@@ -67,7 +68,14 @@ function stamp(d = new Date()) {
  */
 function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, report: true }, proxies = null, edits = {}) {
   // proxies: { [original path]: proxy path } for clips that have one
-  for (const c of synced.result.clips) c.proxyPath = proxies && proxies[c.path] ? proxies[c.path] : null;
+  // Only the Final Cut files link them, so one Final Cut would refuse is left out here.
+  let proxiesLeftOut = 0;
+  for (const c of synced.result.clips) {
+    c.proxyPath = null;
+    if (!formats.finalcut || !proxies || !proxies[c.path]) continue;
+    if (finalCutTakes(proxies[c.path])) c.proxyPath = proxies[c.path];
+    else proxiesLeftOut++;
+  }
   const t0 = Date.now();
   fs.mkdirSync(outDir, { recursive: true });
   const removed = edits.removed || [];
@@ -107,7 +115,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     fs.writeFileSync(file, make());
     written.push(file);
   }
-  return { files: written, dir: outDir, older: kept.length ? older : null, ms: Date.now() - t0,
+  return { files: written, dir: outDir, proxiesLeftOut, older: kept.length ? older : null, ms: Date.now() - t0,
     projects: { premiere: folders.premiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
 }
 

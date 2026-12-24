@@ -300,6 +300,33 @@ function check(name, ok, detail) {
   const out2 = E.exportAll(synced, path.join(outDir, 'with-proxies'), { finalcut: true }, map);
   const fx2 = fs.readFileSync(out2.files[0], 'utf8');
   check('Final Cut export links the proxies', (fx2.match(/kind="proxy-media"/g) || []).length === fxClips.length);
+  {
+    // one proxy Final Cut refuses stops the whole import, so those are left out
+    const { finalCutTakes } = require('../src/engine/fcpx-proxy');
+    const good = px.results[0].proxy;
+    const badDir = path.join(outDir, 'refused-proxies');
+    fs.rmSync(badDir, { recursive: true, force: true });
+    fs.mkdirSync(badDir, { recursive: true });
+    const at = (n) => path.join(badDir, n);
+    for (const n of ['a.LRF', 'a.LRV', 'a.mxf']) fs.copyFileSync(good, at(n));
+    fs.writeFileSync(at('cut-short.mp4'), fs.readFileSync(good).subarray(0, 4000));
+    const enc = (n, ...args) => execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25:d=0.4', '-pix_fmt', 'yuv420p', ...args, at(n)]);
+    enc('hvc1.mp4', '-c:v', 'libx265', '-tag:v', 'hvc1', '-x265-params', 'log-level=error');
+    enc('hev1.mp4', '-c:v', 'libx265', '-tag:v', 'hev1', '-x265-params', 'log-level=error');
+    enc('prores.mov', '-c:v', 'prores_ks', '-profile:v', '0', '-pix_fmt', 'yuv422p10le');
+    enc('mpeg4.mp4', '-c:v', 'mpeg4');
+    const takes = [good, ...['hvc1.mp4', 'prores.mov'].map(at)];
+    const refuses = ['a.LRF', 'a.LRV', 'a.mxf', 'cut-short.mp4', 'hev1.mp4', 'mpeg4.mp4', 'gone.mp4'].map(at);
+    const wrong = [...takes.filter((f) => !finalCutTakes(f)), ...refuses.filter(finalCutTakes)].map((f) => path.basename(f));
+    check('proxies Final Cut takes are told from ones it refuses', !wrong.length, wrong.join(', '));
+
+    const out3 = E.exportAll(synced, path.join(outDir, 'refused-proxy'), { finalcut: true }, { ...map, [px.results[0].path]: at('a.LRF') });
+    const fx3 = fs.readFileSync(out3.files[0], 'utf8');
+    check('a camera\'s .LRF proxy is left out of the Final Cut export, the rest stay',
+      out3.proxiesLeftOut === 1 && !/\.LRF/i.test(fx3) && (fx3.match(/kind="proxy-media"/g) || []).length === fxClips.length - 1 && out2.proxiesLeftOut === 0);
+    const lrfPlan = E.planDelivery(synced, { media: 'proxies', destination: outDir, proxies: { [px.results[0].path]: at('a.LRF') } });
+    check('a delivered .LRF proxy is named .mp4', lrfPlan.files.some((f) => f.role === 'proxy' && path.basename(f.to) === 'a.mp4'));
+  }
   const again2 = E.makeProxies(fxClips, { resolution: 'half', codec: 'h264', quality: 'small', location: 'folder', folder: pxDir }, () => {});
   const px2 = await again2.promise;
   check('existing proxies are reused, not remade', px2.reused === fxClips.length && px2.made === 0);
