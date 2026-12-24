@@ -101,6 +101,32 @@ function isoLocal(epoch) {
   return d + '+01:00';
 }
 
+/**
+ * Cameras only, no recorder. ACTION has the most sound, so the others are compared
+ * with it, and its clock ticks once a second, so its two back-to-back clips sit 0.9 s
+ * out from each other. Only FX30's long clip overlaps it; the rest were shot alone.
+ */
+function buildNoRecorder(root) {
+  fs.rmSync(root, { recursive: true, force: true });
+  for (const d of ['ACTION', 'FX30']) fs.mkdirSync(path.join(root, d), { recursive: true });
+  const scene = path.join(root, 'scene.f32'), other = path.join(root, 'other.f32');
+  makeScene(scene, 4242, 960);
+  makeScene(other, 77, 130);
+  const truth = { long: 'F1.MP4', clips: {} };
+  const camFilter = 'highpass=f=200,lowpass=f=3200,volume=0.6';
+  const add = (dir, name, from, dur, clock, src = scene) => {
+    videoClip(src, path.join(root, dir, name), { from, dur, audio: 'scene', filter: camFilter, creation: DAY + clock });
+    if (src === scene) truth.clips[name] = from;
+  };
+  add('ACTION', 'A0.MP4', 0, 120, -3 * 86400, other); // left on the card from an earlier shoot
+  add('ACTION', 'A1.MP4', 10.02, 300, 10.02);
+  add('ACTION', 'A2.MP4', 310.92, 250, 310.92);
+  add('FX30', 'F1.MP4', 60, 500, 60 - 520);
+  [700, 760, 820, 880].forEach((t, i) => add('FX30', `F${i + 2}.MP4`, t, 20, t - 520));
+  fs.rmSync(scene); fs.rmSync(other);
+  fs.writeFileSync(path.join(root, 'truth.json'), JSON.stringify(truth, null, 2));
+}
+
 function build(root) {
   fs.rmSync(root, { recursive: true, force: true });
   for (const d of ['CAM1_A7IV', 'CAM2_FX30', 'MIC1', 'MIC2', 'MIC3_OTHER', 'Adobe Premiere Pro Auto-Save']) fs.mkdirSync(path.join(root, d), { recursive: true });
@@ -167,4 +193,4 @@ if (require.main === module) {
   build(root);
   console.log('fixtures written to', root);
 }
-module.exports = { build };
+module.exports = { build, buildNoRecorder };
