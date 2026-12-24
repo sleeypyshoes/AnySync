@@ -21,7 +21,7 @@ function createWindow() {
     height: 880,
     minWidth: 980,
     minHeight: 640,
-    backgroundColor: '#14161a',
+    backgroundColor: '#0C0B14',   // the Midnight theme's background, until the page has loaded
     title: 'AnySync',
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false },

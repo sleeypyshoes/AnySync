@@ -4,13 +4,15 @@
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' file: blob:">
 <title>AnySync</title>
+<link rel="stylesheet" href="gg-theme.css">
 <link rel="stylesheet" href="style.css">
+<script src="theme.js"></script>
 </head>
 <body>
 <header>
   <div class="brand">
-    <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect x="2" y="7" width="18" height="6" rx="3" fill="#3ecf8e"/><rect x="9" y="19" width="21" height="6" rx="3" fill="#5aa9ff"/><rect x="14.5" y="3" width="2" height="26" rx="1" fill="#fff"/></svg>
-    <div><div class="brand-name">AnySync</div><div class="brand-tag">Free, open-source multicam sync · <a id="versionLink" class="version-link" title="Check for updates">v…</a></div></div>
+    <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect x="2" y="7" width="18" height="6" rx="3"/><rect x="9" y="19" width="21" height="6" rx="3"/><rect x="14.5" y="3" width="2" height="26" rx="1"/></svg>
+    <div><div class="brand-name">AnySync</div><div class="brand-tag">Free, open-source multicam sync · <a id="versionLink" class="version-link" title="Check for updates">v…</a> · <a id="lookLink" class="version-link" title="Choose the colours">Look</a></div></div>
   </div>
   <input id="projectName" class="project-name" type="text" placeholder="Shoot name" spellcheck="false" aria-label="Shoot name">
   <div class="actions">
@@ -36,6 +38,16 @@
     <h2 id="notesTitle">What's new</h2>
     <pre id="notesBody" class="notes"></pre>
     <div class="dialog-actions"><button id="btnNotesClose" class="btn">Close</button></div>
+  </div>
+</div>
+
+<div id="lookPanel" class="overlay hidden">
+  <div class="dialog wide">
+    <h2>Look</h2>
+    <p class="muted">The same five looks as Multicam and the PiPrompter.</p>
+    <div id="themes" class="themes"></div>
+    <div class="signature"><span class="gg-lockup centre" style="font-size:26px"><b>AnySync</b><span>by <i class="gg-wordmark" role="img" aria-label="GorillaGear"></i></span></span></div>
+    <div class="dialog-actions"><button id="btnLookClose" class="btn">Close</button></div>
   </div>
 </div>
 

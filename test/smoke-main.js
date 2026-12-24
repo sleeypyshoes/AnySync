@@ -27,6 +27,16 @@ app.whenReady().then(async () => {
   try {
     await js(`localStorage.setItem('anysync.proxy', JSON.stringify({ auto: true, resolution: '540', codec: 'h264', quality: 'small', location: 'folder', folder: ${JSON.stringify(path.join(out, 'proxies'))} }))`);
     await js(`location.reload()`); await sleep(1500);
+    // every look can be chosen, and is still there after the window is reloaded
+    await shot('0-empty');
+    await js(`document.querySelector('#lookLink').click()`); await sleep(200);
+    const looks = await js(`[...document.querySelectorAll('.theme')].map((b) => b.dataset.ggTheme)`);
+    const backs = new Set();
+    for (const look of looks) { await js(`document.querySelector('.theme[data-gg-theme=${look}]').click()`); await sleep(150); backs.add(await js(`getComputedStyle(document.body).backgroundColor`)); }
+    await shot('0-look-light');
+    await js(`location.reload()`); await sleep(1500);
+    if (looks.length !== 5 || backs.size !== 5 || await js(`document.documentElement.dataset.ggTheme`) !== 'light') errors.push('looks failed');
+    await js(`Theme.choose('midnight')`);
     await js(`document.querySelector('#btnProxies').click()`); await sleep(300); await shot('0-proxy-settings');
     await js(`document.querySelector('#btnProxyClose').click()`); await sleep(200);
     // a folder dropped on the window is scanned; its proxy job shows a live still and time left, and can be paused

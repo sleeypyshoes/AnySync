@@ -991,9 +991,10 @@ function renderTracks() {
   const a = state.anchors;
   const anchorNote = a ? `<div class="anchor-note"><div class="grow"><b>Using your synced timeline.</b> ${a.pairs.length} pair${a.pairs.length > 1 ? 's' : ''} of clips from ${esc(a.source.split(/[\\/]/).pop())} will stay exactly where you put them, and the rest is worked out from them.</div><button class="btn small" data-act="clear-anchors">Remove</button></div>` : '';
   const dropHint = clipCount() ? '' : '<div class="drop-hint">Drop your whole shoot folder anywhere on this window, or press Scan folder.</div>';
+  const signature = clipCount() ? '' : '<div class="signature"><span class="gg-lockup centre" style="font-size:26px"><b>AnySync</b><span>by <i class="gg-wordmark" role="img" aria-label="GorillaGear"></i></span></span></div>';
   view.innerHTML = anchorNote + dropHint + `<div class="zones">` +
     zone('camera', 'Cameras', 'One track per camera. V1 is the first camera in this list, V2 the second, and so on.') +
-    zone('audio', 'Audio', 'One track per recorder or microphone, below the camera audio.') + `</div>`;
+    zone('audio', 'Audio', 'One track per recorder or microphone, below the camera audio.') + `</div>` + signature;
   view.scrollTop = scroll;
 }
 
@@ -1486,6 +1487,20 @@ $('#updateNotes').addEventListener('click', () => {
   $('#notesPanel').classList.remove('hidden');
 });
 $('#btnNotesClose').addEventListener('click', () => $('#notesPanel').classList.add('hidden'));
+
+// ---------- look
+function renderThemes() {
+  $('#themes').innerHTML = Theme.NAMES.map(([id, name]) => `<button class="theme" data-gg-theme="${id}" aria-pressed="${id === Theme.current()}"><i></i>${name}</button>`).join('');
+}
+$('#lookLink').addEventListener('click', () => { renderThemes(); $('#lookPanel').classList.remove('hidden'); });
+$('#btnLookClose').addEventListener('click', () => $('#lookPanel').classList.add('hidden'));
+$('#themes').addEventListener('click', (e) => {
+  const pick = e.target.closest('.theme');
+  if (!pick) return;
+  Theme.choose(pick.dataset.ggTheme);
+  renderThemes();
+  $(`#themes [data-gg-theme="${Theme.current()}"]`).focus();
+});
 
 render();
 api.listProjects().then((list) => { if (list && list.length && !clipCount()) openProjectsPanel(); }).catch(() => {});
