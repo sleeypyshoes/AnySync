@@ -1,0 +1,15 @@
+{
+  "suite": 1,
+  "id": "anysync",
+  "name": "AnySync",
+  "kind": "app",
+  "by": "GORILLAGEAR",
+  "version": "0.11.1",
+  "api": 1,
+  "repo": "https://github.com/sleeypyshoes/anysync",
+  "runs_on": ["windows", "mac"],
+  "window": { "desktop": true, "fullscreen": true, "min": [980, 640] },
+  "provides": { "shoot.open": 1, "shoot.sync": 1, "export.timeline": 1 },
+  "uses": {},
+  "updates": "self"
+}

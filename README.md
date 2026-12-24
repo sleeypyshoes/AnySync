@@ -11,6 +11,10 @@ your editor opens directly, with every device on its own track.
 - **Scan a folder** and get one track per camera and recorder, or drop files into
   the Cameras and Audio columns yourself. Merge, split, reorder and rename tracks
   before syncing.
+- **Knows a tidy shoot folder.** With `Footage/<camera>` and `Audio/<recorder>`
+  inside the shoot, every camera and recorder gets its own track, named after its
+  folder. A `shoot.json` beside them can give the shoot and its devices better names.
+  AnySync's own `SYNCS` and `Review videos` folders are never read as footage.
 - **Finds one clock offset per device.** A few probe clips per device are matched
   by sound, searching first near where the clocks say, then within ten minutes,
   then across the whole day. A device is only locked when separate probes agree.
@@ -21,7 +25,8 @@ your editor opens directly, with every device on its own track.
 - **Slow motion** is set aside in its own sequence and never synced.
 - **Shows its working.** The report lists the clock and timecode difference of
   every track, the difference between every pair of tracks, how each clip was
-  placed, match scores, drift, and how long each stage took.
+  placed, match scores, drift, how long each stage took, and any file that could
+  not be used.
 
 ## What you get
 
@@ -37,6 +42,11 @@ Pro, each with Footage / Audio / Sequences folders and four sequences:
 
 Plus a sync report as `.csv` and `.txt`. The files are named after the shoot and saved
 in a `SYNCS` folder beside the rushes.
+
+A shared shoot folder (one with a `shoot.json`) is filled in instead: timelines go in
+its `XML` folder as `<shoot> synced`, and AnySync's own files in `Misc/AnySync`. The
+sync is kept there too, as `sync.json` with relative paths, so scanning the folder on
+another computer carries on from it without syncing again.
 
 In Export, pick the editors you cut in (Premiere Pro, DaVinci Resolve, Final Cut Pro)
 and press Export. Each brings its timeline and a project folder named after the shoot:
@@ -64,12 +74,12 @@ and use the names in `style.css` instead of typing a colour. Green means OK, ora
 check this, and purple means chosen or under way. The GorillaGear name and wordmark are not
 covered by the MIT licence: if you fork AnySync, replace them with your own.
 
-## Projects and clean-up
+## Shoots and clean-up
 
-AnySync saves each project inside the app as you work, so there is nothing to save.
-**Projects** lists every shoot: click one for its details, double-click to open it.
-Make folders (one per shoot day, say), drag projects onto them and drag folders into
-order. Deleting a project never touches footage, proxies or exports. Every window
+AnySync saves each shoot inside the app as you work, so there is nothing to save.
+**Shoots** lists them all: click one for its details, double-click to open it.
+Make folders (one per shoot day, say), drag shoots onto them and drag folders into
+order. Deleting a shoot never touches footage, proxies or exports. Every window
 closes with Escape or a click outside it. On the Timeline tab, select clips and press **Delete** to leave
 them out of exports, deliveries and review videos; **Ctrl+Z** puts them back.
 
@@ -122,6 +132,33 @@ npm start
 
 Needs Node 20 or later. ffmpeg and ffprobe come with the install.
 
+## Sync with no window
+
+```
+node src/cli.js --sync <shoot folder>        from source, or on a Raspberry Pi
+AnySync.exe --sync <shoot folder>            the installed app
+```
+
+Syncs and exports the folder without a question, for another program to start and read.
+It writes one line of JSON at a time, `{"step":"sync","progress":0.4}`, and ends with
+`{"result":"ready","notes":[]}`: `ready`, `check` (finished, with things to look at) or
+`stopped`. While another GORILLAGEAR Studio app on the machine says it is recording, it
+pauses. `--editors premiere,resolve,finalcut` picks the editors, `--editors none` only
+syncs, and `--again` syncs afresh even when the shoot already holds an up-to-date sync.
+
+`npm run dist:pi` packs this for a Raspberry Pi 4 or 5 with the 64-bit system. It uses
+the Pi's own Node (18.15 or newer), ffmpeg and ffprobe.
+
+## Window options
+
+`--open <folder>` opens a shoot folder, `--fullscreen` and `--window` choose how. Starting
+AnySync again brings the open window forward. F11 or the button at the top right goes
+full screen, and Escape leaves it. The window opens where you left it.
+
+AnySync is part of GORILLAGEAR Studio (`suite-app.json`), and needs none of it. An
+installed copy says it is there in the shared Studio folder, and follows its colours.
+It only reads the shared `settings.json`: colours picked in AnySync stay in AnySync.
+
 ## Tests
 
 ```
@@ -143,6 +180,11 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | File | Job |
 | --- | --- |
 | `src/engine/probe.js`, `scan.js` | Read metadata, group files into devices |
+| `src/engine/shootfolder.js` | Which folder is which camera or recorder, and `shoot.json` |
+| `tools/build-pi.js` | Packs the Raspberry Pi version, which has no window |
+| `src/engine/syncfile.js` | The sync kept in a shared shoot folder |
+| `src/cli.js`, `src/engine/shootjob.js` | Sync and export with no window |
+| `src/engine/busy.js` | Wait while another studio app is recording |
 | `src/engine/audio.js` | Turn audio into compact fingerprints (cached on disk) |
 | `src/engine/correlate.js` | Find where one fingerprint fits inside another |
 | `src/engine/sync.js` | Reference choice, probes, device offsets, fine-tune, refine |
@@ -151,7 +193,7 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | `src/engine/export-xmeml.js`, `export-fcpxml.js` | Write the editor files |
 | `src/engine/report.js` | The sync report |
 | `src/engine/edits.js` | Clips taken out on the Timeline tab, lav-only timelines |
-| `src/engine/projects.js` | Projects saved inside the app, and their folders |
+| `src/engine/projects.js` | Shoots saved inside the app, and their folders |
 | `src/engine/projectfiles.js` | Project folders and the Premiere project made on export |
 
 ## Licence

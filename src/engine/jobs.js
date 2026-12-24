@@ -49,6 +49,17 @@ function cleanLeftovers(dir, pattern, olderThanMs = 10 * 60 * 1000) {
   return removed;
 }
 
+/** Writes a file so that it is either all there or not there at all, even if the power goes. */
+function writeWhole(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = path.join(path.dirname(file), `~${path.basename(file)}.${process.pid}.anysync-part.tmp`);
+  try {
+    const fd = fs.openSync(tmp, 'w');
+    try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    fs.renameSync(tmp, file);
+  } catch (e) { removeQuietly(tmp); throw e; }
+}
+
 /** Copies a file in chunks, so it can be paused or stopped between any two of them. */
 async function copyStream(from, to, onBytes, gate, isCancelled) {
   const src = await fs.promises.open(from, 'r');
@@ -180,6 +191,11 @@ class Gate {
     setSuspended([...this.procs], false);
     this._open();
   }
+  /** Ends the job: anything running is stopped and nothing waits any more. */
+  stop() {
+    this.release();
+    for (const p of this.procs) { try { p.kill('SIGKILL'); } catch (_) { /* already gone */ } }
+  }
   _open() {
     if (this.paused) this.pausedMs += Date.now() - this.since;
     this.paused = false;
@@ -283,4 +299,4 @@ function grabStill(file, atSeconds = 1) {
   });
 }
 
-module.exports = { sleep, workRoot, removeQuietly, cleanLeftovers, copyStream, moveFile, setSuspended, windowsSuspendScript, encodePowerShell, Gate, Meter, stillOutput, readStill, stillWatcher, grabStill };
+module.exports = { sleep, workRoot, removeQuietly, cleanLeftovers, writeWhole, copyStream, moveFile, setSuspended, windowsSuspendScript, encodePowerShell, Gate, Meter, stillOutput, readStill, stillWatcher, grabStill };

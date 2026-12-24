@@ -15,6 +15,7 @@ header { display: flex; align-items: center; gap: 16px; padding: 12px 18px; bord
 .brand-tag { font-size: 11px; color: var(--muted); }
 .project-name { flex: 1; min-width: 120px; max-width: 420px; background: var(--bg); border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 8px 10px; font-size: 14px; }
 .actions { margin-left: auto; display: flex; gap: 8px; }
+.btn.icon { display: inline-flex; align-items: center; padding-left: 9px; padding-right: 9px; }
 .btn { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; font-size: 13px; cursor: pointer; }
 .btn:hover:not(:disabled) { border-color: var(--chosen); background: var(--gg-raised-2); }
 .btn:disabled { opacity: .45; cursor: default; }

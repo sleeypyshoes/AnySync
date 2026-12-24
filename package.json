@@ -8,10 +8,11 @@
   "author": "AnySync contributors",
   "scripts": {
     "start": "electron .",
-    "test": "node test/run-tests.js && node test/no-recorder.js",
+    "test": "node test/run-tests.js && node test/no-recorder.js && node test/shoot-folder.js && node test/no-window.js",
     "dist:win": "electron-builder --win --x64",
     "dist:mac": "electron-builder --mac",
     "dist:linux": "electron-builder --linux",
+    "dist:pi": "node tools/build-pi.js",
     "smoke": "xvfb-run -a electron --no-sandbox test/smoke-main.js",
     "release:win": "electron-builder --win --x64 --publish always",
     "release:mac": "electron-builder --mac --publish always"
@@ -45,6 +46,7 @@
       "files": [
         "src/**/*",
         "package.json",
+        "suite-app.json",
         "!test/**",
         "!build/**",
         "!**/*.map",
@@ -64,6 +66,7 @@
       "files": [
         "src/**/*",
         "package.json",
+        "suite-app.json",
         "!test/**",
         "!build/**",
         "!**/*.map",
@@ -81,6 +84,7 @@
       "files": [
         "src/**/*",
         "package.json",
+        "suite-app.json",
         "!test/**",
         "!build/**",
         "!**/*.map",

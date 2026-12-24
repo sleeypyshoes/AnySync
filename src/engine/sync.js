@@ -112,6 +112,13 @@ function agreeingGroup(found, tolerance = 0.25) {
 async function runSync(project, options = {}) {
   const opt = Object.assign({}, DEFAULTS, options);
   const report = opt.onProgress || (() => {});
+  // With opt.gate (a Gate from jobs.js) the sync can be paused, and stopped through opt.signal
+  const breathe = async () => {
+    if (!opt.gate) return;
+    await new Promise((r) => setImmediate(r));   // lets a pause or a stop in
+    await opt.gate.wait();
+    if (opt.signal && opt.signal.aborted) throw new Error('stopped');
+  };
   const STEPS = ['Listening to audio', 'Finding each device\'s clock offset', 'Placing clips', 'Checking every clip against the long recordings'];
   let devicesForReport = [];
   let referenceForReport = null;
@@ -164,8 +171,10 @@ async function runSync(project, options = {}) {
   let heard = 0;
   const tListen = Date.now();
   await mapLimit(toRead, Math.max(2, Math.min(4, os.cpus().length - 1)), async (c) => {
+    await breathe();
     try {
-      c.feats = await loadFeatures(c.path, { cacheDir: opt.cacheDir, durationHint: c.duration });
+      c.feats = await loadFeatures(c.path, { cacheDir: opt.cacheDir, durationHint: c.duration, gate: opt.gate });
+      if (opt.signal && opt.signal.aborted) return;
       if (c.feats.cached) cachedCount++;
       c.usableAudio = c.feats.frames > 200 && c.feats.activity >= opt.minActivity && c.feats.rmsDb >= opt.minRmsDb;
       c.audioNote = c.usableAudio ? null : (c.feats.rmsDb < opt.minRmsDb ? 'audio is silent' : 'audio is a constant tone or hum');
@@ -426,9 +435,11 @@ async function runSync(project, options = {}) {
   while (pending.length && moved) {
     moved = false;
     for (const d of [...pending]) {
+      await breathe();
       progress({ stage: 'Finding each device\'s clock offset', detail: d.name, device: d });
       if (tryLock(d)) {
         progress({ stage: 'Placing clips', detail: d.name, device: d });
+        await breathe();
         placeDevice(d);
         pending = pending.filter((x) => x !== d);
         moved = true;
@@ -452,6 +463,7 @@ async function runSync(project, options = {}) {
   const order = all.filter((c) => (c.status === 'confirmed' || c.status === 'estimated') && c.usableAudio && !c.pinned)
     .sort((a, b) => a.duration - b.duration);
   for (const c of order) {
+    await breathe();
     const before = c.start;
     const wasEstimated = c.status === 'estimated';
     const longer = (q) => q.duration > c.duration;
@@ -467,6 +479,7 @@ async function runSync(project, options = {}) {
   // the day still comes from the clock, which is fine because nothing else was recording.
   const islands = all.filter((c) => c.status === 'estimated' && c.usableAudio).sort((a, b) => b.duration - a.duration);
   for (const c of islands) {
+    await breathe();
     if (fineTune(c, c.start, opt.fineWindow)) {
       const partner = all.find((q) => q.name === c.matchedTo && q.deviceId !== c.deviceId && q.status === 'estimated');
       c.status = 'confirmed'; c.reason = null;
