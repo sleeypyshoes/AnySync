@@ -101,6 +101,32 @@ function isoLocal(epoch) {
   return d + '+01:00';
 }
 
+/**
+ * Cameras only, no recorder. ACTION has the most sound, so the others are compared
+ * with it, and its clock ticks once a second, so its two back-to-back clips sit 0.9 s
+ * out from each other. Only FX30's long clip overlaps it; the rest were shot alone.
+ */
+function buildNoRecorder(root) {
+  fs.rmSync(root, { recursive: true, force: true });
+  for (const d of ['ACTION', 'FX30']) fs.mkdirSync(path.join(root, d), { recursive: true });
+  const scene = path.join(root, 'scene.f32'), other = path.join(root, 'other.f32');
+  makeScene(scene, 4242, 960);
+  makeScene(other, 77, 130);
+  const truth = { long: 'F1.MP4', clips: {} };
+  const camFilter = 'highpass=f=200,lowpass=f=3200,volume=0.6';
+  const add = (dir, name, from, dur, clock, src = scene) => {
+    videoClip(src, path.join(root, dir, name), { from, dur, audio: 'scene', filter: camFilter, creation: DAY + clock });
+    if (src === scene) truth.clips[name] = from;
+  };
+  add('ACTION', 'A0.MP4', 0, 120, -3 * 86400, other); // left on the card from an earlier shoot
+  add('ACTION', 'A1.MP4', 10.02, 300, 10.02);
+  add('ACTION', 'A2.MP4', 310.92, 250, 310.92);
+  add('FX30', 'F1.MP4', 60, 500, 60 - 520);
+  [700, 760, 820, 880].forEach((t, i) => add('FX30', `F${i + 2}.MP4`, t, 20, t - 520));
+  fs.rmSync(scene); fs.rmSync(other);
+  fs.writeFileSync(path.join(root, 'truth.json'), JSON.stringify(truth, null, 2));
+}
+
 function build(root) {
   fs.rmSync(root, { recursive: true, force: true });
   for (const d of ['CAM1_A7IV', 'CAM2_FX30', 'MIC1', 'MIC2', 'MIC3_OTHER', 'Adobe Premiere Pro Auto-Save']) fs.mkdirSync(path.join(root, d), { recursive: true });
@@ -162,9 +188,45 @@ function build(root) {
   return truth;
 }
 
+/**
+ * A second small shoot where two cameras' clocks jump by 1.04 s (26 frames), as an A7 IV's did when it restarted.
+ * On LATE every clip with sound comes after its jump, so nothing in the sound shows that there was one.
+ */
+function buildJump(root) {
+  fs.rmSync(root, { recursive: true, force: true });
+  for (const d of ['MIC', 'LATE', 'MID']) fs.mkdirSync(path.join(root, d), { recursive: true });
+  const scene = path.join(root, 'scene.f32'), JUMP = 1.04;
+  makeScene(scene, 777, 900);
+  const truth = { jump: JUMP, clips: { 'MIC.wav': 0 } };
+  wavClip(scene, path.join(root, 'MIC', 'MIC.wav'), 0, 890, 'volume=1.0', DAY + 890);
+  const shot = (cam, name, from, dur, sound, jumped) => {
+    const file = path.join(root, cam, name), clockAt = DAY + from + 37 + (jumped ? JUMP : 0);
+    videoClip(scene, file, { from, dur, audio: sound ? 'scene' : 'none', filter: 'highpass=f=250,lowpass=f=3000,volume=0.4', creation: clockAt });
+    sonySidecar(file, { dur, ltc: ltcValue((clockAt + 3600) % 86400), created: isoLocal(clockAt), model: 'ILCE-7M4', serial: cam });
+    truth.clips[name] = from;
+  };
+  shot('LATE', 'L1.MP4', 40, 10, false, false);
+  shot('LATE', 'L2.MP4', 100, 10, false, false);
+  shot('LATE', 'L3.MP4', 200, 60, true, true);
+  shot('LATE', 'L4.MP4', 300, 10, false, true);
+  shot('LATE', 'L5.MP4', 420, 60, true, true);
+  shot('MID', 'M1.MP4', 60, 40, true, false);
+  shot('MID', 'M2.MP4', 120, 10, false, false);
+  shot('MID', 'M3.MP4', 210, 40, true, false);
+  shot('MID', 'M4.MP4', 270, 10, false, false);     // nearest to the side it belongs to
+  shot('MID', 'M5.MP4', 400, 10, false, false);     // nearest to the wrong side
+  shot('MID', 'M6.MP4', 430, 40, true, true);
+  shot('MID', 'M7.MP4', 520, 10, false, true);
+  shot('MID', 'M8.MP4', 600, 40, true, true);
+  shot('MID', 'M9.MP4', 700, 10, false, true);
+  fs.rmSync(scene);
+  fs.writeFileSync(path.join(root, 'truth.json'), JSON.stringify(truth, null, 2));
+  return truth;
+}
+
 if (require.main === module) {
   const root = process.argv[2] || path.join(__dirname, 'fixtures', 'shoot');
   build(root);
   console.log('fixtures written to', root);
 }
-module.exports = { build };
+module.exports = { build, buildJump, buildNoRecorder };

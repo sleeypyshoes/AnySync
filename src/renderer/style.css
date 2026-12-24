@@ -256,6 +256,9 @@ body.resizing-rows, body.resizing-rows * { cursor: row-resize !important; }
 .btn.danger { border-color: color-mix(in srgb, var(--red) 45%, var(--panel)); color: var(--red); }
 .btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--red) 16%, var(--panel)); }
 .blk2.removed { background: repeating-linear-gradient(135deg, var(--gg-raised) 0 6px, var(--bg) 6px 12px) !important; color: var(--muted); text-decoration: line-through; opacity: .85; border: 1px dashed var(--line); }
+.blk2.unsure { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--orange) 30%, var(--panel)) 0 6px, color-mix(in srgb, var(--orange) 16%, var(--panel)) 6px 12px); color: var(--text); border: 1.5px dashed var(--orange); line-height: 21px; padding: 0 3px; }
+.legend .lg-unsure { background: color-mix(in srgb, var(--orange) 22%, var(--panel)); border: 1.5px dashed var(--orange); }
+.badge.unsure { border: 1px dashed var(--orange); }
 .legend .lg-removed { background: repeating-linear-gradient(135deg, var(--gg-raised-2) 0 3px, var(--bg) 3px 6px); border: 1px dashed var(--line); }
 .badge.removed { background: color-mix(in srgb, var(--red) 16%, var(--panel)); color: var(--red); }
 .chip.clickable { cursor: pointer; } .chip.clickable:hover { border-color: var(--line); }

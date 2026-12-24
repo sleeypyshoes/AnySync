@@ -72,7 +72,7 @@ function buildReport(result, fps) {
   }));
   const clips = result.clips.map((c) => ({
     device: c.deviceName, deviceId: c.deviceId, name: c.name, kind: c.kind, status: c.status, method: c.method || '',
-    reason: c.reason || '', duration: c.duration,
+    reason: [c.check, c.reason].filter(Boolean).join('. '), uncertain: !!c.uncertain, duration: c.duration,
     clockTime: c.clockStart != null ? clock(secondsOfDay(c.clockStart)) : '', clockSource: c.clockSource || '',
     timecode: c.timecode || '',
     timelineTime: c.start != null ? clock(secondsOfDay(c.start)) : '',
@@ -91,7 +91,7 @@ function buildReport(result, fps) {
     ['Checking against long recordings', t.refine, ''],
     ['Total', t.total, t.audioSeconds && t.total ? `${Math.round(t.audioSeconds / (t.total / 1000))}x faster than real time` : ''],
   ].map(([label, ms, note]) => ({ label, ms, text: took(ms), note }));
-  return { fps, reference: ref ? ref.name : null, clockMaster: master ? master.name : null, counts: result.counts, devices, matrix, clips, timings, warnings: result.warnings, anchorPairs: result.anchorPairs };
+  return { fps, reference: ref ? ref.name : null, clockMaster: master ? master.name : null, counts: result.counts, uncertain: result.uncertain || 0, devices, matrix, clips, timings, warnings: result.warnings, anchorPairs: result.anchorPairs };
 }
 
 function csvCell(v) {
@@ -104,7 +104,7 @@ function reportCsv(rep) {
     'difference from device offset (frames)', 'matched to', 'match score', 'match strength (z)', 'drift (ppm)', 'length (s)', 'note']];
   const order = [...rep.clips].sort((a, b) => (a.start == null) - (b.start == null) || (a.start || 0) - (b.start || 0));
   for (const c of order) {
-    rows.push([c.device, c.name, c.status, c.method, c.timelineTime, c.clockTime, c.timecode, c.shiftTc, c.shift != null ? c.shift.toFixed(3) : '',
+    rows.push([c.device, c.name, c.uncertain ? 'estimated, check it' : c.status, c.method, c.timelineTime, c.clockTime, c.timecode, c.shiftTc, c.shift != null ? c.shift.toFixed(3) : '',
       c.residualFrames != null ? c.residualFrames.toFixed(2) : '', c.matchedTo, c.score != null ? c.score.toFixed(3) : '', c.z != null ? c.z.toFixed(1) : '',
       c.driftPpm != null ? c.driftPpm.toFixed(1) : '', c.duration.toFixed(2), c.reason]);
   }
@@ -114,7 +114,7 @@ function reportCsv(rep) {
 function reportText(rep, projectName) {
   const L = [];
   L.push(`AnySync report: ${projectName}`, '');
-  L.push(`Clips: ${rep.counts.confirmed || 0} confirmed by audio, ${rep.counts.estimated || 0} estimated, ${rep.counts.slowmo || 0} slow motion, ${rep.counts.unsynced || 0} unsynced`);
+  L.push(`Clips: ${rep.counts.confirmed || 0} confirmed by audio, ${rep.counts.estimated || 0} estimated, ${rep.counts.slowmo || 0} slow motion, ${rep.counts.unsynced || 0} unsynced${rep.uncertain ? ` (${rep.uncertain} of the estimated to check by eye)` : ''}`);
   L.push(`Audio reference: ${rep.reference || 'none'}. Time of day follows: ${rep.clockMaster || 'none'}`, '');
   L.push('TRACKS');
   for (const d of rep.devices) {
