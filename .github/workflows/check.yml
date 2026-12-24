@@ -48,3 +48,22 @@ jobs:
         with:
           name: installed
           path: test/out/installed/*.png
+  # the Raspberry Pi version, installed on 64-bit ARM Linux with the system's own Node and ffmpeg. Not a real Pi
+  pi:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y nodejs ffmpeg
+      - run: |
+          export PATH="/usr/bin:$PATH"
+          uname -m; node --version; ffmpeg -version | head -1
+          node tools/build-pi.js
+          mkdir unpacked && tar xzf dist/AnySync-*-pi.tar.gz -C unpacked
+          sh unpacked/AnySync-*-pi/install.sh
+          ANYSYNC_CLI="$HOME/.local/share/anysync/app/src/cli.js" node test/no-window.js
+          node test/short-shoot.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pi
+          path: dist/AnySync-*-pi.tar.gz

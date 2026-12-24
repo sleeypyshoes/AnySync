@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// AnySync with no window:   --sync <shoot folder> [--editors premiere,resolve,finalcut] [--auto-cut | --no-multicam] [--again] [--time]
+// AnySync with no window:   --sync <shoot folder> [--editors premiere,resolve,finalcut] [--auto-cut | --no-multicam] [--premiere-year 2027] [--again] [--time]
 //
 // Writes one line of JSON at a time to standard output:
 //   {"step":"sync","progress":0.4}                     and "paused":"multicam" while that app is recording
@@ -14,9 +14,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const USAGE = 'Use: --sync <shoot folder> [--editors premiere,resolve,finalcut|none] [--auto-cut | --no-multicam] [--again] [--time]';
+const USAGE = 'Use: --sync <shoot folder> [--editors premiere,resolve,finalcut|none] [--auto-cut | --no-multicam] [--premiere-year 2027] [--again] [--time]';
 
-/** { folder, editors, multicam, autoCut, again, time }, or null when --sync isn't among the arguments. Throws on a mistake. */
+/** { folder, editors, multicam, autoCut, premiereYear, again, time }, or null when --sync isn't among the arguments. Throws on a mistake. */
 function readArgs(argv) {
   const at = argv.indexOf('--sync');
   if (at < 0) return null;
@@ -32,6 +32,11 @@ function readArgs(argv) {
     const { EDITORS } = require('./engine/shootjob');
     out.editors = argv[ed + 1] === 'none' ? [] : String(argv[ed + 1] || '').split(',').map((s) => s.trim()).filter(Boolean);
     if (argv[ed + 1] !== 'none' && (!out.editors.length || out.editors.some((e) => !EDITORS.includes(e)))) throw new Error(`The editors are ${EDITORS.join(', ')} or none. ${USAGE}`);
+  }
+  const year = argv.indexOf('--premiere-year');
+  if (year >= 0) {
+    out.premiereYear = Number(argv[year + 1]);
+    if (!require('./engine/projectfiles').isYear(out.premiereYear)) throw new Error(`Which Premiere? Give the year in its name, like 2027. ${USAGE}`);
   }
   return out;
 }

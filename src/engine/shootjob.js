@@ -20,6 +20,7 @@ const isCard = (dir) => ['DCIM', path.join('PRIVATE', 'M4ROOT'), path.join('PRIV
  *   editors      which to export for (default: all three); [] syncs without exporting
  *   multicam     also write the multicam timelines (default: true)
  *   autoCut      cut them too, changing camera in the pauses (default: false)
+ *   premiereYear the Premiere the person edits with (default: worked out)
  *   again        sync even when the shoot already holds an up-to-date sync
  *   cacheDir, appVersion, studioDir
  *   openShoot    the folder open in AnySync's window, or null
@@ -98,7 +99,7 @@ async function runShoot(folder, options = {}) {
         if (stopping()) return stop('Stopped before the timelines were made. The sync is kept.');
       }
       const out = engine.exportAll(synced, engine.defaultExportDir(root), {
-        premiere: on.premiere || on.resolve, finalcut: on.finalcut, report: true, multicam, projects: { ...on, template: null },
+        premiere: on.premiere || on.resolve, finalcut: on.finalcut, report: true, multicam, projects: { ...on, template: null, premiereYear: options.premiereYear },
       }, null, { removed });
       files = out.files;
       if (out.multicamSkipped) notes.push('No multicam timelines: two cameras were never confirmed rolling at the same time.');

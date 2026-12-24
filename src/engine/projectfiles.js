@@ -17,6 +17,7 @@ const path = require('path');
 const zlib = require('zlib');
 const { writeWhole } = require('./jobs');
 const { isShoot, folderIn } = require('./shootfolder');
+const { studioDir } = require('./busy');
 
 // Blank projects, oldest first. A newer Premiere asks to convert an older project and saves
 // a copy ending _1; an older Premiere can't open a newer one at all.
@@ -41,12 +42,20 @@ function installedPremiere({ apps, settings } = premierePlaces()) {
     return m && list(path.join(dir, name)).some((f) => /premiere.*\.(exe|app)$/i.test(f)) ? Number(m[1]) : 0;
   }))) || newest(settings.flatMap(list).map((name) => { const m = /^(\d\d)\.\d+$/.exec(name); return m ? 2000 + Number(m[1]) : 0; }));
 }
+const isYear = (y) => Number.isInteger(y) && y >= 2020 && y <= 2099;
+/** The Premiere the person edits with, from the suite's shared settings.json, or null. For machines with no Premiere, like a Raspberry Pi. */
+function sharedPremiere(dir = studioDir()) {
+  try {
+    const { editors } = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8').replace(/^\uFEFF/, ''));
+    return isYear(editors.premiere) ? editors.premiere : null;
+  } catch (_) { return null; }
+}
 /** The blank to use for that Premiere: the newest it can open without converting. Not known: the one most versions open. */
 const blankYear = (installed) => BLANK_YEARS.filter((y) => y <= installed).pop() || BLANK_YEARS[0];
 const xmlEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-/** Writes a blank Premiere Pro project at target (gzip XML, as Premiere saves them), for the Premiere on this computer. */
-function writePremiereProject(target, year = blankYear(installedPremiere())) {
+/** Writes a blank Premiere Pro project at target (gzip XML, as Premiere saves them), for the Premiere on this computer, or else the one the person said they use. */
+function writePremiereProject(target, year = blankYear(installedPremiere() || sharedPremiere())) {
   if (fs.existsSync(target)) return { path: target, kept: true };
   const full = path.resolve(target);
   const win = /^[A-Za-z]:[\\/]/.test(full) || full.startsWith('\\\\');
@@ -104,6 +113,7 @@ const projectHome = (outDir) => (/^SYNCS$/i.test(path.basename(outDir)) ? path.d
  *   opts.premiere / opts.resolve / opts.finalcut   which editors to make for
  *   opts.timeline                                  the timeline files' name, when it isn't the shoot's
  *   opts.template                                  a folder to start from, or null
+ *   opts.premiereYear                              the Premiere to make the project for (default: worked out)
  * Returns { home, xmlDir, premiere, premiereYear, earlierPremiere, resolveDir, finalcutDir, made: [paths], kept: [paths] }.
  * premiereYear is the version a new blank project was made for.
  * earlierPremiere is a project an older AnySync left inside SYNCS; it is never moved or changed.
@@ -136,7 +146,7 @@ function makeProjectFolders(outDir, name, opts = {}) {
   }
   fs.mkdirSync(out.xmlDir, { recursive: true });
   if (opts.premiere && !out.premiere) {
-    const r = writePremiereProject(path.join(premiereDir || path.join(home, 'Premiere'), `${name}.prproj`));
+    const r = writePremiereProject(path.join(premiereDir || path.join(home, 'Premiere'), `${name}.prproj`), opts.premiereYear ? blankYear(opts.premiereYear) : undefined);
     (r.kept ? out.kept : out.made).push(r.path);
     out.premiere = r.path;
     out.premiereYear = r.year || null;
@@ -175,4 +185,4 @@ function makeProjectFolders(outDir, name, opts = {}) {
   return out;
 }
 
-module.exports = { makeProjectFolders, writePremiereProject, installedPremiere, blankYear, findPrproj };
+module.exports = { makeProjectFolders, writePremiereProject, installedPremiere, sharedPremiere, isYear, blankYear, findPrproj };

@@ -1,16 +1,18 @@
 'use strict';
 // --sync: a shared shoot folder synced and exported with no window, and the sync it leaves behind.
 //   node test/no-window.js        (builds the fixtures on first run; needs ffmpeg on PATH)
+// ANYSYNC_CLI=<path to an installed src/cli.js> tries that copy instead, such as the Raspberry Pi one.
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
+const zlib = require('zlib');
 const { spawn } = require('child_process');
 const E = require('../src/engine');
 const { build } = require('./make-fixtures');
 
 const fixtures = path.join(__dirname, 'fixtures', 'shoot');
 const work = path.join(__dirname, 'out', 'no-window');
-const cli = path.join(__dirname, '..', 'src', 'cli.js');
+const cli = process.env.ANYSYNC_CLI || path.join(__dirname, '..', 'src', 'cli.js');   // or an installed copy's
 let failed = 0;
 function check(name, ok, detail) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? '  (' + detail + ')' : ''}`);
@@ -147,6 +149,24 @@ const until = async (ok, ms = 20000) => { for (let t = 0; t < ms; t += 50) { if 
   const p = await sync(plain).done;
   check('any other folder gets a SYNCS folder as before, and no sync.json', files(plain).includes('SYNCS/XML/plain.xml') && files(plain).includes('Premiere/plain.prproj') && !files(plain).some((f) => /sync\.json|Misc/.test(f)));
   check('a broken clip is listed and the rest is finished', p.code === 0 && p.last.result === 'check' && p.last.notes.some((n) => /BROKEN\.MP4 \(Wide\) was left out/.test(n)), JSON.stringify(p.last));
+
+  // ---- which Premiere the project is for, on a machine that has none
+  const { installedPremiere } = require('../src/engine/projectfiles');
+  if (!installedPremiere()) {
+    const prproj = path.join(plain, 'Premiere', 'plain.prproj'), settings = path.join(work, 'studio', 'settings.json');
+    const yearMade = async (...args) => {
+      fs.rmSync(prproj, { force: true });
+      await sync(plain, ['--editors', 'premiere', ...args]).done;
+      return { 45: 2026, 46: 2027 }[/ClassID="62ad66dd-0dcd-42da-a660-6d8fbde94876" Version="(\d+)"/.exec(zlib.gunzipSync(fs.readFileSync(prproj)).toString('utf8'))[1]];
+    };
+    const say = (text) => { fs.mkdirSync(path.dirname(settings), { recursive: true }); fs.writeFileSync(settings, text); };
+    say('{"version":1,"theme":"midnight","editors":{"premiere":2027}}');
+    check('the shared settings say which Premiere to make the project for', await yearMade() === 2027);
+    check('--premiere-year goes before them', await yearMade('--premiere-year', '2026') === 2026);
+    say('{"version":1,"editors":{"premiere":"newest"}}');
+    check('settings that make no sense: the project most versions open', await yearMade() === 2026);
+  }
+  check('a mistyped Premiere year is a plain answer', (await sync(plain, ['--premiere-year', '27']).done).code === 2);
 
   console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
   process.exit(failed ? 1 : 0);

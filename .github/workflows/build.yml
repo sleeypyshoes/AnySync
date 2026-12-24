@@ -50,3 +50,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+  # The Raspberry Pi version. Off until it has synced a real shoot on a real Pi: then set the
+  # repository variable RELEASE_PI to true (Settings, Secrets and variables, Actions, Variables).
+  release-pi:
+    if: vars.RELEASE_PI == 'true'
+    needs: create-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tools/build-pi.js
+      - run: gh release upload "v$(node -p "require('./package.json').version")" dist/AnySync-*-pi.tar.gz --clobber
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

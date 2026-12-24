@@ -6,6 +6,9 @@ This version has no window. It syncs a shoot folder and makes the editor timelin
 2. Install:  AnySync-*-pi/install.sh
 3. Sync:     ~/.local/bin/anysync --sync "/path/to/shoot"
 
+For Premiere it makes a 2026 project, as a Pi can't see which Premiere your computer has. If
+you edit in 2027 add:  --premiere-year 2027
+
 It pauses by itself while Multicam or PiPrompter says it is recording. Older versions of
 those two don't say so yet, so don't run it during a shoot.
 

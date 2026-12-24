@@ -186,6 +186,10 @@ syncs, and `--again` syncs afresh even when the shoot already holds an up-to-dat
 With two or more cameras it writes the multicam timelines as well, as the window does.
 `--auto-cut` also cuts them, changing camera in the pauses, and `--no-multicam` leaves them out.
 
+A machine with no Premiere, like a Raspberry Pi, can't tell which one the project is for.
+`--premiere-year 2027` says so, or `"editors": { "premiere": 2027 }` in the suite's shared
+`settings.json`. Otherwise it makes a 2026 project, which newer versions offer to update.
+
 `npm run dist:pi` packs this for a Raspberry Pi 4 or 5 with the 64-bit system. It uses
 the Pi's own Node (18.15 or newer), ffmpeg and ffprobe. It hasn't been tried on a real Pi yet.
 
