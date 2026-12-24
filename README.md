@@ -13,11 +13,13 @@ your editor opens directly, with every device on its own track.
   before syncing.
 - **Knows a tidy shoot folder.** With `Footage/<camera>` and `Audio/<recorder>`
   inside the shoot, every camera and recorder gets its own track, named after its
-  folder. A `shoot.json` beside them can give the shoot and its devices better names.
+  folder. PiPrompter's original and cleaned sound get a track each, and the multicam
+  timelines and review video play the cleaned one. A `shoot.json` beside them can give the shoot and its devices better names.
   AnySync's own `SYNCS` and `Review videos` folders are never read as footage.
 - **Finds one clock offset per device.** A few probe clips per device are matched
   by sound, searching first near where the clocks say, then within ten minutes,
-  then across the whole day. A device is only locked when separate probes agree.
+  then across the whole day. A device is only locked when separate probes agree,
+  or, when it has one short clip, when both halves of that clip agree.
 - **Fine-tunes every clip by audio**, then re-checks short clips against the long
   recordings.
 - **Uses what you already synced.** Import a Premiere, Resolve or Final Cut

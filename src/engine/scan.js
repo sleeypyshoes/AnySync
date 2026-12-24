@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { probeFile, kindOf } = require('./probe');
 const { readShoot, deviceFor } = require('./shootfolder');
+const { soundVersion } = require('./soundversions');
 
 const SKIP_DIRS = /^(\.|__MACOSX$|\$RECYCLE\.BIN$|System Volume Information$|Adobe Premiere Pro Auto-Save$|Adobe Premiere Pro Audio Previews$|Adobe Premiere Pro Video Previews$|Proxies?$|Proxy$|CacheClip$|Render Files$|\.Trashes$|THMBNL$|TAKE$|GENERAL$)/i;
 const MADE_BY_ANYSYNC = /^(SYNCS|Review videos)$/i;   // exports and review videos are not footage
@@ -72,14 +73,17 @@ function newDevice(name, type) {
 /**
  * Groups clips into devices. Clips in one folder that come from different camera
  * bodies (model or serial differs) are split, unless shoot.json says the folder is one
- * device; the user can merge or split afterwards.
+ * device. The PiPrompter's original and cleaned sound are split too: they cover the same
+ * moments, which one recorder can't. The user can merge or split afterwards.
  */
 function groupIntoDevices(clips, root, shoot = null) {
   const groups = new Map();
   for (const c of clips) {
     const folder = path.basename(path.dirname(c.path));
     const from = root ? deviceFor(root, c.path, shoot) : { key: folder, name: folder, listed: false };
-    const body = !from.listed && c.kind === 'video' && (c.serial || c.model) ? `${c.model || ''}#${c.serial || ''}` : '';
+    const version = c.kind === 'audio' && soundVersion(c.path);
+    const body = version ? version.version
+      : !from.listed && c.kind === 'video' && (c.serial || c.model) ? `${c.model || ''}#${c.serial || ''}` : '';
     const key = `${c.kind}|${from.key}`;
     if (!groups.has(key)) groups.set(key, { kind: c.kind, folder: from.name, byBody: new Map() });
     const { byBody } = groups.get(key);

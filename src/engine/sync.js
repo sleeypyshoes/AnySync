@@ -304,6 +304,24 @@ async function runSync(project, options = {}) {
     return picks;
   }
 
+  /**
+   * For a clip too short to have a second stretch beside the one that matched: the part of it
+   * that the other recording covers is cut in two, and each half is searched for by itself,
+   * as widely as the whole was. Both have to be strong and land on the same moment.
+   */
+  function halvesAgree(h, window, wide) {
+    const { c, m } = h;
+    const clipStart = c.deviceTime + h.offset;
+    const from = Math.max(0, Math.ceil((m.to.start - clipStart) * FRAME_RATE));
+    const to = Math.min(c.feats.frames, Math.floor((m.to.start + m.to.duration - clipStart) * FRAME_RATE));
+    const len = Math.floor((to - from) / 2);
+    if (len < 5 * FRAME_RATE) return false;
+    return [from, from + len].every((start) => {
+      const half = search(c, start, len, c.deviceTime + start / FRAME_RATE, window, wide);
+      return half && half.strong && half.to === m.to && Math.abs(half.time - (clipStart + start / FRAME_RATE)) <= 0.15;
+    });
+  }
+
   function tryLock(d) {
     const began = Date.now();
     const finish = (ok) => { d.lockMs += Date.now() - began; return ok; };
@@ -362,7 +380,7 @@ async function runSync(project, options = {}) {
           // recordings they can be further apart: camera clocks only tick once a second.
           const tolerance = m2 && m2.to === h.m.to ? 0.15 : opt.agreeTolerance;
           if (m2 && m2.strong && Math.abs(m2.time - predicted) <= tolerance) group = [h, h];
-        }
+        } else if (halvesAgree(h, window, wide)) group = [h, h];
       }
       if (group.length >= 2) {
         d.locked = true;

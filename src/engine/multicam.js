@@ -8,6 +8,7 @@ const { chooseShots, findPauses } = require('./autocut');
 const { loadLevels } = require('./levels');
 const { mapLimit } = require('./scan');
 const { takeNames } = require('./takenames');
+const { lesserVersions } = require('./soundversions');
 
 const SPARE_SECONDS = 10;   // recorder sound kept either side of a take, so a cut can be stretched
 const SHORT_CLIPS = 'Short clips';
@@ -95,9 +96,11 @@ function buildMulticam(synced, options = {}) {
     }).filter((d) => d.clips.length);
     const cameras = devicesOf(true), recorders = devicesOf(false);
 
-    // Recorders play. A camera's own sound only plays where nothing better was recording.
+    // Recorders play, but only the best version of each recording. A camera's own sound only
+    // plays where nothing better was recording.
+    const lesser = lesserVersions(recorders.flatMap((d) => d.clips.map((p) => p.clip.path)));
     const covered = new Uint8Array(Math.max(lastF, endF));
-    for (const d of recorders) for (const p of d.clips) { p.sound = [{ startF: p.startF, endF: p.endF, on: true }]; covered.fill(1, p.startF, p.endF); }
+    for (const d of recorders) for (const p of d.clips) { p.sound = [{ startF: p.startF, endF: p.endF, on: !lesser.has(p.clip.path) }]; if (p.sound[0].on) covered.fill(1, p.startF, p.endF); }
     for (const d of cameras) for (const p of d.clips) {
       if (!p.clip.hasAudio) continue;
       p.sound = uncoveredParts(covered, p.startF, p.endF, fps);
