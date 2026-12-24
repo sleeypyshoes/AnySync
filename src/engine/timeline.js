@@ -56,7 +56,8 @@ function buildTimelines(result, projectName) {
       let prev = null;
       for (const c of list) {
         const it = { clip: c, deviceId: tr.deviceId, startF: F(c.start - t0), durF: Math.max(1, F(c.duration)), inSec: 0,
-          flag: c.status === 'estimated' ? 'estimated' : null, note: c.status === 'estimated' ? `Estimated: placed by ${c.method}. ${c.reason || ''}`.trim() : null };
+          flag: c.status === 'estimated' ? 'estimated' : null, uncertain: !!c.uncertain,
+          note: c.status === 'estimated' ? `${c.uncertain ? 'Check the sync' : 'Estimated'}: placed by ${c.method}. ${[c.check, c.reason].filter(Boolean).join('. ')}`.trim() : null };
         if (prev && it.startF < prev.startF + prev.durF) {
           // one device cannot record two clips at once, so one of the two positions is slightly off
           if (it.flag === 'estimated' && !prev.flag) it.startF = prev.startF + prev.durF;

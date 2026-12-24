@@ -1,8 +1,9 @@
 'use strict';
 // The sync engine.
 //
-// A device's clock is wrong by the same amount for every clip it records, so the
-// job is to find ONE offset per device, then fine-tune each clip by its audio.
+// A device's clock is normally wrong by the same amount for every clip it records, so
+// the job is to find one offset per device, then fine-tune each clip by its audio.
+// Clips without usable audio go by the nearest clips that matched (clockjumps.js).
 //
 //   1. give every clip a time on its own device's clock (timecode if it is free-run)
 //   2. pick the device with the most usable audio as the reference
@@ -15,6 +16,7 @@ const os = require('os');
 const { loadFeatures, FRAME_RATE } = require('./audio');
 const { correlate } = require('./correlate');
 const { mapLimit } = require('./scan');
+const { placeUnmatched, findJumps } = require('./clockjumps');
 
 const DEFAULTS = {
   probesPerDevice: 5,
@@ -148,7 +150,7 @@ async function runSync(project, options = {}) {
       c.status = c.slowMotion ? 'slowmo' : 'pending';
       c.method = c.slowMotion ? 'slow motion, not synced' : null;
       c.start = null; c.score = null; c.z = null; c.matchedTo = null; c.driftPpm = null;
-      c.residual = null; c.reason = null; c.pinned = false; c.feats = null; c.usableAudio = false;
+      c.residual = null; c.reason = null; c.uncertain = false; c.check = null; c.pinned = false; c.feats = null; c.usableAudio = false;
       all.push(c);
     }
   }
@@ -409,7 +411,7 @@ async function runSync(project, options = {}) {
     const confirmed = d.clips.filter((c) => c.status === 'confirmed' && !c.pinned);
     if (confirmed.length) {
       d.offset = median(confirmed.map((c) => c.start - c.deviceTime));
-      for (const c of d.clips) if (c.status === 'estimated') c.start = c.deviceTime + d.offset;
+      placeUnmatched(d, d.clips.filter((c) => c.status === 'estimated'), confirmed, d.offset);
     }
     for (const c of d.clips) if (c.status === 'confirmed') addPlaced(c);
   }
@@ -492,12 +494,35 @@ async function runSync(project, options = {}) {
     d.locked = true; d.offset = manual[d.id]; d.lockMethod = 'offset you entered';
     placeDevice(d);
   }
+  const matchedOf = (d) => d.clips.filter((c) => c.status === 'confirmed' && !c.island);
+  // a jump seen on another device is measured against the reference, so it may be the reference's own clock that jumped
+  const seenAgainstReference = devices.filter((d) => d.locked && !d.isReference).flatMap((d) => findJumps(d, matchedOf(d)));
   for (const d of devices) {
     if (!d.locked) continue;
-    const conf = d.clips.filter((c) => c.status === 'confirmed' && !c.island);
+    for (const c of d.clips) if (c.status !== 'estimated') { c.uncertain = false; c.check = null; } // matched since it was marked
+    const conf = matchedOf(d);
     if (conf.length && !d.isReference) d.offset = median(conf.map((c) => c.start - c.deviceTime));
+    if (d.isReference && d.type === 'camera') {
+      // the reference camera's silent clips go by its clock alone, like any other camera's
+      const heardClips = conf.filter((c) => c.usableAudio || c.pinned), silent = conf.filter((c) => !c.usableAudio && !c.pinned);
+      if (heardClips.length && silent.length) {
+        placeUnmatched(d, silent, heardClips, d.offset, seenAgainstReference);
+        for (const c of silent) {
+          if (!c.uncertain) continue;
+          c.status = 'estimated'; c.method = `device ${d.timeBase === 'timecode' ? 'timecode' : 'clock'}`;
+          c.reason = !c.hasAudio ? 'no audio track' : c.audioNote;
+        }
+      }
+    }
+    const loose = d.clips.filter((c) => c.status === 'estimated' && !(d.isReference && c.uncertain));
+    const jumps = placeUnmatched(d, loose, d.isReference ? conf.filter((c) => c.status === 'confirmed') : conf, d.offset);
+    if (isManual(d) && !conf.length) for (const c of loose) { c.uncertain = false; c.check = null; } // they said where it goes
+    for (const j of jumps) {
+      warnings.push(`${d.name}: its clock jumped by ${Math.abs(j.by).toFixed(2)} s between ${j.a.name} and ${j.b.name}, measured against the other tracks. Clips on each side follow their own side.`);
+    }
+    const unsure = d.clips.filter((c) => c.uncertain).length;
+    if (unsure) warnings.push(`${d.name}: ${unsure} clip${unsure > 1 ? 's' : ''} placed by its ${d.timeBase === 'timecode' ? 'timecode' : 'clock'} could be out if that clock jumped. Check ${unsure > 1 ? 'them' : 'it'} by eye: ${unsure > 1 ? 'they are' : 'it is'} marked Check in the Timeline and the Report.`);
     for (const c of d.clips) {
-      if (c.status === 'estimated') c.start = c.deviceTime + d.offset;
       if (c.start != null) c.residual = c.start - (c.deviceTime + d.offset);
     }
   }
@@ -514,6 +539,7 @@ function buildResult(devices, all, reference, timings, warnings, anchorCount) {
     warnings,
     anchorPairs: anchorCount,
     counts: { confirmed: 0, estimated: 0, slowmo: 0, unsynced: 0 },
+    uncertain: all.filter((c) => c.uncertain).length,   // of the estimated ones
     devices: [],
     clips: [],
     pairOffsets: [],
