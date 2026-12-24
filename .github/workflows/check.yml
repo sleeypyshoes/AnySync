@@ -8,7 +8,7 @@ jobs:
   # the whole window, from scanning a shoot to delivering it
   window:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -16,7 +16,7 @@ jobs:
           node-version: 22
       - run: choco install ffmpeg -y --no-progress
       - run: npm ci
-      - run: node test/make-fixtures.js
+      - run: npm test         # also makes the shoot and the long clip that the window test uses
       - run: mkdir "$env:USERPROFILE\Dropbox"
       - run: npx electron --no-sandbox test/smoke-main.js test/fixtures/shoot test/out/smoke
       - uses: actions/upload-artifact@v4
