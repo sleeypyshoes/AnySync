@@ -176,6 +176,9 @@ It writes one line of JSON at a time, `{"step":"sync","progress":0.4}`, and ends
 pauses. `--editors premiere,resolve,finalcut` picks the editors, `--editors none` only
 syncs, and `--again` syncs afresh even when the shoot already holds an up-to-date sync.
 
+With two or more cameras it writes the multicam timelines as well, as the window does.
+`--auto-cut` also cuts them, changing camera in the pauses, and `--no-multicam` leaves them out.
+
 `npm run dist:pi` packs this for a Raspberry Pi 4 or 5 with the 64-bit system. It uses
 the Pi's own Node (18.15 or newer), ffmpeg and ffprobe. It hasn't been tried on a real Pi yet.
 

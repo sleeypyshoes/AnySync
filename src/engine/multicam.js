@@ -157,8 +157,11 @@ function uncoveredParts(covered, startF, endF, minF) {
 /** True when at least one take was covered by two or more cameras. */
 const isMulticam = (mc) => mc.takes.some((t) => t.cameras.length > 1);
 
-/** Measures every recording auto cut listens to. Files that cannot be read are left out. */
-async function levelsFor(synced, { cacheDir = null, onProgress = () => {} } = {}) {
+/**
+ * Measures every recording auto cut listens to. Files that cannot be read are left out.
+ * With a gate it can be paused; once signal is aborted nothing more is read.
+ */
+async function levelsFor(synced, { cacheDir = null, onProgress = () => {}, gate = null, signal = null } = {}) {
   const paths = new Set();
   for (const t of buildMulticam(synced).takes) {
     if (t.cameras.length < 2) continue;
@@ -167,7 +170,9 @@ async function levelsFor(synced, { cacheDir = null, onProgress = () => {} } = {}
   const levels = new Map();
   let done = 0;
   await mapLimit([...paths], 2, async (file) => {
-    try { levels.set(file, await loadLevels(file, cacheDir)); } catch (_) { /* unreadable sound: cut without it */ }
+    if (gate) await gate.wait();
+    if (signal && signal.aborted) return;
+    try { levels.set(file, await loadLevels(file, cacheDir, gate)); } catch (_) { /* unreadable sound: cut without it */ }
     onProgress(++done, paths.size, file);
   });
   return levels;

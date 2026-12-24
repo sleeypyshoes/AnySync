@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// AnySync with no window:   --sync <shoot folder> [--editors premiere,resolve,finalcut] [--again] [--time]
+// AnySync with no window:   --sync <shoot folder> [--editors premiere,resolve,finalcut] [--auto-cut | --no-multicam] [--again] [--time]
 //
 // Writes one line of JSON at a time to standard output:
 //   {"step":"sync","progress":0.4}                     and "paused":"multicam" while that app is recording
@@ -14,15 +14,19 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const USAGE = 'Use: --sync <shoot folder> [--editors premiere,resolve,finalcut|none] [--again] [--time]';
+const USAGE = 'Use: --sync <shoot folder> [--editors premiere,resolve,finalcut|none] [--auto-cut | --no-multicam] [--again] [--time]';
 
-/** { folder, editors, again, time }, or null when --sync isn't among the arguments. Throws on a mistake. */
+/** { folder, editors, multicam, autoCut, again, time }, or null when --sync isn't among the arguments. Throws on a mistake. */
 function readArgs(argv) {
   const at = argv.indexOf('--sync');
   if (at < 0) return null;
   const folder = argv[at + 1];
   if (!folder || folder.startsWith('--')) throw new Error(`Which folder? ${USAGE}`);
-  const out = { folder, editors: undefined, again: argv.includes('--again'), time: argv.includes('--time') };
+  const out = {
+    folder, editors: undefined, multicam: !argv.includes('--no-multicam'), autoCut: argv.includes('--auto-cut'),
+    again: argv.includes('--again'), time: argv.includes('--time'),
+  };
+  if (out.autoCut && !out.multicam) throw new Error(`Auto cut is made in the multicam timelines, so it can't go with --no-multicam. ${USAGE}`);
   const ed = argv.indexOf('--editors');
   if (ed >= 0) {
     const { EDITORS } = require('./engine/shootjob');

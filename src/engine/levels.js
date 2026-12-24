@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { tools } = require('./tools');
+const { writeWhole } = require('./jobs');
 
 const RATE = 8000;
 const HOP = 80;                          // 10 ms
@@ -13,9 +14,10 @@ const LEVELS_PER_SECOND = RATE / HOP;
 const SILENT_DB = -100;
 
 /** Decodes a file's sound and returns its level in dB for every 10 ms, as a Float32Array. */
-function measure(file) {
+function measure(file, gate) {
   return new Promise((resolve, reject) => {
     const proc = spawn(tools().ffmpeg, ['-v', 'error', '-nostdin', '-i', file, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', String(RATE), '-f', 'f32le', '-'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    if (gate) gate.track(proc);
     const out = [];
     let sum = 0, n = 0, stderr = '', leftover = Buffer.alloc(0);
     proc.stdout.on('data', (chunk) => {
@@ -34,8 +36,8 @@ function measure(file) {
   });
 }
 
-/** Levels for one file, kept in cacheDir (when given) so a second export is instant. */
-async function loadLevels(file, cacheDir) {
+/** Levels for one file, kept in cacheDir (when given) so a second export is instant. gate can pause it. */
+async function loadLevels(file, cacheDir, gate) {
   let cacheFile = null;
   if (cacheDir) {
     const st = fs.statSync(file);
@@ -45,9 +47,9 @@ async function loadLevels(file, cacheDir) {
       return new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
     } catch (_) { /* not measured yet */ }
   }
-  const levels = await measure(file);
+  const levels = await measure(file, gate);
   if (cacheFile) {
-    try { fs.mkdirSync(cacheDir, { recursive: true }); fs.writeFileSync(cacheFile, Buffer.from(levels.buffer, levels.byteOffset, levels.byteLength)); } catch (_) { /* the cache is optional */ }
+    try { writeWhole(cacheFile, Buffer.from(levels.buffer, levels.byteOffset, levels.byteLength)); } catch (_) { /* the cache is optional */ }
   }
   return levels;
 }

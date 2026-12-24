@@ -54,6 +54,9 @@ const until = async (ok, ms = 20000) => { for (let t = 0; t < ms; t += 50) { if 
   check('progress only goes forward, through sync and conform', [...new Set(steps.map((l) => l.step))].join() === 'sync,conform' && ['sync', 'conform'].every((s) => steps.filter((l) => l.step === s).every((l, i, a) => !i || l.progress >= a[i - 1].progress) && steps.filter((l) => l.step === s).pop().progress === 1));
   const made = files(shoot);
   check('timelines go in XML, everything else of its own in Misc/AnySync', ['XML/Panettone synced.xml', 'XML/Panettone synced.fcpxml', 'Misc/AnySync/sync.json', 'Misc/AnySync/Reports/Panettone sync report.txt'].every((f) => made.includes(f)) && !made.some((f) => /^(SYNCS|Reports)\//.test(f)), made.filter((f) => !/^(Footage|Audio)/.test(f)).join(', '));
+  const multicam = ['multicam.xml', 'multicam.fcpxml', 'multicam for Resolve.fcpxml', 'cuts for Resolve.xml'].map((f) => `XML/Panettone synced ${f}`);
+  const cutIn = (dir) => / - Auto cut</.test(fs.readFileSync(path.join(dir, multicam[0]), 'utf8'));
+  check('multicam timelines are made for every editor, and not cut unless asked', multicam.every((f) => made.includes(f)) && !cutIn(shoot), made.filter((f) => /^XML/.test(f)).join(', '));
   check('another app\'s timeline and an existing project are left alone', fs.readFileSync(path.join(shoot, 'XML', 'Panettone.xml'), 'utf8') === 'the edit another app made' && fs.readFileSync(path.join(shoot, 'Premiere', 'Panettone.prproj'), 'utf8') === 'somebody\'s edit');
   const how = fs.readFileSync(path.join(shoot, 'DaVinci Resolve', 'HOW TO OPEN IN RESOLVE.txt'), 'utf8');
   check('the Resolve note names the timeline that is there', how.includes('Panettone synced.xml'));
@@ -69,6 +72,16 @@ const until = async (ok, ms = 20000) => { for (let t = 0; t < ms; t += 50) { if 
   check('the moved shoot is exported from its saved sync, without listening again', two.last.result === 'ready' && !fs.existsSync(cache.XDG_CACHE_HOME), JSON.stringify(two.last));
   check('its timelines point at where the clips are now', xml.includes('on%20the%20computer') && !xml.includes('on%20the%20pi'));
   check('the timelines it replaced are kept', files(path.join(moved, 'Misc', 'AnySync', 'Older exports')).some((f) => /^[^/]+\/XML\/Panettone synced\.xml$/.test(f)), files(path.join(moved, 'Misc', 'AnySync', 'Older exports')).join(', '));
+
+  const cutCache = { XDG_CACHE_HOME: path.join(work, 'cut cache') };
+  const cut = await sync(moved, ['--auto-cut', '--editors', 'premiere'], cutCache).done;
+  const kept = files(cutCache.XDG_CACHE_HOME);
+  check('auto cut: the multicam timeline is cut, from the saved sync', cut.last.result === 'ready' && cutIn(moved) && kept.length > 0 && kept.every((f) => f.endsWith('.lvl')), JSON.stringify(cut.last) + kept.join(', '));
+  const conform = cut.lines.filter((l) => l.step === 'conform').map((l) => l.progress);
+  check('auto cut: progress moves while it listens', conform.some((p) => p > 0 && p < 1) && conform.every((p, i) => !i || p >= conform[i - 1]), conform.join(', '));
+  for (const f of multicam) fs.rmSync(path.join(moved, f));
+  const none = await sync(moved, ['--no-multicam', '--editors', 'premiere'], cache).done;
+  check('--no-multicam leaves them out', none.last.result === 'ready' && !multicam.some((f) => fs.existsSync(path.join(moved, f))));
 
   const scan = await E.scanFolder(moved);
   const saved = E.readSync(moved, scan.files);
@@ -104,6 +117,14 @@ const until = async (ok, ms = 20000) => { for (let t = 0; t < ms; t += 50) { if 
     halt.proc.kill('SIGTERM');
     const h = await halt.done;
     check('asked to stop, it says so and leaves the saved sync whole', h.code === 1 && h.last.result === 'stopped' && !!E.readSync(moved, (await E.scanFolder(moved)).files), JSON.stringify(h.last));
+    // stopped while auto cut is listening: hold it at that point, then stop it
+    const { runShoot } = require('../src/engine/shootjob');
+    const stopper = new AbortController();
+    const before = fs.readFileSync(path.join(moved, 'XML', 'Panettone synced.xml'), 'utf8');
+    const scanned = (await E.scanFolder(moved)).files;
+    E.writeSync(moved, E.readSync(moved, scanned).synced, { files: scanned });
+    const cutStop = await runShoot(moved, { autoCut: true, editors: ['premiere'], studioDir: path.join(work, 'studio'), signal: stopper.signal, onStep: (s) => { if (s.step === 'conform' && s.progress > 0) stopper.abort(); } });
+    check('stopped while auto cut listens: no timeline is touched', cutStop.result === 'stopped' && !cutStop.files.length && fs.readFileSync(path.join(moved, 'XML', 'Panettone synced.xml'), 'utf8') === before, JSON.stringify(cutStop));
     check('nothing half-made is left', !files(moved).some((f) => /anysync-part/.test(f)));
   }
 
@@ -114,6 +135,7 @@ const until = async (ok, ms = 20000) => { for (let t = 0; t < ms; t += 50) { if 
   check('a memory card is left untouched', c.code === 1 && /memory card/.test(c.last.notes[0]) && files(card).length === 0);
   check('a missing folder is a plain answer', (await sync(path.join(work, 'nowhere')).done).last.result === 'stopped');
   check('a mistyped editor is a plain answer', (await sync(moved, ['--editors', 'avid']).done).code === 2);
+  check('auto cut without multicam is a plain answer', (await sync(moved, ['--auto-cut', '--no-multicam']).done).code === 2);
   const { runShoot } = require('../src/engine/shootjob');
   const open = await runShoot(moved, { openShoot: moved });
   check('the shoot open in the window is left alone', open.result === 'stopped' && /open in AnySync/.test(open.notes[0]));
