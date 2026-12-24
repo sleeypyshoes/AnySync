@@ -4,6 +4,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { _electron } = require('playwright-core');
 
 const shoot = path.join(__dirname, 'fixtures', 'shoot');
@@ -18,6 +19,7 @@ const programs = path.join(process.env.LOCALAPPDATA, 'Programs');
   delete env.ELECTRON_RUN_AS_NODE;
   // nothing from the machine's own ffmpeg: only what came with the app
   env.PATH = env.Path = `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}`;
+  const studio = path.join(process.env.LOCALAPPDATA, 'GorillaGear', 'Studio');
   const app = await _electron.launch({ executablePath: exe, env });
   const page = await app.firstWindow(), errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -43,5 +45,29 @@ const programs = path.join(process.env.LOCALAPPDATA, 'Programs');
   console.log(exe, '|', status);
   assert.match(status, /14 confirmed · 1 estimated · 1 slow motion · 1 unsynced/);
   assert.deepEqual(errors, []);
+  const listed = JSON.parse(fs.readFileSync(path.join(studio, 'apps', 'anysync.json'), 'utf8'));
+  assert.deepEqual([listed.id, listed.launch], ['anysync', [exe]]);
+  assert.ok(fs.existsSync(path.join(studio, 'running', 'anysync.json')), 'it does not say it is running');
+  assert.ok(!fs.existsSync(path.join(studio, 'settings.json')), 'it wrote the shared settings, which it may only read');
+  assert.equal(spawnSync(exe, [], { env, timeout: 30000 }).status, 0, 'a second copy stayed open');
   await app.close();
+  assert.ok(!fs.existsSync(path.join(studio, 'running', 'anysync.json')), 'it still says it is running');
+
+  // the same app with no window, as another app starts it
+  const shared = path.join(out, 'shared shoot');
+  fs.rmSync(shared, { recursive: true, force: true });
+  for (const [from, to] of [['CAM1_A7IV', 'Footage/Wide'], ['CAM2_FX30', 'Footage/Close'], ['MIC1', 'Audio/Lav']]) fs.cpSync(path.join(shoot, from), path.join(shared, to), { recursive: true, preserveTimestamps: true });
+  fs.writeFileSync(path.join(shared, 'shoot.json'), JSON.stringify({ format: 'shoot', version: 1, name: 'Shared' }));
+  const run = spawnSync(exe, ['--sync', shared], { env, encoding: 'utf8', timeout: 180000 });
+  const last = JSON.parse(run.stdout.trim().split('\n').pop());
+  console.log('no window:', run.status, last);
+  assert.equal(run.status, 0);
+  assert.match(last.result, /^(ready|check)$/);
+  for (const f of ['XML/Shared synced.xml', 'Misc/AnySync/sync.json']) assert.ok(fs.existsSync(path.join(shared, f)), `${f} was not made`);
+
+  // uninstalling takes it off the studio's list (the uninstaller carries on after it returns)
+  const un = path.join(path.dirname(exe), fs.readdirSync(path.dirname(exe)).find((f) => /^Uninstall .*\.exe$/i.test(f)));
+  spawnSync(un, ['/S'], { env });
+  for (let i = 0; i < 60 && fs.existsSync(path.join(studio, 'apps', 'anysync.json')); i++) await new Promise((r) => setTimeout(r, 1000));
+  assert.ok(!fs.existsSync(path.join(studio, 'apps', 'anysync.json')), 'it is still on the studio list after uninstalling');
 })().catch((e) => { console.error(e); process.exit(1); });

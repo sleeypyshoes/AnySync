@@ -16,13 +16,14 @@
   </div>
   <input id="projectName" class="project-name" type="text" placeholder="Shoot name" spellcheck="false" aria-label="Shoot name">
   <div class="actions">
-    <button id="btnProjects" class="btn" title="Your saved projects">Projects</button>
+    <button id="btnProjects" class="btn" title="Your saved shoots">Shoots</button>
     <button id="btnScan" class="btn">Scan folder</button>
     <button id="btnAnchors" class="btn" title="Use a timeline you already synced by hand in Premiere, Resolve or Final Cut">Import synced XML</button>
     <button id="btnProxies" class="btn" title="Proxy settings">Proxies</button>
     <button id="btnSync" class="btn primary" disabled>Sync</button>
     <button id="btnExport" class="btn" disabled>Export</button>
     <button id="btnDeliver" class="btn" disabled title="Send the footage and synced timelines to a client through Google Drive, Dropbox or any folder">Deliver</button>
+    <button id="btnFull" class="btn icon" title="Full screen (F11)" aria-label="Full screen" aria-pressed="false"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
   </div>
 </header>
 
@@ -75,15 +76,15 @@
 
 <div id="projectsPanel" class="overlay hidden">
   <div class="dialog projects">
-    <div class="dialog-head"><h2>Your projects</h2><span class="grow"></span><button id="btnNewProject" class="btn primary">New project</button></div>
-    <p class="muted small-text">Saved as you work. Click a project for details, double-click to open it, and drag it onto a folder to move it. Deleting a project never touches your footage, proxies or exports.</p>
+    <div class="dialog-head"><h2>Your shoots</h2><span class="grow"></span><button id="btnNewProject" class="btn primary">New shoot</button></div>
+    <p class="muted small-text">Saved as you work. Click a shoot for details, double-click to open it, and drag it onto a folder to move it. Deleting a shoot never touches your footage, proxies or exports.</p>
     <div class="proj-layout">
       <div class="proj-side">
         <div id="projFolders" class="proj-folders"></div>
         <div class="new-folder"><input id="newFolderName" class="text-input" type="text" placeholder="New folder, e.g. Day 2" spellcheck="false"><button id="btnAddFolder" class="btn small">Add</button></div>
       </div>
       <div class="proj-body">
-        <div class="proj-tools"><input id="projSearch" class="text-input" type="search" placeholder="Search projects" spellcheck="false">
+        <div class="proj-tools"><input id="projSearch" class="text-input" type="search" placeholder="Search shoots" spellcheck="false">
           <select id="projSort"><option value="recent">Last worked on</option><option value="name">Name</option><option value="created">Date made</option></select></div>
         <div id="projectList" class="proj-list"></div>
       </div>

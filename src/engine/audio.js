@@ -8,6 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { fft } = require('./fft');
 const { tools } = require('./tools');
+const { writeWhole } = require('./jobs');
 
 const SAMPLE_RATE = 8000;
 const HOP = 80;            // 10 ms
@@ -26,10 +27,11 @@ for (let k = 0; k < WIN / 2; k++) {
 }
 
 /** Streams mono 8 kHz audio out of ffmpeg and returns raw band energies per frame. */
-function decodeBandEnergies(file, onProgress, durationHint) {
+function decodeBandEnergies(file, onProgress, durationHint, gate) {
   return new Promise((resolve, reject) => {
     const args = ['-v', 'error', '-nostdin', '-i', file, '-map', '0:a:0', '-vn', '-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 'f32le', '-'];
     const proc = spawn(tools().ffmpeg, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    if (gate) gate.track(proc);
     let capacity = Math.max(1024, Math.ceil((durationHint || 60) * FRAME_RATE) + 256);
     let energies = new Float32Array(capacity * BANDS);
     let frames = 0;
@@ -82,7 +84,8 @@ function decodeBandEnergies(file, onProgress, durationHint) {
     });
     proc.stderr.on('data', (d) => { stderr += d; });
     proc.on('error', reject);
-    proc.on('close', (code) => {
+    proc.on('close', (code, killed) => {
+      if (killed) return reject(new Error(`listening to ${path.basename(file)} was stopped`));   // never remember half a file
       if (code !== 0 && frames === 0) return reject(new Error(`ffmpeg could not read audio from ${path.basename(file)}: ${stderr.trim().split('\n').pop() || 'exit ' + code}`));
       resolve({ energies: energies.subarray(0, frames * BANDS), frames, rms: samples ? Math.sqrt(sumSq / samples) : 0 });
     });
@@ -157,16 +160,15 @@ async function loadFeatures(file, opts = {}) {
       }
     } catch (_) { cacheFile = cacheFile || null; }
   }
-  const raw = await decodeBandEnergies(file, opts.onProgress, opts.durationHint);
+  const raw = await decodeBandEnergies(file, opts.onProgress, opts.durationHint, opts.gate);
   const feats = toFeatures(raw);
   if (cacheFile) {
     try {
-      fs.mkdirSync(opts.cacheDir, { recursive: true });
       const head = Buffer.from(JSON.stringify({ frames: feats.frames, activity: feats.activity, rmsDb: feats.rmsDb }), 'utf8');
       const len = Buffer.alloc(4);
       len.writeUInt32LE(head.length, 0);
       const body = Buffer.concat(feats.bands.map((b) => Buffer.from(b.buffer, b.byteOffset, b.byteLength)));
-      fs.writeFileSync(cacheFile, Buffer.concat([len, head, body]));
+      writeWhole(cacheFile, Buffer.concat([len, head, body]));
     } catch (_) { /* cache is optional */ }
   }
   return feats;

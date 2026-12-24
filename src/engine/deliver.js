@@ -58,7 +58,8 @@ function planDelivery(synced, options) {
       if (media === 'proxies') missingProxies++;
     }
     if ((media === 'proxies' || media === 'both') && proxy) {
-      const to = path.join(root, media === 'both' ? 'Proxies' : 'Media', dev, path.basename(proxy));
+      // a camera's .LRF / .LRV is an MP4 that editors refuse to open under its own name
+      const to = path.join(root, media === 'both' ? 'Proxies' : 'Media', dev, path.basename(proxy).replace(/\.(lrf|lrv)$/i, '.mp4'));
       add(proxy, to, 'proxy', c);
       timelinePath.set(c.path, to);
       if (media === 'both') timelinePath.set(c.path + '#original', path.join(root, 'Originals', dev, path.basename(c.path)));

@@ -88,4 +88,4 @@ function installNow(force) {
 
 function openDownloadPage() { shell.openExternal(RELEASES_PAGE); }
 
-module.exports = { init, checkNow, installNow, openDownloadPage, getState: () => state, RELEASES_PAGE };
+module.exports = { init, canSelfUpdate, checkNow, installNow, openDownloadPage, getState: () => state, RELEASES_PAGE };

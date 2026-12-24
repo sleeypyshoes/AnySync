@@ -18,11 +18,17 @@ const { findCloudFolders } = require('./cloud');
 const { renderReview } = require('./review');
 const { applyEdits, recorders } = require('./edits');
 const projects = require('./projects');
+const { writeWhole } = require('./jobs');
+const { isShoot } = require('./shootfolder');
+const { ownFolder, writeSync, readSync, syncedAt } = require('./syncfile');
 const { makeProjectFolders } = require('./projectfiles');
+const { finalCutTakes } = require('./fcpx-proxy');
 
 /** Syncs and returns { result, report, timelines }. */
 async function sync(project, options) {
   const result = await runSync(project, options);
+  // files the scan could not use, so the report can say they are missing
+  result.skipped = (project.skipped || []).map((s) => ({ track: s.track || '', name: path.basename(s.path), reason: s.reason }));
   const timelines = buildTimelines(result, project.name || 'Untitled shoot');
   const report = buildReport(result, timelines.rate.fps);
   return { result, report, timelines };
@@ -48,9 +54,10 @@ function commonFolder(paths) {
   return /^[A-Za-z]:$/.test(joined) ? joined + path.sep : (joined || path.sep);
 }
 
-/** Where exports go by default: a SYNCS folder in the shoot folder, beside the rushes. */
+/** Where exports go by default: into a shared shoot folder itself, else a SYNCS folder beside the rushes. */
 function defaultExportDir(root, clipPaths) {
   const base = root || commonFolder(clipPaths || []);
+  if (base && isShoot(base)) return base;
   return base ? path.join(base, 'SYNCS') : null;
 }
 
@@ -64,6 +71,8 @@ function stamp(d = new Date()) {
  * Writes the chosen files into outDir and returns their paths.
  * Timelines go at the top of the folder, reports in Reports/. Files from an earlier
  * export that would be replaced are first moved to "Older exports/<date time>/".
+ * In a shared shoot folder (one with a shoot.json) the timelines go in its XML folder, with
+ * "synced" in their names so they never replace another app's, and the rest in Misc/AnySync.
  *   formats.sound       'all' (default), 'lavs' or 'both': lav-only timelines keep just
  *                       the recorders in formats.lavDevices (default: all of them)
  *   formats.multicam    { premiere, resolve, finalcut, autoCut, main, levels }: also write
@@ -73,7 +82,14 @@ function stamp(d = new Date()) {
  */
 function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, report: true }, proxies = null, edits = {}) {
   // proxies: { [original path]: proxy path } for clips that have one
-  for (const c of synced.result.clips) c.proxyPath = proxies && proxies[c.path] ? proxies[c.path] : null;
+  // Only the Final Cut files link them, so one Final Cut would refuse is left out here.
+  let proxiesLeftOut = 0;
+  for (const c of synced.result.clips) {
+    c.proxyPath = null;
+    if (!proxies || !proxies[c.path]) continue;
+    if (finalCutTakes(proxies[c.path])) c.proxyPath = proxies[c.path];
+    else proxiesLeftOut++;
+  }
   const t0 = Date.now();
   fs.mkdirSync(outDir, { recursive: true });
   const removed = edits.removed || [];
@@ -83,12 +99,18 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   if (sound === 'lavs' || sound === 'both') variants.push(applyEdits(synced, { removed, sound: 'lavs', lavDevices: formats.lavDevices, suffix: ' (lavs only)' }));
   const { report, timelines } = synced;
   // project folders (Premiere project, Resolve and Final Cut folders, or the user's template)
-  const folders = makeProjectFolders(outDir, safeName(timelines.projectName), { ...formats.projects, resolveMulticam: !!(formats.multicam && formats.multicam.resolve) });
+  const folders = makeProjectFolders(outDir, safeName(timelines.projectName), {
+    ...formats.projects,
+    timeline: safeName(timelines.projectName) + (isShoot(outDir) ? ' synced' : ''),
+    resolveMulticam: !!(formats.multicam && formats.multicam.resolve),
+  });
   const tlDir = folders.xmlDir;
   const libDir = folders.finalcutDir || outDir;
+  const shared = isShoot(outDir);
+  const ownDir = shared ? ownFolder(outDir) : outDir;
   const plan = [];
   for (const v of variants) {
-    const base = safeName(v.timelines.projectName);
+    const base = safeName(v.timelines.projectName) + (shared ? ' synced' : '');
     if (formats.premiere) plan.push([path.join(tlDir, `${base}.xml`), () => exportXmeml(v.timelines, v.result)]);
     if (formats.finalcut) plan.push([path.join(tlDir, `${base}.fcpxml`), () => exportFcpxml(v.timelines, v.result, {
       // Only on a Mac: a library path written on Windows means nothing to Final Cut
@@ -102,7 +124,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     for (const v of variants) {
       const mc = buildMulticam(v, multicam);
       if (!isMulticam(mc)) { multicamSkipped = true; continue; }
-      const file = (label) => path.join(tlDir, `${safeName(v.timelines.projectName)} ${label}`);
+      const file = (label) => path.join(tlDir, `${safeName(v.timelines.projectName)}${shared ? ' synced' : ''} ${label}`);
       if (multicam.premiere) plan.push([file('multicam.xml'), () => exportMulticamXmeml(mc, v.result, v.timelines)]);
       if (multicam.finalcut) plan.push([file('multicam.fcpxml'), () => exportMulticamFcpxml(mc, {
         libraryPath: formats.fcpLibrary !== false && process.platform === 'darwin' ? path.join(libDir, `${safeName(timelines.projectName)}.fcpbundle`) : null,
@@ -117,24 +139,24 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   }
   const base = safeName(timelines.projectName);
   if (formats.report) {
-    plan.push([path.join(outDir, 'Reports', `${base} sync report.csv`), () => reportCsv(report)]);
-    plan.push([path.join(outDir, 'Reports', `${base} sync report.txt`), () => reportText(report, timelines.projectName)]);
+    plan.push([path.join(ownDir, 'Reports', `${base} sync report.csv`), () => reportCsv(report)]);
+    plan.push([path.join(ownDir, 'Reports', `${base} sync report.txt`), () => reportText(report, timelines.projectName)]);
   }
-  const older = path.join(outDir, 'Older exports', stamp());
+  const older = path.join(ownDir, 'Older exports', stamp());
   const kept = [];
-  for (const [file] of plan) {
+  const made = plan.map(([file, make]) => [file, make()]);   // nothing is moved aside until everything is ready
+  for (const [file] of made) {
     if (!fs.existsSync(file)) continue;
-    const to = path.join(older, path.relative(outDir, file));
+    const to = path.join(older, path.relative(file.startsWith(ownDir + path.sep) ? ownDir : outDir, file));
     try { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(file, to); kept.push(to); } catch (_) { /* overwritten instead */ }
   }
   const written = [];
-  for (const [file, make] of plan) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, make());
+  for (const [file, text] of made) {
+    writeWhole(file, text);
     written.push(file);
   }
-  return { files: written, dir: outDir, older: kept.length ? older : null, multicamSkipped, ms: Date.now() - t0,
+  return { files: written, dir: outDir, proxiesLeftOut, multicamSkipped, older: kept.length ? older : null, ms: Date.now() - t0,
     projects: { premiere: folders.premiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
 }
 
-module.exports = { buildMulticam, multicamLevels: levelsFor, applyEdits, recorders, projects, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };
+module.exports = { isShoot, writeSync, readSync, syncedAt, buildMulticam, multicamLevels: levelsFor, applyEdits, recorders, projects, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };
