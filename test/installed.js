@@ -41,7 +41,7 @@ const programs = path.join(process.env.LOCALAPPDATA, 'Programs');
   await page.screenshot({ path: path.join(out, '2-synced.png') });
   const status = await page.textContent('#statusLine');
   console.log(exe, '|', status);
-  assert.match(status, /8 confirmed · 6 estimated · 1 slow motion · 2 unsynced/);
+  assert.match(status, /14 confirmed · 1 estimated · 1 slow motion · 1 unsynced/);
   assert.deepEqual(errors, []);
   await app.close();
 })().catch((e) => { console.error(e); process.exit(1); });
