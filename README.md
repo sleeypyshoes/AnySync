@@ -74,6 +74,36 @@ and use the names in `style.css` instead of typing a colour. Green means OK, ora
 check this, and purple means chosen or under way. The GorillaGear name and wordmark are not
 covered by the MIT licence: if you fork AnySync, replace them with your own.
 
+## Multicam and auto cut
+
+With two or more cameras, Export also writes multicam timelines in a file of their own. A take is a
+stretch where at least one camera kept rolling, and each take gets a folder of its own (an
+event in Final Cut) named after it, with two timelines:
+
+- **Everything in sync**: the whole take uncut, every camera and every sound on its own track. Camera
+  sound is switched off wherever a recorder was running.
+- **Multicam**: one multicam clip on the main camera, ready to cut. Turn on **Auto cut** and this one is
+  already cut: it changes camera in the pauses between sentences, holds the main camera longest and
+  never picks a camera that wasn't rolling. Nothing that was said is taken out, and the same
+  footage always gives the same cut.
+
+Takes recorded with the PiPrompter keep the name they had there, numbered in shooting order
+(`01 Intro`, `02 Outro`). AnySync finds it in the `session_….json` kept with the sound, or in the name
+of the delivered folder. That file also holds the script, which AnySync never keeps or passes on. If
+only the sound files were copied, the name is gone and the takes are called Take 1, Take 2 and so on,
+like any other shoot. Two takes with one name also get the time they started.
+
+| Editor | File | How the sound works |
+| --- | --- | --- |
+| Premiere Pro | `<shoot> multicam.xml` | Each cut's sound comes from inside Everything in sync, so it follows when you stretch a cut, and a sound you turn off there is off in every cut |
+| Final Cut Pro | `<shoot> multicam.fcpxml` | Every recorder is an angle of the multicam clip, so picture and sound are one clip |
+| DaVinci Resolve | `<shoot> multicam for Resolve.fcpxml` | As Final Cut |
+| DaVinci Resolve | `<shoot> cuts for Resolve.xml` | The same cuts made of the camera and sound files, in case the multicam clips don't come in well |
+
+In a shared shoot folder these are called `<shoot> synced multicam.xml` and so on, like the other timelines.
+
+Only clips confirmed by audio are used. Estimated clips are in the Full day timeline.
+
 ## Shoots and clean-up
 
 AnySync saves each shoot inside the app as you work, so there is nothing to save.
@@ -191,6 +221,9 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | `src/engine/anchors.js` | Read a timeline the user already synced |
 | `src/engine/timeline.js` | Build the four sequences |
 | `src/engine/export-xmeml.js`, `export-fcpxml.js` | Write the editor files |
+| `src/engine/multicam.js`, `autocut.js`, `levels.js` | Multicam takes, and choosing the cuts from the pauses |
+| `src/engine/takenames.js` | What each take was called on the PiPrompter |
+| `src/engine/export-multicam-xmeml.js`, `export-multicam-fcpxml.js` | Write the multicam timelines |
 | `src/engine/report.js` | The sync report |
 | `src/engine/edits.js` | Clips taken out on the Timeline tab, lav-only timelines |
 | `src/engine/projects.js` | Shoots saved inside the app, and their folders |

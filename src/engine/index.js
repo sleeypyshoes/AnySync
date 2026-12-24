@@ -8,6 +8,9 @@ const { readAnchors } = require('./anchors');
 const { buildTimelines } = require('./timeline');
 const { exportXmeml } = require('./export-xmeml');
 const { exportFcpxml } = require('./export-fcpxml');
+const { exportMulticamXmeml } = require('./export-multicam-xmeml');
+const { exportMulticamFcpxml } = require('./export-multicam-fcpxml');
+const { buildMulticam, isMulticam, levelsFor } = require('./multicam');
 const { buildReport, reportCsv, reportText } = require('./report');
 const proxy = require('./proxy');
 const { deliver, planDelivery } = require('./deliver');
@@ -72,6 +75,9 @@ function stamp(d = new Date()) {
  * "synced" in their names so they never replace another app's, and the rest in Misc/AnySync.
  *   formats.sound       'all' (default), 'lavs' or 'both': lav-only timelines keep just
  *                       the recorders in formats.lavDevices (default: all of them)
+ *   formats.multicam    { premiere, resolve, finalcut, autoCut, main, levels }: also write
+ *                       multicam timelines for these editors. levels come from
+ *                       multicamLevels() and are only needed for autoCut
  *   edits.removed       clips taken out on the Timeline tab
  */
 function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, report: true }, proxies = null, edits = {}) {
@@ -93,7 +99,11 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   if (sound === 'lavs' || sound === 'both') variants.push(applyEdits(synced, { removed, sound: 'lavs', lavDevices: formats.lavDevices, suffix: ' (lavs only)' }));
   const { report, timelines } = synced;
   // project folders (Premiere project, Resolve and Final Cut folders, or the user's template)
-  const folders = makeProjectFolders(outDir, safeName(timelines.projectName), { ...formats.projects, timeline: safeName(timelines.projectName) + (isShoot(outDir) ? ' synced' : '') } || {});
+  const folders = makeProjectFolders(outDir, safeName(timelines.projectName), {
+    ...formats.projects,
+    timeline: safeName(timelines.projectName) + (isShoot(outDir) ? ' synced' : ''),
+    resolveMulticam: !!(formats.multicam && formats.multicam.resolve),
+  });
   const tlDir = folders.xmlDir;
   const libDir = folders.finalcutDir || outDir;
   const shared = isShoot(outDir);
@@ -106,6 +116,26 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
       // Only on a Mac: a library path written on Windows means nothing to Final Cut
       libraryPath: formats.fcpLibrary !== false && process.platform === 'darwin' ? path.join(libDir, `${safeName(timelines.projectName)}.fcpbundle`) : null,
     })]);
+  }
+  // multicam timelines, in files of their own so the everyday ones stay as they are
+  const multicam = formats.multicam || {};
+  let multicamSkipped = false;
+  if (multicam.premiere || multicam.resolve || multicam.finalcut) {
+    for (const v of variants) {
+      const mc = buildMulticam(v, multicam);
+      if (!isMulticam(mc)) { multicamSkipped = true; continue; }
+      const file = (label) => path.join(tlDir, `${safeName(v.timelines.projectName)}${shared ? ' synced' : ''} ${label}`);
+      if (multicam.premiere) plan.push([file('multicam.xml'), () => exportMulticamXmeml(mc, v.result, v.timelines)]);
+      if (multicam.finalcut) plan.push([file('multicam.fcpxml'), () => exportMulticamFcpxml(mc, {
+        libraryPath: formats.fcpLibrary !== false && process.platform === 'darwin' ? path.join(libDir, `${safeName(timelines.projectName)}.fcpbundle`) : null,
+      })]);
+      if (multicam.resolve) {
+        // 1.9 is read by more versions of Resolve than 1.10
+        plan.push([file('multicam for Resolve.fcpxml'), () => exportMulticamFcpxml(mc, { version: '1.9' })]);
+        // the same cuts without multicam clips, in case Resolve does not bring those in well
+        plan.push([file('cuts for Resolve.xml'), () => exportMulticamXmeml(mc, v.result, v.timelines, { plainCuts: true })]);
+      }
+    }
   }
   const base = safeName(timelines.projectName);
   if (formats.report) {
@@ -125,8 +155,8 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     writeWhole(file, text);
     written.push(file);
   }
-  return { files: written, dir: outDir, proxiesLeftOut, older: kept.length ? older : null, ms: Date.now() - t0,
+  return { files: written, dir: outDir, proxiesLeftOut, multicamSkipped, older: kept.length ? older : null, ms: Date.now() - t0,
     projects: { premiere: folders.premiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
 }
 
-module.exports = { isShoot, writeSync, readSync, syncedAt, applyEdits, recorders, projects, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };
+module.exports = { isShoot, writeSync, readSync, syncedAt, buildMulticam, multicamLevels: levelsFor, applyEdits, recorders, projects, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };

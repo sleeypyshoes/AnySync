@@ -102,6 +102,14 @@
       <button type="button" class="ed-chip" data-ed="resolve"><b>DaVinci Resolve</b><span>Timeline + project folder</span></button>
       <button type="button" class="ed-chip" data-ed="finalcut"><b>Final Cut Pro</b><span>Timeline + library folder</span></button>
     </div>
+    <div class="mc-opts">
+      <label class="switch"><input type="checkbox" id="exMulticam"><i></i><span><b>Multicam timelines</b><span class="muted small-text">A folder per take, in a separate file: everything in sync, and a multicam clip ready to cut</span></span></label>
+      <div id="autoCutRow">
+        <label class="switch"><input type="checkbox" id="exAutoCut"><i></i><span><b>Auto cut</b><span class="muted small-text">A first pass that changes camera in the pauses. Nothing that was said is taken out</span></span></label>
+        <div id="mainCamRow" class="muted small-text">Main camera <select id="exMainCam"></select></div>
+      </div>
+      <div id="mcOneCam" class="muted small-text">This shoot has one camera, so there is nothing to switch between.</div>
+    </div>
     <div class="save-to"><span class="muted">Saves to</span> <span id="exportDir" class="path"></span> <button id="btnExportChange" class="btn small">Change</button></div>
     <details id="exMore" class="more-opts">
       <summary>More options <span id="exMoreSum" class="muted"></span></summary>
