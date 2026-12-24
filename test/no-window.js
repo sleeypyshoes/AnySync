@@ -1,16 +1,18 @@
 'use strict';
 // --sync: a shared shoot folder synced and exported with no window, and the sync it leaves behind.
 //   node test/no-window.js        (builds the fixtures on first run; needs ffmpeg on PATH)
+// ANYSYNC_CLI=<path to an installed src/cli.js> tries that copy instead, such as the Raspberry Pi one.
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
+const zlib = require('zlib');
 const { spawn } = require('child_process');
 const E = require('../src/engine');
 const { build } = require('./make-fixtures');
 
 const fixtures = path.join(__dirname, 'fixtures', 'shoot');
 const work = path.join(__dirname, 'out', 'no-window');
-const cli = path.join(__dirname, '..', 'src', 'cli.js');
+const cli = process.env.ANYSYNC_CLI || path.join(__dirname, '..', 'src', 'cli.js');   // or an installed copy's
 let failed = 0;
 function check(name, ok, detail) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? '  (' + detail + ')' : ''}`);
@@ -56,7 +58,12 @@ const until = async (ok, ms = 20000) => { for (let t = 0; t < ms; t += 50) { if 
   check('timelines go in XML, everything else of its own in Misc/AnySync', ['XML/Panettone synced.xml', 'XML/Panettone synced.fcpxml', 'Misc/AnySync/sync.json', 'Misc/AnySync/Reports/Panettone sync report.txt'].every((f) => made.includes(f)) && !made.some((f) => /^(SYNCS|Reports)\//.test(f)), made.filter((f) => !/^(Footage|Audio)/.test(f)).join(', '));
   const multicam = ['multicam.xml', 'multicam.fcpxml', 'multicam for Resolve.fcpxml', 'cuts for Resolve.xml'].map((f) => `XML/Panettone synced ${f}`);
   const cutIn = (dir) => / - Auto cut</.test(fs.readFileSync(path.join(dir, multicam[0]), 'utf8'));
-  check('multicam timelines are made for every editor, and not cut unless asked', multicam.every((f) => made.includes(f)) && !cutIn(shoot), made.filter((f) => /^XML/.test(f)).join(', '));
+  check('multicam is switched off: only the plain timelines', !made.some((f) => /multicam|cuts for/i.test(f)), made.filter((f) => /^XML/.test(f)).join(', '));
+  const asked = await sync(shoot, ['--auto-cut', '--no-multicam', '--not-an-option']).done;
+  check('asked to cut all the same: it finishes ready with the plain timelines, and says so', asked.code === 0 && asked.last.result === 'ready' && asked.last.notes.length === 1 && /switched off/.test(asked.last.notes[0]) && !files(shoot).some((f) => /multicam|cuts for/i.test(f)), JSON.stringify(asked.last));
+  const ON = { ANYSYNC_MULTICAM: '1' };
+  await sync(shoot, [], ON).done;
+  check('switched on: multicam timelines are made for every editor, and not cut unless asked', multicam.every((f) => files(shoot).includes(f)) && !cutIn(shoot));
   check('another app\'s timeline and an existing project are left alone', fs.readFileSync(path.join(shoot, 'XML', 'Panettone.xml'), 'utf8') === 'the edit another app made' && fs.readFileSync(path.join(shoot, 'Premiere', 'Panettone.prproj'), 'utf8') === 'somebody\'s edit');
   const how = fs.readFileSync(path.join(shoot, 'DaVinci Resolve', 'HOW TO OPEN IN RESOLVE.txt'), 'utf8');
   check('the Resolve note names the timeline that is there', how.includes('Panettone synced.xml'));
@@ -74,13 +81,13 @@ const until = async (ok, ms = 20000) => { for (let t = 0; t < ms; t += 50) { if 
   check('the timelines it replaced are kept', files(path.join(moved, 'Misc', 'AnySync', 'Older exports')).some((f) => /^[^/]+\/XML\/Panettone synced\.xml$/.test(f)), files(path.join(moved, 'Misc', 'AnySync', 'Older exports')).join(', '));
 
   const cutCache = { XDG_CACHE_HOME: path.join(work, 'cut cache') };
-  const cut = await sync(moved, ['--auto-cut', '--editors', 'premiere'], cutCache).done;
+  const cut = await sync(moved, ['--auto-cut', '--editors', 'premiere'], { ...cutCache, ...ON }).done;
   const kept = files(cutCache.XDG_CACHE_HOME);
   check('auto cut: the multicam timeline is cut, from the saved sync', cut.last.result === 'ready' && cutIn(moved) && kept.length > 0 && kept.every((f) => f.endsWith('.lvl')), JSON.stringify(cut.last) + kept.join(', '));
   const conform = cut.lines.filter((l) => l.step === 'conform').map((l) => l.progress);
   check('auto cut: progress moves while it listens', conform.some((p) => p > 0 && p < 1) && conform.every((p, i) => !i || p >= conform[i - 1]), conform.join(', '));
-  for (const f of multicam) fs.rmSync(path.join(moved, f));
-  const none = await sync(moved, ['--no-multicam', '--editors', 'premiere'], cache).done;
+  for (const f of multicam) fs.rmSync(path.join(moved, f), { force: true });
+  const none = await sync(moved, ['--no-multicam', '--editors', 'premiere'], { ...cache, ...ON }).done;
   check('--no-multicam leaves them out', none.last.result === 'ready' && !multicam.some((f) => fs.existsSync(path.join(moved, f))));
 
   const scan = await E.scanFolder(moved);
@@ -123,7 +130,9 @@ const until = async (ok, ms = 20000) => { for (let t = 0; t < ms; t += 50) { if 
     const before = fs.readFileSync(path.join(moved, 'XML', 'Panettone synced.xml'), 'utf8');
     const scanned = (await E.scanFolder(moved)).files;
     E.writeSync(moved, E.readSync(moved, scanned).synced, { files: scanned });
+    process.env.ANYSYNC_MULTICAM = '1';
     const cutStop = await runShoot(moved, { autoCut: true, editors: ['premiere'], studioDir: path.join(work, 'studio'), signal: stopper.signal, onStep: (s) => { if (s.step === 'conform' && s.progress > 0) stopper.abort(); } });
+    delete process.env.ANYSYNC_MULTICAM;
     check('stopped while auto cut listens: no timeline is touched', cutStop.result === 'stopped' && !cutStop.files.length && fs.readFileSync(path.join(moved, 'XML', 'Panettone synced.xml'), 'utf8') === before, JSON.stringify(cutStop));
     check('nothing half-made is left', !files(moved).some((f) => /anysync-part/.test(f)));
   }
@@ -135,7 +144,7 @@ const until = async (ok, ms = 20000) => { for (let t = 0; t < ms; t += 50) { if 
   check('a memory card is left untouched', c.code === 1 && /memory card/.test(c.last.notes[0]) && files(card).length === 0);
   check('a missing folder is a plain answer', (await sync(path.join(work, 'nowhere')).done).last.result === 'stopped');
   check('a mistyped editor is a plain answer', (await sync(moved, ['--editors', 'avid']).done).code === 2);
-  check('auto cut without multicam is a plain answer', (await sync(moved, ['--auto-cut', '--no-multicam']).done).code === 2);
+  check('auto cut without multicam is a plain answer', (await sync(moved, ['--auto-cut', '--no-multicam'], ON).done).code === 2);
   const { runShoot } = require('../src/engine/shootjob');
   const open = await runShoot(moved, { openShoot: moved });
   check('the shoot open in the window is left alone', open.result === 'stopped' && /open in AnySync/.test(open.notes[0]));
@@ -147,6 +156,24 @@ const until = async (ok, ms = 20000) => { for (let t = 0; t < ms; t += 50) { if 
   const p = await sync(plain).done;
   check('any other folder gets a SYNCS folder as before, and no sync.json', files(plain).includes('SYNCS/XML/plain.xml') && files(plain).includes('Premiere/plain.prproj') && !files(plain).some((f) => /sync\.json|Misc/.test(f)));
   check('a broken clip is listed and the rest is finished', p.code === 0 && p.last.result === 'check' && p.last.notes.some((n) => /BROKEN\.MP4 \(Wide\) was left out/.test(n)), JSON.stringify(p.last));
+
+  // ---- which Premiere the project is for, on a machine that has none
+  const { installedPremiere } = require('../src/engine/projectfiles');
+  if (!installedPremiere()) {
+    const prproj = path.join(plain, 'Premiere', 'plain.prproj'), settings = path.join(work, 'studio', 'settings.json');
+    const yearMade = async (...args) => {
+      fs.rmSync(prproj, { force: true });
+      await sync(plain, ['--editors', 'premiere', ...args]).done;
+      return { 45: 2026, 46: 2027 }[/ClassID="62ad66dd-0dcd-42da-a660-6d8fbde94876" Version="(\d+)"/.exec(zlib.gunzipSync(fs.readFileSync(prproj)).toString('utf8'))[1]];
+    };
+    const say = (text) => { fs.mkdirSync(path.dirname(settings), { recursive: true }); fs.writeFileSync(settings, text); };
+    say('{"version":1,"theme":"midnight","editors":{"premiere":2027}}');
+    check('the shared settings say which Premiere to make the project for', await yearMade() === 2027);
+    check('--premiere-year goes before them', await yearMade('--premiere-year', '2026') === 2026);
+    say('{"version":1,"editors":{"premiere":"newest"}}');
+    check('settings that make no sense: the project most versions open', await yearMade() === 2026);
+  }
+  check('a mistyped Premiere year is a plain answer', (await sync(plain, ['--premiere-year', '27']).done).code === 2);
 
   console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
   process.exit(failed ? 1 : 0);

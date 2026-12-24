@@ -11,6 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
 const engine = require('../engine');
+const { multicamOn } = require('../engine/features');
 const updates = require('./updates');
 const studio = require('./studio');
 const { startOptions, lastPlace, look } = require('./window');
@@ -283,7 +284,7 @@ ipcMain.handle('sync', (_e, input) => new Promise((resolve, reject) => {
 ipcMain.handle('export', async (_e, outDir, formats) => {
   if (!lastSynced) throw new Error('Sync first, then export.');
   const mc = formats.multicam;
-  if (mc && mc.autoCut && (mc.premiere || mc.resolve || mc.finalcut)) {
+  if (multicamOn() && mc && mc.autoCut && (mc.premiere || mc.resolve || mc.finalcut)) {
     // auto cut listens for the pauses first
     mc.levels = await engine.multicamLevels(current(), {
       cacheDir: path.join(app.getPath('userData'), 'fingerprints'),

@@ -7,6 +7,7 @@ const E = require('../src/engine');
 const { parseXml, walk } = require('../src/engine/xml');
 const { build, buildJump } = require('./make-fixtures');
 
+process.env.ANYSYNC_MULTICAM = '1';   // switched off for people, still tested here
 const root = path.join(__dirname, 'fixtures', 'shoot');
 const outDir = path.join(__dirname, 'out');
 let failed = 0;
@@ -269,6 +270,16 @@ function check(name, ok, detail) {
       check(`${label}: angles and cuts run on without holes`, rows.every((r) => { let at = 0; return r.children.every((c) => { const ok = Math.abs(time(c.attrs.offset) - at) < 1e-6; at += time(c.attrs.duration); return ok; }); }));
     }
     const oneCam = E.exportAll(E.applyEdits(synced, { removed: result.clips.filter((c) => c.deviceName === 'CAM2_FX30').map((c) => c.path) }), path.join(mdir, 'one'), { multicam: { premiere: true } });
+    check('the export says how many takes there are', o.multicamTakes.takes === 7 && o.multicamTakes.short === 0, JSON.stringify(o.multicamTakes));
+    process.env.ANYSYNC_MULTICAM = '';
+    const offDir = path.join(mdir, 'off');
+    fs.mkdirSync(path.join(offDir, 'XML'), { recursive: true });
+    fs.writeFileSync(path.join(offDir, 'XML', 'TEST SHOOT multicam.xml'), 'from a test version');
+    const plain = E.exportAll(synced, offDir, { premiere: true, finalcut: true, report: false, multicam: { premiere: true, resolve: true, finalcut: true, autoCut: true, levels }, projects: { resolve: true } });
+    const offFiles = fs.readdirSync(path.join(offDir, 'XML')).sort().join('|');
+    check('multicam switched off: only the plain timelines, and none is mentioned', offFiles === 'TEST SHOOT.fcpxml|TEST SHOOT.xml' && !/multicam/i.test(fs.readFileSync(path.join(plain.projects.resolve, 'HOW TO OPEN IN RESOLVE.txt'), 'utf8')) && !plain.multicamSkipped && !plain.multicamTakes, offFiles);
+    check('multicam switched off: one from a test version is set aside, not deleted', fs.readFileSync(path.join(plain.older, 'XML', 'TEST SHOOT multicam.xml'), 'utf8') === 'from a test version');
+    process.env.ANYSYNC_MULTICAM = '1';
     check('one camera: no multicam file, and it says so', oneCam.multicamSkipped && oneCam.files.length === 0);
     // a shared shoot folder: beside the other timelines, named so another app's are never replaced
     const shared = path.join(mdir, 'shared');
@@ -279,6 +290,49 @@ function check(name, ok, detail) {
     check('a shared shoot folder: multicam files go in XML and say synced', names === ['synced.xml', 'synced multicam.xml', 'synced multicam.fcpxml', 'synced multicam for Resolve.fcpxml', 'synced cuts for Resolve.xml'].map((n) => `XML/TEST SHOOT ${n}`).join('|'), names);
     const howTo = fs.readFileSync(path.join(inShoot.projects.resolve, 'HOW TO OPEN IN RESOLVE.txt'), 'utf8');
     check('a shared shoot folder: the Resolve instructions name the files that are there', ['.xml', ' multicam for Resolve.fcpxml', ' cuts for Resolve.xml'].every((n) => howTo.includes(`TEST SHOOT synced${n}`)));
+  }
+  // ---- a long shoot with stray recordings, and a camera that stops and starts within a take
+  {
+    const { exportMulticamXmeml } = require('../src/engine/export-multicam-xmeml');
+    const { exportMulticamFcpxml } = require('../src/engine/export-multicam-fcpxml');
+    const like = result.clips.find((c) => c.kind === 'video' && c.hasAudio), likeSound = result.clips.find((c) => c.kind !== 'video');
+    const cam = (id, n, start, duration) => ({ ...like, deviceId: id, path: `/shoot/${id}/${n}.MP4`, name: `${id}-${n}.MP4`, start, duration, status: 'confirmed', proxyPath: null });
+    const day = 36000;
+    const clips = [
+      cam('A', 1, day, 1200), cam('B', 1, day, 500), cam('B', 2, day + 520, 300), cam('B', 3, day + 900, 300),
+      cam('A', 2, day + 1300, 20), cam('A', 3, day + 1400, 8), cam('B', 4, day + 1402, 10),
+      cam('A', 4, day + 2000, 1500), cam('B', 5, day + 2000, 1500),
+      cam('B', 6, day + 4000, 30),
+      { ...likeSound, deviceId: 'M', path: '/shoot/M/1.WAV', name: '1.WAV', start: day - 60, duration: 4500, status: 'confirmed' },
+    ];
+    const track = (deviceId, hasVideo) => ({ deviceId, name: deviceId, hasVideo });
+    const made = (list) => E.buildMulticam({ result: { ...result, clips: list }, timelines: { ...synced.timelines, projectName: 'DAY', tracks: [track('A', true), track('B', true), track('M', false)] } }, { autoCut: true });
+    const mc = made(clips);
+    check('short recordings are gathered, long takes stay takes', mc.takes.map((t) => t.folder).join('|') === 'Take 1|Take 2|Short clips' && mc.takes[2].fullName === 'DAY - Short clips', mc.takes.map((t) => t.folder).join('|'));
+    const s = mc.takes[2];
+    const placed = s.cameras.flatMap((d) => d.clips).map((p) => p.clip.name).sort().join('|');
+    check('short clips: every one is there once, one after another', placed === 'A-2.MP4|A-3.MP4|B-4.MP4|B-6.MP4' && s.cameras.every((d) => d.clips.every((p, i) => !i || p.startF >= d.clips[i - 1].endF)), placed);
+    const at = (p) => p.clip.start + (p.inF - p.startF) / mc.rate.fps;   // the moment frame 0 would be, by this clip
+    const inStep = s.recorders[0].clips.every((r) => s.cameras.flatMap((d) => d.clips).filter((p) => p.startF < r.endF && p.endF > r.startF).every((p) => Math.abs(at(p) - at(r)) < 1.01 / mc.rate.fps));
+    check('short clips: the recorder runs under each, in sync', s.recorders[0].clips.length === 3 && inStep);
+    check('short clips: nothing is cut across the space between two', s.shots.every((x) => x.clip.startF <= x.startF && x.endF <= x.clip.endF));
+    check('a single stray recording, or takes of one length, stay takes', made(clips.filter((c) => !/^A-[23]|^B-4/.test(c.name))).takes.length === 3 && made([cam('A', 1, day, 20), cam('A', 2, day + 60, 15), cam('B', 1, day, 20)]).takes.length === 2);
+    // two big parts and two dozen little recordings of up to eight minutes
+    const many = [cam('A', 1, day, 2400), cam('B', 1, day, 2400), cam('A', 2, day + 20000, 2100), ...Array.from({ length: 24 }, (_, i) => cam(i % 2 ? 'A' : 'B', 10 + i, day + 3000 + i * 600, 12 + i * 20))];
+    const two = made(many).takes;
+    check('two big parts and many little recordings make two takes', two.map((t) => t.folder).join('|') === 'Take 1|Take 2|Short clips' && two[2].gathered === 24, two.map((t) => t.folder).join('|'));
+    const talk = made([cam('A', 1, day, 7200), cam('A', 2, day + 8000, 900), cam('A', 3, day + 9500, 30), cam('B', 1, day + 9600, 20)]).takes;
+    check('a quarter of an hour is a take, even beside two hours', talk.map((t) => t.folder).join('|') === 'Take 1|Take 2|Short clips', talk.map((t) => t.folder).join('|'));
+
+    const xml = parseXml(exportMulticamXmeml(mc, result, { ...synced.timelines, tracks: [track('A', true), track('B', true), track('M', false)] }));
+    const kid = (n, name) => n.children.find((c) => c.name === name);
+    const full = [...walk(xml)].filter((n) => n.name === 'multiclip' && kid(kid(n, 'angle'), 'clip').children.length);
+    check('Premiere: one multicam clip per take, however often a camera stopped', full.length === 3 && new Set([...walk(xml)].filter((n) => n.name === 'multiclip').map((n) => n.attrs.id)).size === 3, String(full.length));
+    const anglesOf = (m) => m.children.filter((c) => c.name === 'angle').map((x) => kid(kid(kid(kid(x, 'clip'), 'media'), 'video'), 'track').children.map((c) => `${kid(c, 'name').text}@${kid(c, 'mediadelay').text}`).join(','));
+    const want = mc.takes[0].cameras.map((d) => d.clips.map((p) => `${p.clip.name}@${p.startF}`).join(','));
+    check('Premiere: an angle holds all its camera\'s clips, each in its place', anglesOf(full[0]).join('|') === want.join('|') && want[1].split(',').length === 3, anglesOf(full[0]).join('|'));
+    const events = [...walk(parseXml(exportMulticamFcpxml(mc)))].filter((n) => n.name === 'event').map((n) => n.attrs.name).join('|');
+    check('Final Cut: short clips have one event', events === 'DAY - Take 1|DAY - Take 2|DAY - Short clips', events);
   }
   {
     const { chooseShots, findPauses } = require('../src/engine/autocut');

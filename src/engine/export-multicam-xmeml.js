@@ -99,35 +99,26 @@ function exportMulticamXmeml(mc, result, tl, opts = {}) {
     return t.xml(id, `${take.name} - Everything in sync`, take.lengthF);
   }
 
-  /** The multicam clip a shot is cut from: one clip per camera, those nearest to the shot. */
-  function multicamFor(take, made) {
-    const distance = (p, s) => Math.max(0, p.startF - s.endF, s.startF - p.endF);
-    const overlap = (p, s) => Math.min(p.endF, s.endF) - Math.max(p.startF, s.startF);
-    return (s) => {
-      const angles = take.cameras.map((d, i) => (i === s.camera ? s.clip : d.clips.reduce((a, b) => (distance(b, s) < distance(a, s) || (distance(b, s) === distance(a, s) && overlap(b, s) > overlap(a, s)) ? b : a))));
-      const key = angles.map((p) => p.clip.path).join('|');
-      if (!made.has(key)) {
-        const zero = Math.min(...angles.map((p) => p.startF));
-        made.set(key, { id: `multiclip-${nextMulticlip++}`, name: `${take.name} multicam${made.size ? ' ' + (made.size + 1) : ''}`, angles, zero, lengthF: Math.max(...angles.map((p) => p.endF)) - zero, written: false });
-      }
-      return made.get(key);
-    };
-  }
-
+  /**
+   * A shot, cut from the take's one multicam clip: an angle per camera, holding all its clips
+   * in the take. The multicam runs from the start of "Everything in sync", frame for frame.
+   */
   function multicamPiece(take, m, s, shiftF, name) {
-    const angle = (p, i) => {
+    const angle = (d, i) => {
       const id = `${m.id}-angle-${i + 1}`;
       const flags = `<activevideoangle>${bool(i === s.camera)}</activevideoangle><activeaudioangle>FALSE</activeaudioangle>`;
       if (m.written) return `<angle>${flags}<clip id="${id}"/></angle>`;
-      const c = p.clip, n = fileFrames(c);
-      const track = (source) => `<track><clipitem id="${media.newId()}"><masterclipid>${masterId(c)}</masterclipid><name>${esc(c.name)}</name><enabled>TRUE</enabled><duration>${n}</duration>${rateXml(clipRate(c))}` +
-        `<start>0</start><end>${n}</end><in>0</in><out>${n}</out><mediadelay>${p.startF - m.zero}</mediadelay>${fileXml(c)}${source}</clipitem></track>`;
-      const sound = channelsOf(p).map((ch) => track(audioSource(ch))).join('');
-      return `<angle>${flags}<clip id="${id}"><name>${esc(`${take.cameras[i].name} - ${c.name}`)}</name><duration>${m.lengthF}</duration>${rateXml(rate)}` +
-        `<media><video>${track('')}</video>${sound ? `<audio>${sound}</audio>` : ''}</media></clip></angle>`;
+      const track = (clips, source) => `<track>${clips.map((p) => {
+        const c = p.clip, n = fileFrames(c);
+        return `<clipitem id="${media.newId()}"><masterclipid>${masterId(c)}</masterclipid><name>${esc(c.name)}</name><enabled>TRUE</enabled><duration>${n}</duration>${rateXml(clipRate(c))}` +
+          `<start>0</start><end>${n}</end><in>0</in><out>${n}</out><mediadelay>${p.startF}</mediadelay>${fileXml(c)}${source}</clipitem>`;
+      }).join('')}</track>`;
+      const sound = Array.from({ length: d.channels }, (_, ch) => track(d.clips.filter((p) => channelsOf(p).includes(ch + 1)), audioSource(ch + 1))).join('');
+      return `<angle>${flags}<clip id="${id}"><name>${esc(d.name)}</name><duration>${take.lengthF}</duration>${rateXml(rate)}` +
+        `<media><video>${track(d.clips, '')}</video>${sound ? `<audio>${sound}</audio>` : ''}</media></clip></angle>`;
     };
-    const body = `<name>${esc(name)}</name><enabled>TRUE</enabled><duration>${m.lengthF}</duration>${rateXml(rate)}<start>${s.startF - shiftF}</start><end>${s.endF - shiftF}</end>` +
-      `<in>${s.startF - m.zero}</in><out>${s.endF - m.zero}</out><multiclip id="${m.id}"><name>${esc(m.name)}</name><collapsed>FALSE</collapsed><synctype>1</synctype>${m.angles.map(angle).join('')}</multiclip>`;
+    const body = `<name>${esc(name)}</name><enabled>TRUE</enabled><duration>${take.lengthF}</duration>${rateXml(rate)}<start>${s.startF - shiftF}</start><end>${s.endF - shiftF}</end>` +
+      `<in>${s.startF}</in><out>${s.endF}</out><multiclip id="${m.id}"><name>${esc(`${take.name} multicam`)}</name><collapsed>FALSE</collapsed><synctype>1</synctype>${take.cameras.map(angle).join('')}</multiclip>`;
     m.written = true;
     return body;
   }
@@ -137,12 +128,12 @@ function exportMulticamXmeml(mc, result, tl, opts = {}) {
     const shiftF = take.startF;
     const picture = t.track('video', take.cameras.length > 1 && !opts.plainCuts ? 'Multicam' : 'Picture');
     const heard = [...take.recorders, ...take.cameras].map((d) => ({ ...d, clips: d.clips.filter((p) => p.sound.some((s) => s.on)) })).filter((d) => d.clips.length);
-    const multicam = multicamFor(take, new Map());
+    const multicam = { id: `multiclip-${nextMulticlip++}`, written: false };
     const plainSound = opts.plainCuts ? soundTracks(t, heard) : null;
     const stereo = !opts.plainCuts && heard.length
       ? [0, 1].map((i) => t.track('audio', 'Sound from Everything in sync', ` currentExplodedTrackIndex="${i}" totalExplodedTrackCount="2" premiereTrackType="Stereo"`)) : [];
     take.shots.forEach((s, n) => {
-      const body = opts.plainCuts || take.cameras.length < 2 ? filePiece(s.clip, s.startF, s.endF, shiftF, '', true) : multicamPiece(take, multicam(s), s, shiftF, `Cut ${n + 1}`);
+      const body = opts.plainCuts || take.cameras.length < 2 ? filePiece(s.clip, s.startF, s.endF, shiftF, '', true) : multicamPiece(take, multicam, s, shiftF, `Cut ${n + 1}`);
       const members = [{ track: picture, startF: s.startF, endF: s.endF, body }];
       stereo.forEach((track, i) => members.push({ track, startF: s.startF, endF: s.endF, attrs: ' premiereChannelType="stereo"',
         body: `<name>Sound - Cut ${n + 1}</name><enabled>TRUE</enabled><duration>${take.lengthF}</duration>${rateXml(rate)}<start>${s.startF - shiftF}</start><end>${s.endF - shiftF}</end>` +

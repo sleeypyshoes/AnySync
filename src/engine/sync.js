@@ -12,6 +12,9 @@
 //   4. place every clip by the locked offset, fine-tune by audio
 //   5. re-check every clip against longer recordings, so short clips sit exactly
 //      on the long ones
+//
+// Devices that match each other but not the reference are synced as a group of their own,
+// with a reference of their own, so one long stray clip can't keep a whole shoot apart.
 const os = require('os');
 const { loadFeatures, FRAME_RATE } = require('./audio');
 const { correlate } = require('./correlate');
@@ -202,34 +205,43 @@ async function runSync(project, options = {}) {
   t0 = Date.now();
   const usableSeconds = (d) => d.clips.reduce((s, c) => s + (c.usableAudio ? c.duration : 0), 0);
   const ranked = [...devices].sort((a, b) => usableSeconds(b) - usableSeconds(a) || (a.type === 'audio' ? -1 : 1));
-  const reference = ranked[0];
+  let reference = ranked[0];
   const placed = []; // { clip, deviceId }
   const deviceById = new Map(devices.map((d) => [d.id, d]));
   devicesForReport = devices;
   referenceForReport = reference;
   for (const d of devices) {
     d.lockFailed = false;
-    d.locked = false; d.isClockMaster = false; d.offset = null; d.lockMethod = null; d.probes = []; d.lockStage = null; d.lockMs = 0; d.isReference = false;
+    d.locked = false; d.isClockMaster = false; d.offset = null; d.lockMethod = null; d.probes = []; d.lockStage = null; d.lockMs = 0; d.isReference = false; d.groupRef = false; d.syncGroup = 0;
   }
 
   function addPlaced(c) {
     if (c.feats && c.usableAudio && !placed.some((p) => p.clip === c)) placed.push({ clip: c, deviceId: c.deviceId });
   }
 
-  if (reference) {
-    reference.isReference = true; reference.locked = true; reference.offset = 0; reference.lockMethod = 'reference';
-    const list = reference.clips.filter((c) => c.status !== 'slowmo').sort((a, b) => a.deviceTime - b.deviceTime);
+  const isRef = (d) => d.isReference || d.groupRef;
+  /** Everything in this device's group is compared with it: its clips go where its own clock says. */
+  function placeReference(d) {
+    d.locked = true; d.offset = 0; d.lockMethod = 'reference';
+    const list = d.clips.filter((c) => c.status !== 'slowmo').sort((a, b) => a.deviceTime - b.deviceTime);
     let prev = null;
     for (const c of list) {
       c.start = c.deviceTime; c.status = 'confirmed'; c.method = 'reference track'; c.residual = 0;
       // recorders split long takes into back-to-back files: butt those together exactly
-      if (prev && reference.type === 'audio' && Math.abs(c.deviceTime - (prev.deviceTime + prev.duration)) < 3) {
+      if (prev && d.type === 'audio' && Math.abs(c.deviceTime - (prev.deviceTime + prev.duration)) < 3) {
         c.start = prev.start + prev.duration; c.method = 'reference track, joined to previous file';
       }
       prev = c;
       addPlaced(c);
     }
   }
+  /** Takes back placeReference, for a device that nothing turned out to match. */
+  function unplace(d) {
+    d.locked = false; d.offset = null; d.lockMethod = null; d.isReference = false; d.groupRef = false;
+    for (const c of d.clips) if (c.status !== 'slowmo') { c.start = null; c.status = 'pending'; c.method = null; c.residual = null; }
+    for (let i = placed.length - 1; i >= 0; i--) if (placed[i].deviceId === d.id) placed.splice(i, 1);
+  }
+  if (reference) { reference.isReference = true; placeReference(reference); }
 
   // ---------- anchors (clips the user already synced in their editor)
   const clipByKey = new Map();
@@ -257,9 +269,10 @@ async function runSync(project, options = {}) {
   /** Best match of clip segment against already placed audio from other devices. */
   function search(c, segStart, segLen, predicted, window, wide, filter) {
     let best = null;
+    const group = deviceById.get(c.deviceId).syncGroup;
     const segSec = segLen / FRAME_RATE;
     for (const p of placed) {
-      if (p.deviceId === c.deviceId) continue;
+      if (p.deviceId === c.deviceId || deviceById.get(p.deviceId).syncGroup !== group) continue;
       if (filter && !filter(p.clip)) continue;
       const q = p.clip;
       let lagMin = -Infinity, lagMax = Infinity;
@@ -302,6 +315,24 @@ async function runSync(project, options = {}) {
       picks.push(bucket.reduce((a, b) => (b.duration > a.duration ? b : a)));
     }
     return picks;
+  }
+
+  /**
+   * For a clip too short to have a second stretch beside the one that matched: the part of it
+   * that the other recording covers is cut in two, and each half is searched for by itself,
+   * as widely as the whole was. Both have to be strong and land on the same moment.
+   */
+  function halvesAgree(h, window, wide) {
+    const { c, m } = h;
+    const clipStart = c.deviceTime + h.offset;
+    const from = Math.max(0, Math.ceil((m.to.start - clipStart) * FRAME_RATE));
+    const to = Math.min(c.feats.frames, Math.floor((m.to.start + m.to.duration - clipStart) * FRAME_RATE));
+    const len = Math.floor((to - from) / 2);
+    if (len < 5 * FRAME_RATE) return false;
+    return [from, from + len].every((start) => {
+      const half = search(c, start, len, c.deviceTime + start / FRAME_RATE, window, wide);
+      return half && half.strong && half.to === m.to && Math.abs(half.time - (clipStart + start / FRAME_RATE)) <= 0.15;
+    });
   }
 
   function tryLock(d) {
@@ -362,7 +393,7 @@ async function runSync(project, options = {}) {
           // recordings they can be further apart: camera clocks only tick once a second.
           const tolerance = m2 && m2.to === h.m.to ? 0.15 : opt.agreeTolerance;
           if (m2 && m2.strong && Math.abs(m2.time - predicted) <= tolerance) group = [h, h];
-        }
+        } else if (halvesAgree(h, window, wide)) group = [h, h];
       }
       if (group.length >= 2) {
         d.locked = true;
@@ -431,23 +462,53 @@ async function runSync(project, options = {}) {
   // ---------- 4. lock and place, device by device
   const isManual = (d) => manual[d.id] != null && Number.isFinite(manual[d.id]) && d !== reference;
   let pending = ranked.filter((d) => d !== reference && !isManual(d));
-  let moved = true;
-  while (pending.length && moved) {
-    moved = false;
-    for (const d of [...pending]) {
-      await breathe();
-      progress({ stage: 'Finding each device\'s clock offset', detail: d.name, device: d });
-      if (tryLock(d)) {
-        progress({ stage: 'Placing clips', detail: d.name, device: d });
+  /** Locks every pending device that matches what is placed in this group. Returns how many did. */
+  async function lockAll(group) {
+    const before = pending.length;
+    let moved = true;
+    while (pending.length && moved) {
+      moved = false;
+      for (const d of [...pending]) {
         await breathe();
-        placeDevice(d);
-        pending = pending.filter((x) => x !== d);
-        moved = true;
+        d.syncGroup = group;
+        progress({ stage: 'Finding each device\'s clock offset', detail: d.name, device: d });
+        if (tryLock(d)) {
+          progress({ stage: 'Placing clips', detail: d.name, device: d });
+          await breathe();
+          placeDevice(d);
+          pending = pending.filter((x) => x !== d);
+          moved = true;
+        }
       }
     }
+    return before - pending.length;
+  }
+  const alone = [];
+  const refs = reference && (await lockAll(0)) ? [reference] : [];
+  // What is left may still match each other. Each in turn is the reference for the rest.
+  for (let group = 1; pending.length > 1; group++) {
+    const [seed, ...rest] = pending;
+    pending = rest;
+    if (usableSeconds(seed) > 0) {
+      seed.syncGroup = group; seed.groupRef = true;
+      placeReference(seed);
+      if (await lockAll(group)) { refs.push(seed); continue; }
+      unplace(seed);
+    }
+    alone.push(seed);
+  }
+  pending.push(...alone);
+  if (refs.length && refs[0] !== reference) {
+    // nothing matched the longest recording, but others match each other: it is the stray one
+    if (!devices.some(isManual)) { unplace(reference); pending.unshift(reference); }
+    reference.isReference = false; reference.groupRef = reference.locked;
+    if (reference.locked) refs.push(reference);
+    [reference] = refs;
+    reference.isReference = true; reference.groupRef = false;
+    referenceForReport = reference;
   }
   for (const d of pending) {
-    d.lockFailed = true;
+    d.lockFailed = true; d.syncGroup = 0;
     for (const c of d.clips) {
       if (c.status === 'slowmo') continue;
       c.status = 'unsynced'; c.method = 'not placed';
@@ -497,28 +558,41 @@ async function runSync(project, options = {}) {
   }
   // Time of day on the timeline follows the first camera's clock: camera clocks are
   // usually set properly, recorder clocks often are not.
-  const clockMaster = devices.find((d) => d.locked && d.type === 'camera' && d.clips.some((c) => c.status === 'confirmed')) || reference;
-  if (clockMaster) {
-    const basis = clockMaster.clips.filter((c) => c.status === 'confirmed');
-    const shift = basis.length ? median(basis.map((c) => c.start - c.clockStart)) : 0;
-    for (const c of all) if (c.start != null) c.start -= shift;
-    for (const d of devices) if (d.locked) d.offset -= shift;
-    clockMaster.isClockMaster = true;
+  let clockMaster = null;
+  const taken = [];   // where the clips of the groups so far are
+  for (const ref of refs.length ? refs : [reference].filter(Boolean)) {
+    const group = devices.filter((d) => d.locked && d.syncGroup === ref.syncGroup);
+    const master = group.find((d) => d.type === 'camera' && d.clips.some((c) => c.status === 'confirmed')) || ref;
+    const basis = master.clips.filter((c) => c.status === 'confirmed');
+    let shift = basis.length ? median(basis.map((c) => c.start - c.clockStart)) : 0;
+    const clips = group.flatMap((d) => d.clips).filter((c) => c.start != null);
+    if (!clockMaster) { clockMaster = master; clockMaster.isClockMaster = true; }
+    else {
+      const names = group.map((d) => d.name).join(' and ');
+      const clash = clips.some((c) => taken.some((t) => c.start - shift < t.end && c.start - shift + c.duration > t.start));
+      // side by side they would look synced, and they are not
+      if (clash) shift = Math.min(...clips.map((c) => c.start)) - Math.max(...taken.map((t) => t.end)) - 60;
+      if (group.length > 1) warnings.push(`${names} match each other by sound, but not the rest of the shoot. They are synced with each other, and ${clash ? 'put after everything else, because their clocks say the same time as other clips' : 'placed in the day by the clock'}.`);
+    }
+    for (const c of clips) c.start -= shift;
+    for (const d of group) d.offset -= shift;
+    taken.push(...clips.map((c) => ({ start: c.start, end: c.start + c.duration })));
   }
   // Devices the user gave an offset for: "this clock is X behind the timeline".
   for (const d of devices.filter(isManual)) {
+    d.syncGroup = reference.syncGroup;
     d.locked = true; d.offset = manual[d.id]; d.lockMethod = 'offset you entered';
     placeDevice(d);
   }
   const matchedOf = (d) => d.clips.filter((c) => c.status === 'confirmed' && !c.island);
   // a jump seen on another device is measured against the reference, so it may be the reference's own clock that jumped
-  const seenAgainstReference = devices.filter((d) => d.locked && !d.isReference).flatMap((d) => findJumps(d, matchedOf(d)));
+  const seenAgainstReference = devices.filter((d) => d.locked && !isRef(d)).flatMap((d) => findJumps(d, matchedOf(d)));
   for (const d of devices) {
     if (!d.locked) continue;
     for (const c of d.clips) if (c.status !== 'estimated') { c.uncertain = false; c.check = null; } // matched since it was marked
     const conf = matchedOf(d);
-    if (conf.length && !d.isReference) d.offset = median(conf.map((c) => c.start - c.deviceTime));
-    if (d.isReference && d.type === 'camera') {
+    if (conf.length && !isRef(d)) d.offset = median(conf.map((c) => c.start - c.deviceTime));
+    if (isRef(d) && d.type === 'camera') {
       // the reference camera's silent clips go by its clock alone, like any other camera's
       const heardClips = conf.filter((c) => c.usableAudio || c.pinned), silent = conf.filter((c) => !c.usableAudio && !c.pinned);
       if (heardClips.length && silent.length) {
@@ -530,8 +604,8 @@ async function runSync(project, options = {}) {
         }
       }
     }
-    const loose = d.clips.filter((c) => c.status === 'estimated' && !(d.isReference && c.uncertain));
-    const jumps = placeUnmatched(d, loose, d.isReference ? conf.filter((c) => c.status === 'confirmed') : conf, d.offset);
+    const loose = d.clips.filter((c) => c.status === 'estimated' && !(isRef(d) && c.uncertain));
+    const jumps = placeUnmatched(d, loose, isRef(d) ? conf.filter((c) => c.status === 'confirmed') : conf, d.offset);
     if (isManual(d) && !conf.length) for (const c of loose) { c.uncertain = false; c.check = null; } // they said where it goes
     for (const j of jumps) {
       warnings.push(`${d.name}: its clock jumped by ${Math.abs(j.by).toFixed(2)} s between ${j.a.name} and ${j.b.name}, measured against the other tracks. Clips on each side follow their own side.`);
@@ -568,7 +642,7 @@ function buildResult(devices, all, reference, timings, warnings, anchorCount) {
     out.devices.push({
       id: d.id, name: d.name, type: d.type, model: d.model || null,
       isReference: d.isReference, isClockMaster: !!d.isClockMaster, locked: d.locked,
-      timeBase: d.timeBase, tcMode: d.tcMode,
+      timeBase: d.timeBase, tcMode: d.tcMode, syncGroup: d.syncGroup,
       offset: d.locked ? d.offset : null,
       // how far this device's clock / timecode is from the timeline
       clockDifference: basis.length ? median(basis.map((c) => c.start - c.clockStart)) : null,
@@ -588,7 +662,7 @@ function buildResult(devices, all, reference, timings, warnings, anchorCount) {
   }
   const locked = out.devices.filter((d) => d.locked);
   for (const a of locked) for (const b of locked) {
-    if (a.id < b.id || a === b) continue;
+    if (a.id < b.id || a === b || a.syncGroup !== b.syncGroup) continue;
     out.pairOffsets.push({ a: b.id, b: a.id, clock: a.clockDifference - b.clockDifference,
       timecode: a.timecodeDifference != null && b.timecodeDifference != null ? a.timecodeDifference - b.timecodeDifference : null });
   }

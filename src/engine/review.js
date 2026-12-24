@@ -14,6 +14,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { tools } = require('./tools');
+const { lesserVersions } = require('./soundversions');
 const { workRoot, removeQuietly, cleanLeftovers, moveFile, Gate, Meter, stillOutput, stillWatcher } = require('./jobs');
 
 const SIZES = { '720': [1280, 720], '540': [960, 540], '1080': [1920, 1080] };
@@ -229,6 +230,8 @@ function renderReview(timelines, options, onEventRaw = () => {}) {
 
       // sound: every recorder playing here, else the first camera with sound
       let sounds = p.active.filter((it) => recorderIds.has(it.deviceId) && it.clip.hasAudio);
+      const lesser = lesserVersions(sounds.map((it) => it.clip.path));   // the cleaned sound is heard, not the original under it
+      sounds = sounds.filter((it) => !lesser.has(it.clip.path));
       if (!sounds.length) {
         const cam = cams.map((c) => p.active.find((x) => x.deviceId === c.deviceId && x.clip.hasAudio)).find(Boolean);
         if (cam) sounds = [cam];

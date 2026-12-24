@@ -8,6 +8,7 @@ const { Gate } = require('./jobs');
 const { freeBytes } = require('./cloud');
 const { readSync, writeSync } = require('./syncfile');
 const { watchBusy } = require('./busy');
+const { multicamOn } = require('./features');
 
 const EDITORS = ['premiere', 'resolve', 'finalcut'];
 const NEEDS_BYTES = 200e6;   // timelines, reports and project files are small; this is plenty
@@ -18,8 +19,10 @@ const isCard = (dir) => ['DCIM', path.join('PRIVATE', 'M4ROOT'), path.join('PRIV
 /**
  * options:
  *   editors      which to export for (default: all three); [] syncs without exporting
- *   multicam     also write the multicam timelines (default: true)
+ *   multicam     also write the multicam timelines (default: true). Not while that is switched off (features.js):
+ *                then they are left out, and asking for autoCut gets a note and the plain timelines
  *   autoCut      cut them too, changing camera in the pauses (default: false)
+ *   premiereYear the Premiere the person edits with (default: worked out)
  *   again        sync even when the shoot already holds an up-to-date sync
  *   cacheDir, appVersion, studioDir
  *   openShoot    the folder open in AnySync's window, or null
@@ -87,7 +90,8 @@ async function runShoot(folder, options = {}) {
       if (stopping()) return stop('Stopped before the timelines were made. The sync is kept.');
       const on = Object.fromEntries(EDITORS.map((e) => [e, editors.includes(e)]));
       const cameras = new Set(synced.result.clips.filter((c) => c.kind === 'video').map((c) => c.deviceId));
-      const multicam = options.multicam !== false && cameras.size > 1 ? { ...on, autoCut: !!options.autoCut } : null;
+      if (options.autoCut && !multicamOn()) notes.push('Cutting between the cameras is switched off in this version, so the timelines are synced but not cut.');
+      const multicam = multicamOn() && options.multicam !== false && cameras.size > 1 ? { ...on, autoCut: !!options.autoCut } : null;
       if (multicam && multicam.autoCut) {
         // clips taken out on the Timeline tab are not in the cut, so they need no listening to
         multicam.levels = await engine.multicamLevels(engine.applyEdits(synced, { removed }), {
@@ -98,7 +102,7 @@ async function runShoot(folder, options = {}) {
         if (stopping()) return stop('Stopped before the timelines were made. The sync is kept.');
       }
       const out = engine.exportAll(synced, engine.defaultExportDir(root), {
-        premiere: on.premiere || on.resolve, finalcut: on.finalcut, report: true, multicam, projects: { ...on, template: null },
+        premiere: on.premiere || on.resolve, finalcut: on.finalcut, report: true, multicam, projects: { ...on, template: null, premiereYear: options.premiereYear },
       }, null, { removed });
       files = out.files;
       if (out.multicamSkipped) notes.push('No multicam timelines: two cameras were never confirmed rolling at the same time.');

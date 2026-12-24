@@ -13,11 +13,17 @@ your editor opens directly, with every device on its own track.
   before syncing.
 - **Knows a tidy shoot folder.** With `Footage/<camera>` and `Audio/<recorder>`
   inside the shoot, every camera and recorder gets its own track, named after its
-  folder. A `shoot.json` beside them can give the shoot and its devices better names.
-  AnySync's own `SYNCS` and `Review videos` folders are never read as footage.
+  folder. PiPrompter's original and cleaned sound get a track each, and the
+  review video plays the cleaned one. A `shoot.json` beside them can give the shoot and its devices better names.
+  If a Sony clip isn't there but its small preview copy (`C0001S03.MP4`) is, that is synced
+  instead and the report says so. AnySync's own `SYNCS` and `Review videos` folders are never read as footage.
 - **Finds one clock offset per device.** A few probe clips per device are matched
   by sound, searching first near where the clocks say, then within ten minutes,
-  then across the whole day. A device is only locked when separate probes agree.
+  then across the whole day. A device is only locked when separate probes agree,
+  or, when it has one short clip, when both halves of that clip agree.
+- **One stray clip can't spoil a sync.** Devices that match each other but not the longest
+  recording are synced as a group of their own, and the report says so. A recording that
+  matches nothing is listed as unsynced.
 - **Fine-tunes every clip by audio**, then re-checks short clips against the long
   recordings.
 - **Uses what you already synced.** Import a Premiere, Resolve or Final Cut
@@ -74,36 +80,6 @@ Multicam and the PiPrompter. Press **Look** under the name to choose one. The `g
 and use the names in `style.css` instead of typing a colour. Green means OK, orange means
 check this, and purple means chosen or under way. The GorillaGear name and wordmark are not
 covered by the MIT licence: if you fork AnySync, replace them with your own.
-
-## Multicam and auto cut
-
-With two or more cameras, Export also writes multicam timelines in a file of their own. A take is a
-stretch where at least one camera kept rolling, and each take gets a folder of its own (an
-event in Final Cut) named after it, with two timelines:
-
-- **Everything in sync**: the whole take uncut, every camera and every sound on its own track. Camera
-  sound is switched off wherever a recorder was running.
-- **Multicam**: one multicam clip on the main camera, ready to cut. Turn on **Auto cut** and this one is
-  already cut: it changes camera in the pauses between sentences, holds the main camera longest and
-  never picks a camera that wasn't rolling. Nothing that was said is taken out, and the same
-  footage always gives the same cut.
-
-Takes recorded with the PiPrompter keep the name they had there, numbered in shooting order
-(`01 Intro`, `02 Outro`). AnySync finds it in the `session_….json` kept with the sound, or in the name
-of the delivered folder. That file also holds the script, which AnySync never keeps or passes on. If
-only the sound files were copied, the name is gone and the takes are called Take 1, Take 2 and so on,
-like any other shoot. Two takes with one name also get the time they started.
-
-| Editor | File | How the sound works |
-| --- | --- | --- |
-| Premiere Pro | `<shoot> multicam.xml` | Each cut's sound comes from inside Everything in sync, so it follows when you stretch a cut, and a sound you turn off there is off in every cut |
-| Final Cut Pro | `<shoot> multicam.fcpxml` | Every recorder is an angle of the multicam clip, so picture and sound are one clip |
-| DaVinci Resolve | `<shoot> multicam for Resolve.fcpxml` | As Final Cut |
-| DaVinci Resolve | `<shoot> cuts for Resolve.xml` | The same cuts made of the camera and sound files, in case the multicam clips don't come in well |
-
-In a shared shoot folder these are called `<shoot> synced multicam.xml` and so on, like the other timelines.
-
-Only clips confirmed by audio are used. Estimated clips are in the Full day timeline.
 
 ## Shoots and clean-up
 
@@ -177,11 +153,16 @@ It writes one line of JSON at a time, `{"step":"sync","progress":0.4}`, and ends
 pauses. `--editors premiere,resolve,finalcut` picks the editors, `--editors none` only
 syncs, and `--again` syncs afresh even when the shoot already holds an up-to-date sync.
 
-With two or more cameras it writes the multicam timelines as well, as the window does.
-`--auto-cut` also cuts them, changing camera in the pauses, and `--no-multicam` leaves them out.
+`--auto-cut` and `--no-multicam` are accepted but change nothing in this version: the timelines are
+synced, not cut. An option it doesn't know is ignored.
+
+A machine with no Premiere, like a Raspberry Pi, can't tell which one the project is for.
+`--premiere-year 2027` says so, or `"editors": { "premiere": 2027 }` in the suite's shared
+`settings.json`. Otherwise it makes a 2026 project, which newer versions offer to update.
 
 `npm run dist:pi` packs this for a Raspberry Pi 4 or 5 with the 64-bit system. It uses
-the Pi's own Node (18.15 or newer), ffmpeg and ffprobe. It hasn't been tried on a real Pi yet.
+the Pi's own Node (18.15 or newer), ffmpeg and ffprobe. It is an early version: it has synced a short
+shoot on a Pi 4B, but not yet a full day of footage.
 
 ## Window options
 
@@ -225,7 +206,7 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | `src/engine/anchors.js` | Read a timeline the user already synced |
 | `src/engine/timeline.js` | Build the four sequences |
 | `src/engine/export-xmeml.js`, `export-fcpxml.js` | Write the editor files |
-| `src/engine/multicam.js`, `autocut.js`, `levels.js` | Multicam takes, and choosing the cuts from the pauses |
+| `src/engine/multicam.js`, `autocut.js`, `levels.js` | Multicam takes, and choosing the cuts from the pauses. Switched off in `features.js` |
 | `src/engine/takenames.js` | What each take was called on the PiPrompter |
 | `src/engine/export-multicam-xmeml.js`, `export-multicam-fcpxml.js` | Write the multicam timelines |
 | `src/engine/report.js` | The sync report |

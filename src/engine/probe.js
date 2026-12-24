@@ -58,7 +58,7 @@ function tag(obj, ...names) {
 /** Sony cameras write a C0001M01.XML next to C0001.MP4 with the reliable details. */
 function readSonySidecar(file) {
   const dir = path.dirname(file);
-  const stem = path.basename(file, path.extname(file));
+  const stem = path.basename(file, path.extname(file)).replace(/S03$/i, '');   // a preview copy goes by its clip's
   for (const cand of [stem + 'M01.XML', stem + 'M01.xml', stem + '.XML', stem + '.xml']) {
     const p = path.join(dir, cand);
     if (!fs.existsSync(p)) continue;

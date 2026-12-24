@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const call = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
 
 contextBridge.exposeInMainWorld('anysync', {
+  multicamOn: process.env.ANYSYNC_MULTICAM === '1',   // as engine/features.js, which can't be loaded here
   pickFolder: call('pick-folder'),
   startFolder: call('start-folder'),
   findShoot: call('find-shoot'),
