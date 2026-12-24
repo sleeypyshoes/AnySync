@@ -75,4 +75,20 @@ function deviceFor(root, file, shoot) {
   return { key: used.join('/'), name: used[used.length - 1], listed: false };
 }
 
-module.exports = { readShoot, deviceFor };
+/** Is this a shared shoot folder, with a shoot.json? */
+const isShoot = (root) => { try { return fs.statSync(path.join(root, 'shoot.json')).isFile(); } catch (_) { return false; } };
+
+// the shared folders, and the other names people's own templates give them
+const SHARED = { xml: ['xml', 'edit', 'timelines'], misc: ['misc', 'other', 'data'] };
+/** The shared folder of that kind that is already in the shoot, or null. */
+function folderIn(root, kind) {
+  let names = [];
+  try { names = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch (_) { return null; }
+  for (const want of SHARED[kind]) {
+    const hit = names.find((n) => n.toLowerCase() === want);
+    if (hit) return path.join(root, hit);
+  }
+  return null;
+}
+
+module.exports = { readShoot, deviceFor, isShoot, folderIn };

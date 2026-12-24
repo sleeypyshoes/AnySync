@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('anysync', {
   pickXml: call('pick-xml'),
   pickOutDir: call('pick-outdir'),
   scan: call('scan'),
+  openSavedSync: call('open-saved-sync'),
   probePaths: call('probe-paths'),
   readAnchors: call('read-anchors'),
   sync: call('sync'),

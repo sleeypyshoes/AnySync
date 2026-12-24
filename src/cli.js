@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+'use strict';
+// AnySync with no window:   --sync <shoot folder> [--editors premiere,resolve,finalcut] [--again]
+//
+// Writes one line of JSON at a time to standard output:
+//   {"step":"sync","progress":0.4}                     and "paused":"multicam" while that app is recording
+//   {"result":"ready","notes":[]}                      the last line: ready, check or stopped
+// Leaves with 0 for ready and check, 1 for stopped, 2 for a command it doesn't understand.
+//
+// Runs on plain Node, so a Raspberry Pi needs no Electron. The installed app takes the same
+// options (src/main/main.js).
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const USAGE = 'Use: --sync <shoot folder> [--editors premiere,resolve,finalcut|none] [--again]';
+
+/** { folder, editors, again }, or null when --sync isn't among the arguments. Throws on a mistake. */
+function readArgs(argv) {
+  const at = argv.indexOf('--sync');
+  if (at < 0) return null;
+  const folder = argv[at + 1];
+  if (!folder || folder.startsWith('--')) throw new Error(`Which folder? ${USAGE}`);
+  const out = { folder, editors: undefined, again: argv.includes('--again') };
+  const ed = argv.indexOf('--editors');
+  if (ed >= 0) {
+    const { EDITORS } = require('./engine/shootjob');
+    out.editors = argv[ed + 1] === 'none' ? [] : String(argv[ed + 1] || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (argv[ed + 1] !== 'none' && (!out.editors.length || out.editors.some((e) => !EDITORS.includes(e)))) throw new Error(`The editors are ${EDITORS.join(', ')} or none. ${USAGE}`);
+  }
+  return out;
+}
+
+/** The folder open in AnySync's window on this machine, or null. */
+function openShoot(dataDir) {
+  try {
+    const { pid, root } = JSON.parse(fs.readFileSync(path.join(dataDir, 'open-shoot.json'), 'utf8'));
+    process.kill(pid, 0);   // throws when that AnySync is gone
+    return root;
+  } catch (e) { return null; }
+}
+
+/** Runs the job and returns the exit code. */
+async function main(argv, { dataDir, cacheDir } = {}) {
+  const say = (o) => fs.writeSync(1, JSON.stringify(o) + '\n');
+  let args;
+  try { args = readArgs(argv); if (!args) throw new Error(USAGE); }
+  catch (e) { say({ result: 'stopped', notes: [e.message] }); return 2; }
+  // the machine's other work comes first; ffmpeg inherits this
+  try { os.setPriority(os.constants.priority.PRIORITY_LOW); } catch (_) { /* only slower for others */ }
+  const stopper = new AbortController();
+  for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => stopper.abort());
+  let last = '';
+  const { runShoot } = require('./engine/shootjob');
+  const r = await runShoot(args.folder, {
+    ...args, cacheDir, signal: stopper.signal, appVersion: require('../package.json').version,
+    openShoot: dataDir ? openShoot(dataDir) : null,
+    onStep: ({ step, progress, paused }) => {
+      const line = { step, progress: Math.round(progress * 100) / 100, ...(paused ? { paused } : {}) };
+      const text = JSON.stringify(line);
+      if (text !== last) { last = text; say(line); }
+    },
+  });
+  say({ result: r.result, notes: r.notes });
+  return r.result === 'stopped' ? 1 : 0;
+}
+
+module.exports = { main, readArgs };
+
+if (require.main === module) {
+  const cache = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache');
+  main(process.argv.slice(2), { cacheDir: path.join(cache, 'anysync', 'fingerprints') }).then((code) => process.exit(code));
+}

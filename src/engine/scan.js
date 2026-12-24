@@ -54,7 +54,7 @@ async function probePaths(paths, onProgress) {
     done++;
     if (onProgress) onProgress(done, unique.length, path.basename(f));
     if (!clip) { skipped.push({ path: f, reason: 'unreadable or empty' }); return null; }
-    if (clip.duration < MIN_SECONDS) { skipped.push({ path: f, reason: `only ${clip.duration.toFixed(1)} s long` }); return null; }
+    if (clip.duration < MIN_SECONDS) { skipped.push({ path: f, short: true, reason: `only ${clip.duration.toFixed(1)} s long` }); return null; }
     return clip;
   })).filter(Boolean);
   return { clips, skipped };
@@ -98,11 +98,13 @@ function groupIntoDevices(clips, root, shoot = null) {
   return devices;
 }
 
+const sizeOf = (f) => { try { return fs.statSync(f).size; } catch (_) { return 0; } };
+
 async function scanFolder(root, onProgress) {
   const { clips, skipped } = await probePaths([root], onProgress);
   const shoot = readShoot(root);
   return {
-    root, name: shoot.name, note: shoot.note, devices: groupIntoDevices(clips, root, shoot),
+    root, files: [...clips, ...skipped].map((c) => ({ path: c.path, size: sizeOf(c.path) })), name: shoot.name, note: shoot.note, devices: groupIntoDevices(clips, root, shoot),
     skipped: skipped.map((s) => ({ ...s, track: deviceFor(root, s.path, shoot).name })),
   };
 }

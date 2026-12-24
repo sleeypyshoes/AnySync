@@ -43,6 +43,11 @@ Pro, each with Footage / Audio / Sequences folders and four sequences:
 Plus a sync report as `.csv` and `.txt`. The files are named after the shoot and saved
 in a `SYNCS` folder beside the rushes.
 
+A shared shoot folder (one with a `shoot.json`) is filled in instead: timelines go in
+its `XML` folder as `<shoot> synced`, and AnySync's own files in `Misc/AnySync`. The
+sync is kept there too, as `sync.json` with relative paths, so scanning the folder on
+another computer carries on from it without syncing again.
+
 In Export, pick the editors you cut in (Premiere Pro, DaVinci Resolve, Final Cut Pro)
 and press Export. Each brings its timeline and a project folder named after the shoot:
 a Premiere Pro project (made from a blank Premiere 2025 project; choose your own template
@@ -127,6 +132,20 @@ npm start
 
 Needs Node 20 or later. ffmpeg and ffprobe come with the install.
 
+## Sync with no window
+
+```
+node src/cli.js --sync <shoot folder>        from source, or on a Raspberry Pi
+AnySync.exe --sync <shoot folder>            the installed app
+```
+
+Syncs and exports the folder without a question, for another program to start and read.
+It writes one line of JSON at a time, `{"step":"sync","progress":0.4}`, and ends with
+`{"result":"ready","notes":[]}`: `ready`, `check` (finished, with things to look at) or
+`stopped`. While another GORILLAGEAR Studio app on the machine says it is recording, it
+pauses. `--editors premiere,resolve,finalcut` picks the editors, `--editors none` only
+syncs, and `--again` syncs afresh even when the shoot already holds an up-to-date sync.
+
 ## Tests
 
 ```
@@ -149,6 +168,9 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | --- | --- |
 | `src/engine/probe.js`, `scan.js` | Read metadata, group files into devices |
 | `src/engine/shootfolder.js` | Which folder is which camera or recorder, and `shoot.json` |
+| `src/engine/syncfile.js` | The sync kept in a shared shoot folder |
+| `src/cli.js`, `src/engine/shootjob.js` | Sync and export with no window |
+| `src/engine/busy.js` | Wait while another studio app is recording |
 | `src/engine/audio.js` | Turn audio into compact fingerprints (cached on disk) |
 | `src/engine/correlate.js` | Find where one fingerprint fits inside another |
 | `src/engine/sync.js` | Reference choice, probes, device offsets, fine-tune, refine |

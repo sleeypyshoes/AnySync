@@ -1,5 +1,12 @@
 'use strict';
 const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+// --sync <folder>: sync and export with no window, then leave (src/cli.js)
+if (app.isPackaged && process.argv.includes('--sync')) {
+  const dataDir = app.getPath('userData');
+  if (app.dock) app.dock.hide();
+  require('../cli').main(process.argv.slice(1), { dataDir, cacheDir: require('path').join(dataDir, 'fingerprints') }).then((code) => app.exit(code));
+  return;
+}
 const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
@@ -80,7 +87,36 @@ ipcMain.handle('pick-outdir', async (_e, suggested) => {
   return r.canceled ? null : r.filePaths[0];
 });
 
-ipcMain.handle('scan', (_e, root) => engine.scanFolder(root, (done, total, name) => send('progress', { stage: 'Reading files', detail: name, fraction: total ? done / total : 0 })));
+// A shared shoot folder keeps its own copy of the sync, so another machine can carry on from it
+let lastScan = null;   // { root, files } of the folder scanned last
+ipcMain.handle('scan', async (_e, root) => {
+  const scan = await engine.scanFolder(root, (done, total, name) => send('progress', { stage: 'Reading files', detail: name, fraction: total ? done / total : 0 }));
+  lastScan = { root, files: scan.files };
+  return { ...scan, savedSync: !!engine.readSync(root, scan.files) };
+});
+/** Opens the sync kept in the shoot folder that was just scanned. */
+ipcMain.handle('open-saved-sync', (_e, root) => {
+  const saved = lastScan && lastScan.root === root ? engine.readSync(root, lastScan.files) : null;
+  if (!saved) return null;
+  lastSynced = saved.synced;
+  edits = { removed: saved.removed };
+  const { result } = lastSynced;
+  const devices = result.devices.map((d) => ({ id: d.id, name: d.name, type: d.type, clips: result.clips.filter((c) => c.deviceId === d.id) }));
+  return { devices, name: lastSynced.timelines.projectName, machine: saved.machine, at: saved.at, synced: summary() };
+});
+function saveToShoot() {
+  const root = project.ui && project.ui.root;
+  if (!root || !lastSynced) return;
+  try { engine.writeSync(root, lastSynced, { removed: edits.removed, files: lastScan && lastScan.root === root ? lastScan.files : null, appVersion: app.getVersion() }); }
+  catch (e) { logProblem('saving the sync in the shoot folder', e); }
+}
+/** Says which shoot this window has open, so a sync with no window leaves it alone. */
+let toldOpen = null;
+function tellOpen(root) {
+  if (root === toldOpen) return;
+  toldOpen = root;
+  try { fs.writeFileSync(path.join(app.getPath('userData'), 'open-shoot.json'), JSON.stringify({ pid: process.pid, root })); } catch (_) { /* only a courtesy */ }
+}
 
 ipcMain.handle('probe-paths', async (_e, paths) => {
   const { clips, skipped } = await engine.probePaths(paths, (done, total, name) => send('progress', { stage: 'Reading files', detail: name, fraction: total ? done / total : 0 }));
@@ -132,17 +168,19 @@ function saveNow() {
 app.on('before-quit', () => { if (saveTimer) saveNow(); });
 
 ipcMain.handle('projects-list', () => engine.projects.listProjects(projectsDir()));
-ipcMain.handle('project-save', (_e, ui, stale) => { project.ui = ui; project.stale = !!stale; saveSoon(); return project.id; });
+ipcMain.handle('project-save', (_e, ui, stale) => { project.ui = ui; tellOpen(ui.root || null); project.stale = !!stale; saveSoon(); return project.id; });
 ipcMain.handle('project-new', (_e, folderId) => {
   if (saveTimer) saveNow();
   lastSynced = null; edits = { removed: [] };
   project = { id: null, createdAt: null, ui: null, stale: false, folder: folderId || null };
+  tellOpen(null);
   return true;
 });
 ipcMain.handle('project-open', (_e, id) => {
   if (saveTimer) saveNow();
   const p = engine.projects.loadProject(projectsDir(), id);
   project = { id: p.id, createdAt: p.createdAt, ui: p.ui, stale: !!p.stale, folder: p.folder || null };
+  tellOpen((p.ui && p.ui.root) || null);
   edits = { removed: (p.edits && p.edits.removed) || [] };
   lastSynced = null;
   if (p.synced && p.synced.result) {
@@ -178,6 +216,7 @@ ipcMain.handle('project-move', (_e, id, folderId) => {
 ipcMain.handle('edits-set', (_e, removed) => {
   edits = { removed: Array.isArray(removed) ? removed.map(String) : [] };
   saveSoon();
+  saveToShoot();
   return summary();
 });
 
@@ -194,6 +233,7 @@ ipcMain.handle('sync', (_e, input) => new Promise((resolve, reject) => {
       edits = { removed: edits.removed.filter((p) => still.has(p)) };
       project.stale = false;
       saveSoon();
+      saveToShoot();
       resolve(summary());
     } else if (m.type === 'error') reject(new Error(m.message));
   });

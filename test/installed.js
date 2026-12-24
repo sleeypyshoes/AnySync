@@ -4,6 +4,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { _electron } = require('playwright-core');
 
 const shoot = path.join(__dirname, 'fixtures', 'shoot');
@@ -44,4 +45,16 @@ const programs = path.join(process.env.LOCALAPPDATA, 'Programs');
   assert.match(status, /14 confirmed · 1 estimated · 1 slow motion · 1 unsynced/);
   assert.deepEqual(errors, []);
   await app.close();
+
+  // the same app with no window, as another app starts it
+  const shared = path.join(out, 'shared shoot');
+  fs.rmSync(shared, { recursive: true, force: true });
+  for (const [from, to] of [['CAM1_A7IV', 'Footage/Wide'], ['CAM2_FX30', 'Footage/Close'], ['MIC1', 'Audio/Lav']]) fs.cpSync(path.join(shoot, from), path.join(shared, to), { recursive: true, preserveTimestamps: true });
+  fs.writeFileSync(path.join(shared, 'shoot.json'), JSON.stringify({ format: 'shoot', version: 1, name: 'Shared' }));
+  const run = spawnSync(exe, ['--sync', shared], { env, encoding: 'utf8', timeout: 180000 });
+  const last = JSON.parse(run.stdout.trim().split('\n').pop());
+  console.log('no window:', run.status, last);
+  assert.equal(run.status, 0);
+  assert.match(last.result, /^(ready|check)$/);
+  for (const f of ['XML/Shared synced.xml', 'Misc/AnySync/sync.json']) assert.ok(fs.existsSync(path.join(shared, f)), `${f} was not made`);
 })().catch((e) => { console.error(e); process.exit(1); });

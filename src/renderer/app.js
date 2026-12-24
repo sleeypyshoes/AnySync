@@ -204,13 +204,27 @@ async function scanFolder() {
   noteSkipped(res.skipped);
   addDevices(res.devices);
   if (!state.name || state.nameAuto) { state.name = res.name || root.replace(/[\\/]+$/, '').split(/[\\/]/).pop(); state.nameAuto = true; $('#projectName').value = state.name; }
+  const kept = await openSavedSync(res);
   render();
   if (proxySettings.auto) startProxies();
-  if (!res.devices.length) toast('No video or audio files were found in that folder.');
+  if (kept) toast(kept, true);
+  else if (!res.devices.length) toast('No video or audio files were found in that folder.');
   else if (res.note) toast(res.note, true);
   else if (res.skipped.length) toast(`${res.skipped.length} file${res.skipped.length > 1 ? 's were' : ' was'} skipped (too short, empty or unreadable).`, true);
 }
 
+/** Carries on from the sync kept in a shared shoot folder. Returns what to tell the person, or null when there is none. */
+async function openSavedSync(res) {
+  const saved = res.savedSync ? await guard(() => api.openSavedSync(res.root)) : null;
+  if (!saved) return null;
+  state.devices = [];
+  addDevices(saved.devices);
+  state.synced = saved.synced; state.stale = false;
+  state.name = saved.name; state.nameAuto = true; $('#projectName').value = saved.name;
+  if (window.TL) window.TL.built = null;
+  showTab('timeline');
+  return `Already synced${saved.machine ? ` on ${saved.machine}` : ''}, ${whenText(saved.at)}. Press Sync again if you want it done afresh.`;
+}
 /** Remembers files that could not be used, for the report. */
 function noteSkipped(list) {
   const known = new Set(state.skipped.map((s) => s.path));
@@ -232,7 +246,7 @@ function splitDrop(dt) {
 async function addDropped({ dirs, files }, type) {
   if (!dirs.length && !files.length) return;
   const fresh = !clipCount();
-  let added = 0, skipped = 0, note = null;
+  let added = 0, skipped = 0, note = null, kept = null;
   for (const dir of dirs) {
     busy('Reading files', dir, 0);
     const res = await guard(() => api.scan(dir));
@@ -243,6 +257,7 @@ async function addDropped({ dirs, files }, type) {
     added += res.devices.length; skipped += res.skipped.length;
     if (!state.root) state.root = dir;
     if (fresh && (!state.name || state.nameAuto)) { state.name = res.name || dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop(); state.nameAuto = true; $('#projectName').value = state.name; }
+    if (fresh && dirs.length === 1 && !files.length) kept = await openSavedSync(res);
   }
   if (files.length) {
     busy('Reading files', '', 0);
@@ -250,6 +265,7 @@ async function addDropped({ dirs, files }, type) {
     if (res) { noteSkipped(res.skipped); addDevices(res.devices, type || undefined); added += res.devices.length; skipped += res.skipped.length; }
   }
   idle();
+  if (kept) { render(); toast(kept, true); if (proxySettings.auto) startProxies(); return; }
   if (!added) { toast('No video or audio files were found in what you dropped.'); return; }
   changed();
   if (note) toast(note, true);
