@@ -269,6 +269,7 @@ function check(name, ok, detail) {
       check(`${label}: angles and cuts run on without holes`, rows.every((r) => { let at = 0; return r.children.every((c) => { const ok = Math.abs(time(c.attrs.offset) - at) < 1e-6; at += time(c.attrs.duration); return ok; }); }));
     }
     const oneCam = E.exportAll(E.applyEdits(synced, { removed: result.clips.filter((c) => c.deviceName === 'CAM2_FX30').map((c) => c.path) }), path.join(mdir, 'one'), { multicam: { premiere: true } });
+    check('the export says how many takes there are', o.multicamTakes.takes === 7 && o.multicamTakes.short === 0, JSON.stringify(o.multicamTakes));
     check('one camera: no multicam file, and it says so', oneCam.multicamSkipped && oneCam.files.length === 0);
     // a shared shoot folder: beside the other timelines, named so another app's are never replaced
     const shared = path.join(mdir, 'shared');
@@ -306,6 +307,12 @@ function check(name, ok, detail) {
     check('short clips: the recorder runs under each, in sync', s.recorders[0].clips.length === 3 && inStep);
     check('short clips: nothing is cut across the space between two', s.shots.every((x) => x.clip.startF <= x.startF && x.endF <= x.clip.endF));
     check('a single stray recording, or takes of one length, stay takes', made(clips.filter((c) => !/^A-[23]|^B-4/.test(c.name))).takes.length === 3 && made([cam('A', 1, day, 20), cam('A', 2, day + 60, 15), cam('B', 1, day, 20)]).takes.length === 2);
+    // two big parts and two dozen little recordings of up to eight minutes
+    const many = [cam('A', 1, day, 2400), cam('B', 1, day, 2400), cam('A', 2, day + 20000, 2100), ...Array.from({ length: 24 }, (_, i) => cam(i % 2 ? 'A' : 'B', 10 + i, day + 3000 + i * 600, 12 + i * 20))];
+    const two = made(many).takes;
+    check('two big parts and many little recordings make two takes', two.map((t) => t.folder).join('|') === 'Take 1|Take 2|Short clips' && two[2].gathered === 24, two.map((t) => t.folder).join('|'));
+    const talk = made([cam('A', 1, day, 7200), cam('A', 2, day + 8000, 900), cam('A', 3, day + 9500, 30), cam('B', 1, day + 9600, 20)]).takes;
+    check('a quarter of an hour is a take, even beside two hours', talk.map((t) => t.folder).join('|') === 'Take 1|Take 2|Short clips', talk.map((t) => t.folder).join('|'));
 
     const xml = parseXml(exportMulticamXmeml(mc, result, { ...synced.timelines, tracks: [track('A', true), track('B', true), track('M', false)] }));
     const kid = (n, name) => n.children.find((c) => c.name === name);

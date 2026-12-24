@@ -13,18 +13,22 @@ const isEditorFolder = (name, dir) => /\.fcpbundle$/i.test(name)
   || (/^Premiere$/i.test(name) && holds(dir, /\.prproj$/i)) || (/^DaVinci Resolve$/i.test(name) && holds(dir, /^HOW TO OPEN IN RESOLVE\.txt$/i));
 const holds = (dir, file) => { try { return fs.readdirSync(dir).some((n) => file.test(n)); } catch (_) { return false; } };
 const PROXY_FILE = /(_proxy|_prx|\.lrv$|S03\.MP4$)/i;
+// Sony cameras make a small preview copy of every clip: C0001S03.MP4 beside C0001.MP4, or in SUB beside CLIP
+const PREVIEW_FILE = /S03\.MP4$/i;
 const MIN_SECONDS = 2.5; // shorter than this is a mic test or a mis-press
 
-function walk(dir, out, depth = 0) {
+function walk(dir, out, previews, depth = 0) {
   if (depth > 8) return;
   let entries;
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
   for (const e of entries) {
     const full = path.join(dir, e.name);
     if (e.isDirectory()) {
-      if (!SKIP_DIRS.test(e.name) && !MADE_BY_ANYSYNC.test(e.name) && !isEditorFolder(e.name, full)) walk(full, out, depth + 1);
+      if (!SKIP_DIRS.test(e.name) && !MADE_BY_ANYSYNC.test(e.name) && !isEditorFolder(e.name, full)) walk(full, out, previews, depth + 1);
     } else if (e.isFile() && !e.name.startsWith('._') && kindOf(e.name) && !PROXY_FILE.test(e.name)) {
       out.push(full);
+    } else if (e.isFile() && !e.name.startsWith('._') && PREVIEW_FILE.test(e.name)) {
+      previews.push(full);
     }
   }
 }
@@ -42,26 +46,44 @@ async function mapLimit(items, limit, fn) {
   return results;
 }
 
+const stemOf = (f) => path.basename(f, path.extname(f)).toLowerCase();
+/**
+ * Is this the full clip of that preview copy? It has to be in the same folder or on the same
+ * card: two cameras started together can both have a C0001, of the same length.
+ */
+function isClipOf(preview, full) {
+  const dir = path.dirname(preview);
+  const home = /^SUB$/i.test(path.basename(dir)) ? path.dirname(dir) : dir;
+  return `${stemOf(full.path)}s03` === stemOf(preview) && (path.dirname(full.path) + path.sep).startsWith(home + path.sep);
+}
+
 /** Probes a list of files or folders and returns clip records plus what was skipped. */
 async function probePaths(paths, onProgress) {
-  const files = [];
+  const files = [], previews = [];
   for (const p of paths) {
     let st;
     try { st = fs.statSync(p); } catch (_) { continue; }
-    if (st.isDirectory()) walk(p, files);
+    if (st.isDirectory()) walk(p, files, previews);
     else if (kindOf(p)) files.push(p);
   }
   const unique = [...new Set(files)].sort();
   let done = 0;
   const skipped = [];
-  const clips = (await mapLimit(unique, 6, async (f) => {
+  let total = unique.length;
+  const probeAll = async (list) => (await mapLimit(list, 6, async (f) => {
     const clip = await probeFile(f);
     done++;
-    if (onProgress) onProgress(done, unique.length, path.basename(f));
+    if (onProgress) onProgress(done, total, path.basename(f));
     if (!clip) { skipped.push({ path: f, reason: 'unreadable or empty' }); return null; }
     if (clip.duration < MIN_SECONDS) { skipped.push({ path: f, short: true, reason: `only ${clip.duration.toFixed(1)} s long` }); return null; }
     return clip;
   })).filter(Boolean);
+  const clips = await probeAll(unique);
+  // A preview copy is only used when the clip it is of isn't here, or can't be read. Without
+  // it that camera would be missing, and nothing would say so.
+  const alone = previews.filter((f) => !unique.includes(f) && !clips.some((c) => isClipOf(f, c)) && !skipped.some((s) => s.short && isClipOf(f, s)));
+  total += alone.length;
+  for (const c of await probeAll(alone)) clips.push({ ...c, preview: true });
   return { clips, skipped };
 }
 

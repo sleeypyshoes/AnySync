@@ -50,10 +50,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-  # The Raspberry Pi version. Off until it has synced a real shoot on a real Pi: then set the
-  # repository variable RELEASE_PI to true (Settings, Secrets and variables, Actions, Variables).
+  # the Raspberry Pi version, which has no window
   release-pi:
-    if: vars.RELEASE_PI == 'true'
     needs: create-release
     runs-on: ubuntu-latest
     steps:

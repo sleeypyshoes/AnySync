@@ -12,7 +12,9 @@ const { lesserVersions } = require('./soundversions');
 
 const SPARE_SECONDS = 10;   // recorder sound kept either side of a take, so a cut can be stretched
 const SHORT_CLIPS = 'Short clips';
-const SHORT_PART = 0.1, SHORT_SECONDS = 300;   // short: under a tenth of the longest take, and under five minutes
+// Short: under a quarter of the longest take, and under ten minutes. In a shoot with no take
+// of five minutes everything is short, so there only the scraps are gathered: under a tenth.
+const shortUnder = (longest) => Math.min(600, longest * (longest >= 300 ? 0.25 : 0.1));
 const SHORT_GAP_SECONDS = 1;                   // left between two short clips on their timeline
 
 /**
@@ -24,6 +26,7 @@ const SHORT_GAP_SECONDS = 1;                   // left between two short clips o
  *
  * Returns { projectName, rate, width, height, autoCut, takes: [{
  *   name, folder, fullName, startTod,            "Intro", "01 Intro", and that with the shoot's name in front
+ *   gathered,                                    how many recordings are in "Short clips"; not set for a take
  *   startF, endF, lengthF,                       the take inside its "Everything in sync" timeline
  *   cameras: [{ deviceId, name, channels, clips }],
  *   recorders: [{ deviceId, name, channels, clips }],
@@ -49,12 +52,12 @@ function buildMulticam(synced, options = {}) {
   const lengthOf = (st) => st.end - st.start;
   const longest = Math.max(0, ...stretches.map(lengthOf));
   // a recording with a name of its own is a take, however short
-  const short = stretches.filter((st, i) => !called[i] && lengthOf(st) < Math.min(SHORT_SECONDS, longest * SHORT_PART));
+  const short = stretches.filter((st, i) => !called[i] && lengthOf(st) < shortUnder(longest));
   const gathered = short.length > 1 ? short : [];
   const own = stretches.map((st, i) => ({ st, name: called[i] })).filter(({ st }) => !gathered.includes(st));
   const names = nameTakes(own.map((t) => t.st), own.map((t) => t.name), tl.projectName);
   const groups = own.map((t, i) => ({ ...names[i], parts: [t.st], spare: SPARE_SECONDS }));
-  if (gathered.length) groups.push({ name: SHORT_CLIPS, folder: SHORT_CLIPS, fullName: `${tl.projectName} - ${SHORT_CLIPS}`, parts: gathered, spare: 0 });
+  if (gathered.length) groups.push({ name: SHORT_CLIPS, folder: SHORT_CLIPS, fullName: `${tl.projectName} - ${SHORT_CLIPS}`, gathered: gathered.length, parts: gathered, spare: 0 });
 
   /** One stretch laid out in frames from baseF on, with up to spare seconds of recorder sound either side. */
   function layOut(st, baseF, spare) {

@@ -28,6 +28,10 @@ const { finalCutTakes } = require('./fcpx-proxy');
 async function sync(project, options) {
   const result = await runSync(project, options);
   // files the scan could not use, so the report can say they are missing
+  for (const d of project.devices) {
+    const small = d.clips.filter((c) => c.preview);
+    if (small.length) result.warnings.push(`${d.name}: only the camera's small preview cop${small.length > 1 ? 'ies are' : 'y is'} here for ${small.map((c) => c.name.replace(/S03(\.\w+)$/i, '$1')).join(', ')}, so ${small.length > 1 ? 'those were' : 'that was'} used. Copy in the full clip${small.length > 1 ? 's' : ''} and sync again before you edit.`);
+  }
   result.skipped = (project.skipped || []).map((s) => ({ track: s.track || '', name: path.basename(s.path), reason: s.reason }));
   const timelines = buildTimelines(result, project.name || 'Untitled shoot');
   const report = buildReport(result, timelines.rate.fps);
@@ -119,11 +123,12 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   }
   // multicam timelines, in files of their own so the everyday ones stay as they are
   const multicam = formats.multicam || {};
-  let multicamSkipped = false;
+  let multicamSkipped = false, multicamTakes = null;
   if (multicam.premiere || multicam.resolve || multicam.finalcut) {
     for (const v of variants) {
       const mc = buildMulticam(v, multicam);
       if (!isMulticam(mc)) { multicamSkipped = true; continue; }
+      if (!multicamTakes) multicamTakes = { takes: mc.takes.filter((t) => !t.gathered).length, short: Math.max(0, ...mc.takes.map((t) => t.gathered || 0)) };
       const file = (label) => path.join(tlDir, `${safeName(v.timelines.projectName)}${shared ? ' synced' : ''} ${label}`);
       if (multicam.premiere) plan.push([file('multicam.xml'), () => exportMulticamXmeml(mc, v.result, v.timelines)]);
       if (multicam.finalcut) plan.push([file('multicam.fcpxml'), () => exportMulticamFcpxml(mc, {
@@ -155,7 +160,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     writeWhole(file, text);
     written.push(file);
   }
-  return { files: written, dir: outDir, proxiesLeftOut, multicamSkipped, older: kept.length ? older : null, ms: Date.now() - t0,
+  return { files: written, dir: outDir, proxiesLeftOut, multicamSkipped, multicamTakes, older: kept.length ? older : null, ms: Date.now() - t0,
     projects: { home: folders.home, premiere: folders.premiere, premiereYear: folders.premiereYear, earlierPremiere: folders.earlierPremiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
 }
 

@@ -15,7 +15,8 @@ your editor opens directly, with every device on its own track.
   inside the shoot, every camera and recorder gets its own track, named after its
   folder. PiPrompter's original and cleaned sound get a track each, and the multicam
   timelines and review video play the cleaned one. A `shoot.json` beside them can give the shoot and its devices better names.
-  AnySync's own `SYNCS` and `Review videos` folders are never read as footage.
+  If a Sony clip isn't there but its small preview copy (`C0001S03.MP4`) is, that is synced
+  instead and the report says so. AnySync's own `SYNCS` and `Review videos` folders are never read as footage.
 - **Finds one clock offset per device.** A few probe clips per device are matched
   by sound, searching first near where the clocks say, then within ten minutes,
   then across the whole day. A device is only locked when separate probes agree,
@@ -90,9 +91,10 @@ event in Final Cut) named after it, with two timelines:
   never picks a camera that wasn't rolling. Nothing that was said is taken out, and the same
   footage always gives the same cut.
 
-Recordings much shorter than the shoot's longest take (under a tenth of it, and under five
-minutes) are gathered one after another in **Short clips** when there are two or more. A
-recording with a name from the PiPrompter is always a take.
+Recordings much shorter than the shoot's longest take (under a quarter of it, and under ten
+minutes; under a tenth when no take reaches five minutes) are gathered one after another in
+**Short clips** when there are two or more. A recording with a name from the PiPrompter is
+always a take.
 
 Takes recorded with the PiPrompter keep the name they had there, numbered in shooting order
 (`01 Intro`, `02 Outro`). AnySync finds it in the `session_….json` kept with the sound, or in the name
@@ -191,7 +193,8 @@ A machine with no Premiere, like a Raspberry Pi, can't tell which one the projec
 `settings.json`. Otherwise it makes a 2026 project, which newer versions offer to update.
 
 `npm run dist:pi` packs this for a Raspberry Pi 4 or 5 with the 64-bit system. It uses
-the Pi's own Node (18.15 or newer), ffmpeg and ffprobe. It hasn't been tried on a real Pi yet.
+the Pi's own Node (18.15 or newer), ffmpeg and ffprobe. It is an early version: it has synced a short
+shoot on a Pi 4B, but not yet a full day of footage.
 
 ## Window options
 

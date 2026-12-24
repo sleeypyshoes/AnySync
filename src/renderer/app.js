@@ -448,6 +448,7 @@ async function runExport() {
       res.projects.finalcut ? 'Final Cut folder made: open the .fcpxml on your Mac and the library is made there.' : '',
     ].filter(Boolean).join(' ')}</div>` : '') +
     (multicam && !res.multicamSkipped ? `<div class="muted">${[
+      res.multicamTakes ? `Multicam: ${res.multicamTakes.takes} take${res.multicamTakes.takes === 1 ? '' : 's'}${res.multicamTakes.short ? `, and ${res.multicamTakes.short} short recordings together in Short clips` : ''}.` : '',
       multicam.premiere ? 'In Premiere, import the file ending multicam.xml.' : '',
       multicam.finalcut ? 'In Final Cut, open the one ending multicam.fcpxml.' : '',
       multicam.resolve ? 'In Resolve, import multicam for Resolve.fcpxml, or cuts for Resolve.xml if the multicam clips do not come in well.' : '',

@@ -80,6 +80,29 @@ const sidecar = (serial, ...to) => fs.writeFileSync(path.join(root, ...to), `<No
   const without = await E.sync({ name: 'Intro', devices: (await E.scanFolder(root)).devices }, {});
   check('nothing left out: the report does not mention it', !/LEFT OUT/.test(reportText(without.report, 'Intro')));
 
+  // ---- Sony's small preview copies
+  {
+    const day = path.join(root, '..', 'shoot-previews');
+    const at = (...to) => { const f = path.join(day, ...to); fs.mkdirSync(path.dirname(f), { recursive: true }); return f; };
+    const add = (from, ...to) => fs.copyFileSync(from, at(...to));
+    fs.rmSync(day, { recursive: true, force: true });
+    add(clip, 'Footage', 'Wide', 'C0011.MP4'); add(clip, 'Footage', 'Wide', 'C0011S03.MP4');
+    add(clip, 'Footage', 'Card', 'PRIVATE', 'M4ROOT', 'CLIP', 'C0001.MP4'); add(clip, 'Footage', 'Card', 'PRIVATE', 'M4ROOT', 'SUB', 'C0001S03.MP4');
+    const full = await E.scanFolder(day);
+    check('a preview copy is left alone when its clip is there', list(full) === 'camera:Card:C0001.MP4 | camera:Wide:C0011.MP4', list(full));
+    add(clip, 'Footage', 'Close', 'C0011S03.MP4');      // the same number and length as another camera's
+    fs.writeFileSync(at('Footage', 'Close', 'C0011M01.XML'), '<NonRealTimeMeta><CreationDate value="2026-08-24T12:30:00+01:00"/><Device manufacturer="Sony" modelName="ILCE-7M4" serialNo="7"/></NonRealTimeMeta>');
+    fs.writeFileSync(at('Footage', 'Wide', 'C0011.MP4'), fs.readFileSync(clip).subarray(0, 2000));
+    add(clip, 'Footage', 'Card 2', 'PRIVATE', 'M4ROOT', 'SUB', 'C0002S03.MP4');
+    const lone = await E.scanFolder(day);
+    check('with no clip, or a broken one, its preview copy is used', list(lone) === 'camera:Card 2:C0002S03.MP4 | camera:Card:C0001.MP4 | camera:Close:C0011S03.MP4 | camera:Wide:C0011S03.MP4', list(lone));
+    const close = lone.devices.find((d) => d.name === 'Close').clips[0];
+    check('it goes by the clip\'s own camera clock', close.preview && close.clockSource === 'camera clock' && close.model === 'ILCE-7M4');
+    const said = await E.sync({ name: 'Previews', devices: lone.devices, skipped: lone.skipped }, {});
+    check('the report says which clips are only previews', said.report.warnings.filter((w) => /small preview copy is here for C0011\.MP4/.test(w)).length === 2 && /preview copy/.test(reportText(said.report, 'Previews')), said.report.warnings.join(' / '));
+    check('no such note when every clip is there', !(await E.sync({ name: 'Previews', devices: full.devices }, {})).report.warnings.some((w) => /preview/.test(w)));
+  }
+
   const { version } = require('../package.json');
   check('suite-app.json has the same version as the app', require('../suite-app.json').version === version, version);
 

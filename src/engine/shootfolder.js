@@ -13,7 +13,7 @@ const VERSION = 1;                       // the newest shoot.json this can read
 const MAX_BYTES = 5 * 1024 * 1024;
 const HOLDERS = /^(footage|video|clips|audio|sound)$/i;   // these hold devices, they are not one
 // Camera cards bury clips in fixed folders; name the device after the folder above them.
-const CARD_DIRS = /^(PRIVATE|M4ROOT|CLIP|DCIM|AVCHD|BDMV|STREAM|CONTENTS|XDROOT|\d{3}[A-Z_0-9]{5})$/i;
+const CARD_DIRS = /^(PRIVATE|M4ROOT|CLIP|SUB|DCIM|AVCHD|BDMV|STREAM|CONTENTS|XDROOT|\d{3}[A-Z_0-9]{5})$/i;
 
 const text = (v) => (typeof v === 'string' ? v.replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 120) : '');
 
