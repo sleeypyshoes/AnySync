@@ -499,6 +499,7 @@ async function runSync(project, options = {}) {
   const seenAgainstReference = devices.filter((d) => d.locked && !d.isReference).flatMap((d) => findJumps(d, matchedOf(d)));
   for (const d of devices) {
     if (!d.locked) continue;
+    for (const c of d.clips) if (c.status !== 'estimated') { c.uncertain = false; c.check = null; } // matched since it was marked
     const conf = matchedOf(d);
     if (conf.length && !d.isReference) d.offset = median(conf.map((c) => c.start - c.deviceTime));
     if (d.isReference && d.type === 'camera') {

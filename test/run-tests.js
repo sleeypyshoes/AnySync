@@ -39,6 +39,7 @@ function check(name, ok, detail) {
   check('14 clips confirmed by audio', confirmed.length === 14, String(confirmed.length));
   check('every confirmed clip is within 10 ms of the truth', worst < 10, worst.toFixed(1) + ' ms worst');
   check('the tone clip is estimated, within 2 frames', byName.get(truth.tone).status === 'estimated' && errMs(byName.get(truth.tone)) < 80, errMs(byName.get(truth.tone)).toFixed(0) + ' ms');
+  check('nothing here is marked to check', !result.uncertain && !result.clips.some((c) => c.uncertain), String(result.uncertain));
   check('the slow-motion clip is set aside', byName.get(truth.slow).status === 'slowmo');
   check('the unrelated recorder is unsynced', byName.get('ZOOM0001.WAV').status === 'unsynced');
   const dev = (n) => result.devices.find((d) => d.name === n);
