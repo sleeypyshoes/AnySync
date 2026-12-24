@@ -65,7 +65,6 @@ ipcMain.handle('start-folder', () => { const f = openNext; openNext = null; retu
 ipcMain.handle('full-screen', (_e, on) => { if (win) win.setFullScreen(on == null ? !win.isFullScreen() : !!on); });
 ipcMain.handle('is-full-screen', () => !!(win && win.isFullScreen()));
 ipcMain.handle('shared-theme', () => (inStudio ? studio.sharedTheme() : null));
-ipcMain.handle('share-theme', (_e, name) => { if (inStudio) studio.shareTheme(name); });
 
 app.whenReady().then(() => {
   createWindow();

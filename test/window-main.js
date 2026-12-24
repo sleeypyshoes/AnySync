@@ -13,6 +13,7 @@ app.setPath('userData', path.join(work, 'data'));
 process.env.GORILLAGEAR_STUDIO_DIR = path.join(work, 'studio');
 app.commandLine.appendSwitch('no-sandbox');
 app.commandLine.appendSwitch('disable-gpu');
+const sharedSettings = JSON.stringify({ version: 1, theme: 'blue', other: 'kept' });
 const shoot = (n) => path.join(work, n);
 
 if (!second) {
@@ -25,7 +26,7 @@ if (!second) {
   fs.mkdirSync(path.join(work, 'data'));
   fs.writeFileSync(path.join(work, 'data', 'window.json'), JSON.stringify({ bounds: { x: 40, y: 30, width: 1000, height: 660 } }));
   fs.mkdirSync(path.join(work, 'studio'));
-  fs.writeFileSync(path.join(work, 'studio', 'settings.json'), JSON.stringify({ version: 1, theme: 'blue', other: 'kept' }));
+  fs.writeFileSync(path.join(work, 'studio', 'settings.json'), sharedSettings);
   process.argv.push('--open', shoot('one'));
 }
 require('../src/main/main.js');
@@ -48,7 +49,13 @@ if (!second) app.whenReady().then(async () => {
     await js(`document.querySelector('#lookLink').click()`);
     await js(`document.querySelector('.theme[data-gg-theme=purple]').click()`); await sleep(300);
     await js(`document.querySelector('#btnLookClose').click()`);
-    check('choosing colours shares them, and keeps what else is in the file', studio('settings.json').theme === 'purple' && studio('settings.json').other === 'kept', JSON.stringify(studio('settings.json')));
+    const look = () => js(`document.documentElement.dataset.ggTheme`);
+    const settings = path.join(work, 'studio', 'settings.json');
+    await js(`window.dispatchEvent(new Event('focus'))`); await sleep(300);
+    check('colours chosen here stay, and the shared file is left alone', await look() === 'purple' && fs.readFileSync(settings, 'utf8') === sharedSettings, await look());
+    fs.writeFileSync(settings, JSON.stringify({ version: 1, theme: 'light' }));
+    await js(`window.dispatchEvent(new Event('focus'))`);
+    check('new shared colours are followed', await until(async () => await look() === 'light'), await look());
 
     const again = async (...args) => { const p = spawn(process.execPath, ['--no-sandbox', __filename, '--second-copy', ...args], { stdio: 'ignore' }); return new Promise((r) => { const t = setTimeout(() => { p.kill(); r('still open'); }, 15000); p.on('close', (c) => { clearTimeout(t); r(c); }); }); };
     const code = await again('--open', shoot('two'), '--fullscreen');

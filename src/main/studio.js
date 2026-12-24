@@ -27,17 +27,11 @@ function stopped() {
   if (r && r.pid === process.pid) quietly(() => fs.unlinkSync(runningFile()));
 }
 
+// The other apps lock settings.json and shoots.json before they write them, in a way Node
+// can't join in with. So AnySync only ever reads those two.
 function sharedTheme() {
   const s = readJson(settingsFile());
   return s && typeof s.theme === 'string' ? s.theme : null;
 }
-function shareTheme(theme) {
-  quietly(() => {
-    const there = fs.existsSync(settingsFile());
-    const now = readJson(settingsFile());
-    if (there && (!now || typeof now !== 'object' || Number(now.version) > 1)) return;   // damaged, or newer than this knows: not ours to replace
-    writeWhole(settingsFile(), JSON.stringify({ version: 1, ...now, theme: String(theme) }));
-  });
-}
 
-module.exports = { started, stopped, sharedTheme, shareTheme };
+module.exports = { started, stopped, sharedTheme };

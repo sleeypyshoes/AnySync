@@ -48,7 +48,7 @@ const programs = path.join(process.env.LOCALAPPDATA, 'Programs');
   const listed = JSON.parse(fs.readFileSync(path.join(studio, 'apps', 'anysync.json'), 'utf8'));
   assert.deepEqual([listed.id, listed.launch], ['anysync', [exe]]);
   assert.ok(fs.existsSync(path.join(studio, 'running', 'anysync.json')), 'it does not say it is running');
-  assert.equal(JSON.parse(fs.readFileSync(path.join(studio, 'settings.json'), 'utf8')).theme, 'midnight');
+  assert.ok(!fs.existsSync(path.join(studio, 'settings.json')), 'it wrote the shared settings, which it may only read');
   assert.equal(spawnSync(exe, [], { env, timeout: 30000 }).status, 0, 'a second copy stayed open');
   await app.close();
   assert.ok(!fs.existsSync(path.join(studio, 'running', 'anysync.json')), 'it still says it is running');

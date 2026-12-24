@@ -1542,7 +1542,6 @@ $('#themes').addEventListener('click', (e) => {
   const pick = e.target.closest('.theme');
   if (!pick) return;
   Theme.choose(pick.dataset.ggTheme);
-  api.shareTheme(Theme.current()).catch(() => {});
   renderThemes();
   $(`#themes [data-gg-theme="${Theme.current()}"]`).focus();
 });
@@ -1550,7 +1549,9 @@ $('#themes').addEventListener('click', (e) => {
 /** The colours chosen in any of the studio's apps, picked up when this window comes forward. */
 async function followTheme() {
   const name = await api.sharedTheme().catch(() => null);
-  if (name && name !== Theme.current() && Theme.NAMES.some(([id]) => id === name)) Theme.choose(name);
+  if (!name || name === localStorage.getItem('anysync.studioLook') || !Theme.NAMES.some(([id]) => id === name)) return;
+  localStorage.setItem('anysync.studioLook', name);
+  if (name !== Theme.current()) Theme.choose(name);
 }
 window.addEventListener('focus', followTheme);
 followTheme();

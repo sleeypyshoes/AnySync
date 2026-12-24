@@ -157,6 +157,7 @@ full screen, and Escape leaves it. The window opens where you left it.
 
 AnySync is part of GORILLAGEAR Studio (`suite-app.json`), and needs none of it. An
 installed copy says it is there in the shared Studio folder, and follows its colours.
+It only reads the shared `settings.json`: colours picked in AnySync stay in AnySync.
 
 ## Tests
 

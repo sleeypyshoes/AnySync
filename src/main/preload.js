@@ -12,7 +12,6 @@ contextBridge.exposeInMainWorld('anysync', {
   isFullScreen: call('is-full-screen'),
   onFullScreen: (fn) => ipcRenderer.on('full-screen', (_e, on) => fn(on)),
   sharedTheme: call('shared-theme'),
-  shareTheme: call('share-theme'),
   pickXml: call('pick-xml'),
   pickOutDir: call('pick-outdir'),
   scan: call('scan'),
