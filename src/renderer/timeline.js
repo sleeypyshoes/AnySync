@@ -148,7 +148,7 @@
           <span id="tlEditNote" class="muted tl-editnote"></span>
           <a id="tlRestore" class="link hidden">Put everything back</a>
           <span class="grow"></span>
-          <div class="legend" title="Ctrl + scroll or pinch to zoom · scroll or drag to move · click to jump · Space to play"><span><i style="background:var(--green)"></i>Confirmed</span><span><i style="background:var(--orange)"></i>Estimated</span><span><i class="lg-removed"></i>Taken out</span></div>
+          <div class="legend" title="Ctrl + scroll or pinch to zoom · scroll or drag to move · click to jump · Space to play"><span><i style="background:var(--green)"></i>Confirmed</span><span><i style="background:var(--orange)"></i>Estimated</span><span><i class="lg-unsure"></i>Check</span><span><i class="lg-removed"></i>Taken out</span></div>
           <button id="tlOut" class="btn small" title="Zoom out (−)">−</button>
           <input id="tlZoom" type="range" min="0" max="1000" step="1" title="Zoom (Ctrl + scroll)">
           <button id="tlIn" class="btn small" title="Zoom in (+)">+</button>
@@ -264,7 +264,8 @@
         const sel = tl.sel.has(c.path) ? ' sel' : '';
         const px = proxyOf(c) ? ' has-proxy' : '';
         const gone = out.has(c.path) ? ' removed' : '';
-        html += `<div class="blk2 ${c.status}${sel}${px}${gone}" data-path="${esc(c.path)}" style="left:${x.toFixed(1)}px;width:${w.toFixed(1)}px">${w > 46 ? `<span>${esc(c.name)}</span>` : ''}</div>`;
+        const unsure = c.uncertain ? ' unsure' : '';
+        html += `<div class="blk2 ${c.status}${unsure}${sel}${px}${gone}" data-path="${esc(c.path)}" style="left:${x.toFixed(1)}px;width:${w.toFixed(1)}px">${w > 46 ? `<span>${c.uncertain ? 'Check · ' : ''}${esc(c.name)}</span>` : c.uncertain && w > 10 ? '?' : ''}</div>`;
       }
       html += '</div>';
     });
@@ -313,7 +314,7 @@
     if (!c) { box.innerHTML = ''; return; }
     const px = proxyOf(c);
     const gone = isRemoved(c) ? `<span class="badge removed">Taken out</span> ` : '';
-    box.innerHTML = `${gone}<b>${esc(c.device)} · ${esc(c.name)}</b> · <span class="badge ${c.status}">${labelOf(c.status)}</span> ${esc(c.method)}${c.matchedTo ? ` (matched to ${esc(c.matchedTo)})` : ''} · starts ${esc(c.timelineTime)}, runs ${dur(c.duration)}${c.shiftTc ? ` · moved ${esc(c.shiftTc)} from its own clock` : ''}${c.reason ? ` · ${esc(c.reason)}` : ''} · ${px ? 'previewing its proxy' : c.kind === 'video' ? 'no proxy yet, previewing the original' : 'sound file'}`;
+    box.innerHTML = `${gone}<b>${esc(c.device)} · ${esc(c.name)}</b> · ${syncBadge(c)} ${esc(c.method)}${c.matchedTo ? ` (matched to ${esc(c.matchedTo)})` : ''} · starts ${esc(c.timelineTime)}, runs ${dur(c.duration)}${c.shiftTc ? ` · moved ${esc(c.shiftTc)} from its own clock` : ''}${c.reason ? ` · ${esc(c.reason)}` : ''} · ${px ? 'previewing its proxy' : c.kind === 'video' ? 'no proxy yet, previewing the original' : 'sound file'}`;
   }
 
   // ---------- playback

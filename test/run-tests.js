@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const E = require('../src/engine');
 const { parseXml, walk } = require('../src/engine/xml');
-const { build } = require('./make-fixtures');
+const { build, buildJump } = require('./make-fixtures');
 
 const root = path.join(__dirname, 'fixtures', 'shoot');
 const outDir = path.join(__dirname, 'out');
@@ -51,6 +51,58 @@ function check(name, ok, detail) {
     byName.get('C20260824_0007.MP4').status === 'confirmed' && byName.get('C0005.MP4').status === 'confirmed' &&
     Math.abs((byName.get('C20260824_0007.MP4').start - byName.get('C0005.MP4').start) - (1500.6 - 1480.4)) < 0.01);
   check('report has timings', report.timings.length === 5 && report.timings[4].ms > 0);
+
+  // ---- a camera's clock that jumps
+  {
+    const jroot = path.join(__dirname, 'fixtures', 'jump');
+    if (!fs.existsSync(path.join(jroot, 'truth.json'))) buildJump(jroot);
+    const jt = JSON.parse(fs.readFileSync(path.join(jroot, 'truth.json'), 'utf8'));
+    const jscan = await E.scanFolder(jroot);
+    const run = async (keep) => {
+      const devices = jscan.devices.filter((d) => keep.includes(d.name)).map((d) => ({ ...d, clips: d.clips.map((c) => ({ ...c })) }));
+      const s = await E.sync({ name: 'JUMP', devices }, {});
+      const by = Object.fromEntries(s.result.clips.map((c) => [c.name, c]));
+      const zero = by[keep.includes('MIC') ? 'MIC.wav' : 'M6.MP4'];
+      return { s, by, off: (n) => by[n].start - zero.start - (jt.clips[n] - jt.clips[zero.name]) };
+    };
+    const { s, by, off } = await run(['MIC', 'LATE', 'MID']);
+    const near = (n, by_ = 0) => Math.abs(off(n) - by_) < 0.05;
+    const list = (names) => names.map((n) => `${n.slice(0, 2)} ${(off(n) * 1000).toFixed(0)} ms${by[n].uncertain ? ' check' : ''}`).join(', ');
+    check('clock jump: every clip with sound is right on both sides', ['L3.MP4', 'L5.MP4', 'M1.MP4', 'M3.MP4', 'M6.MP4', 'M8.MP4'].every((n) => by[n].status === 'confirmed' && Math.abs(off(n)) < 0.01));
+    check('clock jump: silent clips between clips that agree follow their own side, and are settled', ['L4.MP4', 'M2.MP4', 'M7.MP4'].every((n) => near(n) && by[n].status === 'estimated' && !by[n].uncertain), list(['L4.MP4', 'M2.MP4', 'M7.MP4']));
+    check('clock jump: silent clips beside the jump are marked to check, with how far out they may be', ['M4.MP4', 'M5.MP4'].every((n) => by[n].uncertain && /1\.0\d s (later|earlier)/.test(by[n].check)) && near('M4.MP4') && near('M5.MP4', -jt.jump) && /later/.test(by['M5.MP4'].check), list(['M4.MP4', 'M5.MP4']));
+    check('clock jump: with no sound before the jump, the silent clips there are marked to check', ['L1.MP4', 'L2.MP4'].every((n) => by[n].uncertain && /no clip before/.test(by[n].check)), list(['L1.MP4', 'L2.MP4']));
+    check('clock jump: a silent clip after the last sound is marked to check', by['M9.MP4'].uncertain && near('M9.MP4'));
+    check('clock jump: the report warns about it and about the clips to check', s.report.uncertain === 5 && s.report.warnings.some((w) => /^MID: its clock jumped by 1\.0\d s between M3\.MP4 and M6\.MP4/.test(w)) && s.report.warnings.some((w) => /^LATE: 2 clips/.test(w)) && !s.report.warnings.some((w) => /^LATE: its clock jumped/.test(w)), s.report.warnings.join(' | '));
+    const jout = path.join(outDir, 'jump');
+    fs.rmSync(jout, { recursive: true, force: true });
+    const files = E.exportAll(s, jout).files.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+    check('clock jump: the exports and the report files say which clips to check', files.includes('Check sync: L1.MP4') && files.includes('Estimated: M2.MP4') && files.includes('estimated, check it') && files.includes('5 of the estimated to check by eye'));
+    // no recorder: one of the cameras is what the others are compared with, and its silent clips are no surer
+    const cams = await run(['LATE', 'MID']);
+    const silentUnsure = ['L1.MP4', 'L2.MP4', 'M4.MP4', 'M5.MP4', 'M9.MP4'].filter((n) => !cams.by[n].uncertain);
+    // the ones not marked must sit right beside their neighbours that were heard
+    const beside = { 'M2.MP4': 'M1.MP4', 'M7.MP4': 'M6.MP4', 'L4.MP4': 'L3.MP4' };
+    const wrongSure = Object.keys(beside).filter((n) => !cams.by[n].uncertain && Math.abs(cams.off(n) - cams.off(beside[n])) > 0.05);
+    check('clock jump: with cameras only, the reference camera\'s silent clips are marked too', !silentUnsure.length && !wrongSure.length, `reference ${cams.s.report.reference}; not marked: ${silentUnsure.concat(wrongSure).join(' ') || 'none'}`);
+  }
+
+  // ---- how silent clips are placed, on numbers alone
+  {
+    const { placeUnmatched } = require('../src/engine/clockjumps');
+    const clip = (t, o, fps) => ({ name: `at ${t}`, deviceTime: t, duration: 10, start: o == null ? null : t + o, fps });
+    const go = (timeBase, fps, matched, at) => {
+      const silent = at.map((t) => clip(t, null, fps));
+      const jumps = placeUnmatched({ timeBase }, silent, matched.map(([t, o]) => clip(t, o, fps)), 5);
+      return JSON.stringify([jumps.length, ...silent.map((c) => [Number((c.start - c.deviceTime).toFixed(2)), c.uncertain])]);
+    };
+    const same = (name, got, want) => check(name, got === JSON.stringify(want), got);
+    same('a clock drifting over a long day is followed, and is no jump', go('timecode', 25, [[0, 1], [14400, 1.288], [28800, 1.576]], [7200]), [0, [1.14, false]]);
+    same('23.976 timecode running 0.1% slow is no jump', go('timecode', 23.976, [[0, 1], [600, 1.6], [1200, 2.2]], [300, 900]), [0, [1.3, false], [1.9, false]]);
+    same('a clock that records whole seconds is no jump', go('clock', 25, [[0, 0.1], [100, 0.9], [200, 0.4], [300, 0.5]], [150]), [0, [0.45, false]]);
+    same('a clock put right by 40 s is a jump', go('clock', 25, [[0, 0.1], [100, 0.9], [200, 40.4], [300, 40.5]], [50, 105, 250]), [1, [0.5, false], [0.5, true], [40.45, false]]);
+    same('nothing matched: placed as before, and marked to check', go('timecode', 25, [], [50]), [0, [5, true]]);
+  }
 
   // ---- timelines and exports
   const keys = timelines.sequences.map((s) => s.key).join(',');

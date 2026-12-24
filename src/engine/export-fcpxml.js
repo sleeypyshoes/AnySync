@@ -56,7 +56,7 @@ function exportFcpxml(tl, result, opts = {}) {
       const tags = [t.name];
       if (c.status === 'slowmo') tags.push('Slow Motion');
       if (c.status === 'unsynced') tags.push('Unsynced');
-      if (c.status === 'estimated') tags.push('Estimated');
+      if (c.status === 'estimated') tags.push('Estimated', ...(c.uncertain ? ['Check sync'] : []));
       browser += `      <asset-clip ref="${a.id}" name="${esc(c.name.replace(/\.[^.]+$/, ''))}" start="${T(a.startF)}" duration="${T(a.durF)}"${c.kind === 'video' ? ' tcFormat="NDF"' : ' audioRole="dialogue"'}>` +
         tags.map((k) => `<keyword start="${T(a.startF)}" duration="${T(a.durF)}" value="${esc(k)}"/>`).join('') + '</asset-clip>\n';
     }

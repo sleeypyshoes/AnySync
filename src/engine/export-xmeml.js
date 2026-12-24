@@ -106,7 +106,7 @@ function exportXmeml(tl, result) {
         const src = p.type === 'audio' ? `<sourcetrack><mediatype>audio</mediatype><trackindex>${p.ch}</trackindex></sourcetrack>` : '';
         p.list.push(`<clipitem id="${p.id}"><masterclipid>${masterId(c)}</masterclipid><name>${esc(c.name)}</name><enabled>TRUE</enabled><duration>${fileFrames(c)}</duration>${rateXml(r)}<start>${it.startF}</start><end>${it.startF + it.durF}</end><in>${inF}</in><out>${outF}</out>${fileXml(c)}${src}${links}${label}${comment}</clipitem>`);
       }
-      if (it.flag === 'estimated') markers.push(`<marker><comment>${esc(it.note || '')}</comment><name>${esc('Estimated: ' + c.name)}</name><in>${it.startF}</in><out>-1</out></marker>`);
+      if (it.flag === 'estimated') markers.push(`<marker><comment>${esc(it.note || '')}</comment><name>${esc((it.uncertain ? 'Check sync: ' : 'Estimated: ') + c.name)}</name><in>${it.startF}</in><out>-1</out></marker>`);
     }
     const duration = sorted.reduce((m, it) => Math.max(m, it.startF + it.durF), 0);
     const startFrame = Math.round(seq.startTod * seqRate.timebase);

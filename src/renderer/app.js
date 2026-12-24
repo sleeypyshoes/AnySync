@@ -820,7 +820,7 @@ function renderStatus() {
   else if (state.synced) {
     const c = state.synced.report.counts;
     const out = (state.synced.removed || []).length;
-    s.textContent = `${c.confirmed || 0} confirmed · ${c.estimated || 0} estimated · ${c.slowmo || 0} slow motion · ${c.unsynced || 0} unsynced${out ? ` · ${out} taken out` : ''}`;
+    s.textContent = `${c.confirmed || 0} confirmed · ${c.estimated || 0} estimated${state.synced.report.uncertain ? ` (${state.synced.report.uncertain} to check)` : ''} · ${c.slowmo || 0} slow motion · ${c.unsynced || 0} unsynced${out ? ` · ${out} taken out` : ''}`;
   } else s.textContent = `${state.devices.length} tracks · ${clipCount()} clips · not synced yet`;
 }
 
@@ -1047,6 +1047,7 @@ function proxyMark(c) {
   if (p.status === 'failed') return `<span class="px failed" title="${esc(p.error || '')}">NO PROXY</span>`;
   return '';
 }
+const syncBadge = (c) => (c.uncertain ? '<span class="badge estimated unsure">Check</span>' : `<span class="badge ${c.status}">${labelOf(c.status)}</span>`);
 const labelOf = (s) => ({ confirmed: 'Confirmed', estimated: 'Estimated', slowmo: 'Slow motion', unsynced: 'Unsynced' }[s] || s);
 
 function renderTimeline() {
@@ -1064,7 +1065,7 @@ function renderReport() {
   if (rep.warnings.length) html += `<div class="warns">${rep.warnings.map(esc).join('<br>')}</div>`;
   html += `<div class="tiles">
     <div class="tile confirmed"><div class="v">${c.confirmed || 0}</div><div class="l">Confirmed by audio</div></div>
-    <div class="tile estimated"><div class="v">${c.estimated || 0}</div><div class="l">Estimated</div></div>
+    <div class="tile estimated"><div class="v">${c.estimated || 0}</div><div class="l">Estimated${rep.uncertain ? ` · ${rep.uncertain} to check` : ''}</div></div>
     <div class="tile slowmo"><div class="v">${c.slowmo || 0}</div><div class="l">Slow motion</div></div>
     <div class="tile"><div class="v">${c.unsynced || 0}</div><div class="l">Unsynced</div></div>
     <div class="tile"><div class="v">${esc(total.text)}</div><div class="l">Time taken${total.note ? ' · ' + esc(total.note) : ''}</div></div></div>`;
@@ -1110,7 +1111,7 @@ function renderReport() {
     <div class="filters">${filters.map((f) => `<button class="pill ${state.filter === f ? 'on' : ''}" data-filter="${f}">${f === 'all' ? 'All' : labelOf(f)}</button>`).join('')}</div>
     <table><tr><th>Track</th><th>Clip</th><th>Status</th><th>Placed by</th><th>Timeline time</th><th>Own clock</th><th>Timecode</th><th>Moved</th><th class="num">Off device offset</th><th>Matched to</th><th class="num">Score</th><th class="num">Strength</th><th class="num">Length</th></tr>`;
   for (const x of rows) {
-    html += `<tr><td>${esc(x.device)}</td><td title="${esc(x.path)}">${esc(x.name)}</td><td><span class="badge ${x.status}">${labelOf(x.status)}</span></td>
+    html += `<tr><td>${esc(x.device)}</td><td title="${esc(x.path)}">${esc(x.name)}</td><td>${syncBadge(x)}</td>
       <td>${esc(x.method)}${x.reason ? `<div class="probe">${esc(x.reason)}</div>` : ''}</td><td class="mono">${esc(x.timelineTime)}</td><td class="mono">${esc(x.clockTime)}</td><td class="mono">${esc(x.timecode)}</td>
       <td class="mono">${esc(x.shiftTc)}</td><td class="num">${x.residualFrames != null ? fmt(x.residualFrames, 1) + ' fr' : ''}</td><td>${esc(x.matchedTo)}</td>
       <td class="num">${fmt(x.score)}</td><td class="num">${fmt(x.z, 1)}</td><td class="num">${dur(x.duration)}</td></tr>`;

@@ -31,7 +31,7 @@ Pro, each with Footage / Audio / Sequences folders and four sequences:
 | Sequence | Contents |
 | --- | --- |
 | Tight | Audio-confirmed clips only, gaps closed wherever no camera was rolling |
-| Full day | Real time with gaps, including estimated clips (flagged orange, with a marker) |
+| Full day | Real time with gaps, including estimated clips (flagged orange, with a marker; the ones to check by eye say so) |
 | Slow Motion | Slow-motion clips end to end |
 | Unsynced | Anything that could not be placed |
 
@@ -47,6 +47,13 @@ folder. Timelines then go in an `XML` folder. Your choices are remembered.
 Under **More options**, choose **Lav tracks only** for the sound to leave out the camera
 sound and keep just the recorders you tick, or **Both versions** for the usual files plus
 a `(lavs only)` set. Avid needs AAF, which AnySync does not write yet.
+
+## Clips with no sound to match
+
+These are **Estimated**: placed by the camera's own timecode or clock, going by the nearest clips of that camera that
+did match by sound. A camera's clock can jump, for example when it restarts. AnySync warns you when it sees that, and marks
+a clip **Check** when it can't be sure: when the clock jumped somewhere around it, or when no clip matched by sound on one
+side of it, where a jump wouldn't show. Look at those by eye before you cut with them.
 
 ## Look
 
