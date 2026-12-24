@@ -48,6 +48,15 @@ Under **More options**, choose **Lav tracks only** for the sound to leave out th
 sound and keep just the recorders you tick, or **Both versions** for the usual files plus
 a `(lavs only)` set. Avid needs AAF, which AnySync does not write yet.
 
+## Look
+
+AnySync shares its colours, fonts and five looks (Midnight, Purple, Dark, Blue, Light) with
+Multicam and the PiPrompter. Press **Look** under the name to choose one. The `gg-` files in
+`src/renderer` are copied from the gorilla-gear-theme repo: change them there, never here,
+and use the names in `style.css` instead of typing a colour. Green means OK, orange means
+check this, and purple means chosen or under way. The GorillaGear name and wordmark are not
+covered by the MIT licence: if you fork AnySync, replace them with your own.
+
 ## Multicam and auto cut
 
 With two or more cameras, Export also writes multicam timelines in a file of their own. A take is a
@@ -68,15 +77,6 @@ stretch where at least one camera kept rolling, and each take gets two timelines
 | DaVinci Resolve | `<shoot> cuts for Resolve.xml` | The same cuts made of the camera and sound files, in case the multicam clips don't come in well |
 
 Only clips confirmed by audio are used. Estimated clips are in the Full day timeline.
-
-## Look
-
-AnySync shares its colours, fonts and five looks (Midnight, Purple, Dark, Blue, Light) with
-Multicam and the PiPrompter. Press **Look** under the name to choose one. The `gg-` files in
-`src/renderer` are copied from the gorilla-gear-theme repo: change them there, never here,
-and use the names in `style.css` instead of typing a colour. Green means OK, orange means
-check this, and purple means chosen or under way. The GorillaGear name and wordmark are not
-covered by the MIT licence: if you fork AnySync, replace them with your own.
 
 ## Projects and clean-up
 
