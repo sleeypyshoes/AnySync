@@ -10,13 +10,13 @@ const { exportXmeml } = require('./export-xmeml');
 const { exportFcpxml } = require('./export-fcpxml');
 const { buildReport, reportCsv, reportText } = require('./report');
 const proxy = require('./proxy');
-const { finalCutTakes } = require('./fcpx-proxy');
 const { deliver, planDelivery } = require('./deliver');
 const { findCloudFolders } = require('./cloud');
 const { renderReview } = require('./review');
 const { applyEdits, recorders } = require('./edits');
 const projects = require('./projects');
 const { makeProjectFolders } = require('./projectfiles');
+const { finalCutTakes } = require('./fcpx-proxy');
 
 /** Syncs and returns { result, report, timelines }. */
 async function sync(project, options) {
@@ -72,7 +72,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   let proxiesLeftOut = 0;
   for (const c of synced.result.clips) {
     c.proxyPath = null;
-    if (!formats.finalcut || !proxies || !proxies[c.path]) continue;
+    if (!proxies || !proxies[c.path]) continue;
     if (finalCutTakes(proxies[c.path])) c.proxyPath = proxies[c.path];
     else proxiesLeftOut++;
   }
