@@ -50,9 +50,10 @@ another computer carries on from it without syncing again.
 
 In Export, pick the editors you cut in (Premiere Pro, DaVinci Resolve, Final Cut Pro)
 and press Export. Each brings its timeline and a project folder named after the shoot:
-a Premiere Pro project (made from a blank Premiere 2025 project; choose your own template
-folder for other versions or layouts), a DaVinci Resolve folder and a Final Cut Pro
-folder. Timelines then go in an `XML` folder. Your choices are remembered.
+a Premiere Pro project (made from a blank Premiere 2026 or 2027 project, to match the newest Premiere on the computer; choose your own template
+folder for older versions or other layouts), a DaVinci Resolve folder and a Final Cut Pro
+folder. These go in the shoot's main folder, beside `SYNCS`, and the timelines in an `XML`
+folder inside `SYNCS`. If you pick another folder to save to, everything goes in there. Your choices are remembered.
 
 Under **More options**, choose **Lav tracks only** for the sound to leave out the camera
 sound and keep just the recorders you tick, or **Both versions** for the usual files plus

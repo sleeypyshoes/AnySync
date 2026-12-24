@@ -387,6 +387,41 @@ function check(name, ok, detail) {
     fs.writeFileSync(prproj, 'pretend edit');
     E.exportAll(synced, pjDir, { premiere: true, projects: { premiere: true } });
     check('an existing Premiere project is never replaced', fs.readFileSync(prproj, 'utf8') === 'pretend edit');
+    // the blank project matches the Premiere that is installed
+    const { writePremiereProject, installedPremiere, blankYear } = require('../src/engine/projectfiles');
+    const apps = path.join(outDir, 'adobe');
+    fs.rmSync(apps, { recursive: true, force: true });
+    const install = (name, file) => { fs.mkdirSync(path.join(apps, name), { recursive: true }); if (file) fs.writeFileSync(path.join(apps, name, file), ''); };
+    check('no Premiere found: the blank that most versions open', installedPremiere({ apps: [apps], settings: [] }) === null && blankYear(null) === 2026 && blankYear(2025) === 2026);
+    install('Adobe Premiere Pro 2026', 'Adobe Premiere Pro.exe'); install('Adobe Premiere 2027'); install('Adobe Media Encoder 2027', 'Adobe Media Encoder.exe');
+    check('a folder left behind by a removed Premiere does not count', installedPremiere({ apps: [apps], settings: [] }) === 2026);
+    install('Adobe Premiere 2027', 'Adobe Premiere.exe');
+    check('the newest Premiere is found', installedPremiere({ apps: [apps], settings: [] }) === 2027 && blankYear(2027) === 2027 && blankYear(2028) === 2027);
+    install('Adobe Premiere Elements 2028', 'Adobe Premiere Elements.exe'); install('settings/26.0'); install('settings/27.0'); install('settings/Beta');
+    check('Premiere Elements is not Premiere', installedPremiere({ apps: [apps], settings: [] }) === 2027);
+    check('installed somewhere else: its settings folder gives the version', installedPremiere({ apps: [], settings: [path.join(apps, 'settings')] }) === 2027);
+    for (const [year, format, build] of [[2026, 45, '26.'], [2027, 46, '27.']]) {
+      const f = path.join(apps, `${year}.prproj`);
+      writePremiereProject(f, year);
+      const t = zlib.gunzipSync(fs.readFileSync(f)).toString('utf8');
+      parseXml(t);
+      check(`the ${year} blank is in that version's format, with only this project's path in it`, t.includes(`ClassID="62ad66dd-0dcd-42da-a660-6d8fbde94876" Version="${format}"`) && t.includes(`<MZ.BuildVersion.Modified>${build}`) && t.includes(f) && !/\{\{|[A-Z]:\\Users/i.test(t.split(f).join('').split(path.dirname(apps)).join('')));
+    }
+    // the usual export, to SYNCS beside the rushes: the projects go in the shoot's main folder
+    const main = path.join(outDir, 'main-folder'), syncs = path.join(main, 'SYNCS');
+    fs.rmSync(main, { recursive: true, force: true });
+    fs.mkdirSync(path.join(syncs, 'Premiere'), { recursive: true });
+    fs.writeFileSync(path.join(syncs, 'Premiere', 'TEST SHOOT.prproj'), 'an earlier edit');
+    const usual = { premiere: true, finalcut: true, projects: { premiere: true, resolve: true, finalcut: true } };
+    const m = E.exportAll(synced, syncs, usual);
+    check('SYNCS: project folders go beside it, timelines inside it', m.projects.premiere === path.join(main, 'Premiere', 'TEST SHOOT.prproj') && fs.existsSync(m.projects.premiere)
+      && ['DaVinci Resolve', 'Final Cut Pro'].every((d) => fs.existsSync(path.join(main, d)) && !fs.existsSync(path.join(syncs, d))) && m.files[0] === path.join(syncs, 'XML', 'TEST SHOOT.xml'), m.projects.premiere);
+    check('SYNCS: an earlier project in there is left alone and pointed out', m.projects.earlierPremiere === path.join(syncs, 'Premiere', 'TEST SHOOT.prproj') && fs.readFileSync(m.projects.earlierPremiere, 'utf8') === 'an earlier edit');
+    check('SYNCS: the Resolve note says where the timeline is', fs.readFileSync(path.join(main, 'DaVinci Resolve', 'HOW TO OPEN IN RESOLVE.txt'), 'utf8').includes(path.join('SYNCS', 'XML', 'TEST SHOOT.xml')));
+    const clip = result.clips.find((c) => c.kind === 'video').path;
+    for (const d of ['Footage', 'Premiere', 'DaVinci Resolve', 'Final Cut Pro/TEST SHOOT.fcpbundle']) { fs.mkdirSync(path.join(main, d), { recursive: true }); fs.copyFileSync(clip, path.join(main, d, 'clip' + path.extname(clip))); }
+    const rescan = await E.scanFolder(main);
+    check('scanning again: renders in the project folders are not footage', rescan.files.length === 1 && rescan.files[0].path.startsWith(path.join(main, 'Footage')), rescan.files.map((f) => path.relative(main, f.path)).join(', '));
     // the user's own template folder, as PiPrompter uses
     const tpl = path.join(outDir, 'my-template');
     fs.rmSync(tpl, { recursive: true, force: true });
@@ -401,6 +436,12 @@ function check(name, ok, detail) {
       fs.readFileSync(path.join(tDir, 'Premiere', 'TEST SHOOT.prproj'), 'utf8') === 'blank' && !fs.existsSync(path.join(tDir, 'Premiere', 'My Template.prproj')) &&
       !fs.existsSync(path.join(tDir, 'Premiere', 'Adobe Premiere Pro Auto-Save')) && fs.existsSync(path.join(tDir, 'notes.txt')) && fs.existsSync(path.join(tDir, 'Audio')) &&
       rt.files.includes(path.join(tDir, 'XML', 'TEST SHOOT.xml')));
+    fs.rmSync(main, { recursive: true, force: true });
+    const inMain = () => E.exportAll(synced, syncs, { premiere: true, report: false, projects: { premiere: true, template: tpl } });
+    inMain();
+    const twice = inMain();
+    check('SYNCS: a template is laid out in the main folder, and what it replaces is kept in SYNCS', twice.files[0] === path.join(main, 'XML', 'TEST SHOOT.xml') && fs.existsSync(path.join(main, 'Premiere', 'TEST SHOOT.prproj'))
+      && twice.older.startsWith(path.join(syncs, 'Older exports')) && fs.existsSync(path.join(twice.older, 'XML', 'TEST SHOOT.xml')) && !fs.existsSync(path.join(syncs, 'Premiere')), String(twice.older));
   }
   check('exports are named after the shoot', path.basename(out.files[0]) === synced.timelines.projectName + '.xml' && path.basename(out.files[1]) === synced.timelines.projectName + '.fcpxml', out.files.map((f) => path.basename(f)).join('|'));
   {

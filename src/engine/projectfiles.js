@@ -12,24 +12,49 @@
 //
 // An existing project file is never replaced: it may already hold an edit.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 const { writeWhole } = require('./jobs');
 const { isShoot, folderIn } = require('./shootfolder');
 
-const BLANK_PREMIERE = path.join(__dirname, '..', 'assets', 'templates', 'blank-premiere.prproj.xml');
+// Blank projects, oldest first. A newer Premiere asks to convert an older project and saves
+// a copy ending _1; an older Premiere can't open a newer one at all.
+const BLANK_YEARS = [2026, 2027];
+const blankFor = (year) => path.join(__dirname, '..', 'assets', 'templates', `blank-premiere-${year}.prproj.xml`);
+
+const list = (dir) => { try { return fs.readdirSync(dir); } catch (_) { return []; } };
+/** Where Premiere is installed, and where it keeps a settings folder per version ("27.0"). */
+function premierePlaces(env = process.env) {
+  if (process.platform === 'win32') {
+    return { apps: [...new Set([env.ProgramW6432, env.ProgramFiles, 'C:\\Program Files'])].filter(Boolean).map((d) => path.join(d, 'Adobe')), settings: env.APPDATA ? [path.join(env.APPDATA, 'Adobe', 'Premiere Pro')] : [] };
+  }
+  if (process.platform === 'darwin') return { apps: ['/Applications'], settings: [path.join(os.homedir(), 'Library', 'Application Support', 'Adobe', 'Premiere Pro')] };
+  return { apps: [], settings: [] };
+}
+/** The year of the newest Premiere on this computer, or null when none is found. */
+function installedPremiere({ apps, settings } = premierePlaces()) {
+  const newest = (years) => Math.max(0, ...years) || null;
+  return newest(apps.flatMap((dir) => list(dir).map((name) => {
+    const m = /^Adobe Premiere\b(?! Elements).*\b(20\d\d)$/i.exec(name);
+    // removing Premiere can leave its folder behind, without the app
+    return m && list(path.join(dir, name)).some((f) => /premiere.*\.(exe|app)$/i.test(f)) ? Number(m[1]) : 0;
+  }))) || newest(settings.flatMap(list).map((name) => { const m = /^(\d\d)\.\d+$/.exec(name); return m ? 2000 + Number(m[1]) : 0; }));
+}
+/** The blank to use for that Premiere: the newest it can open without converting. Not known: the one most versions open. */
+const blankYear = (installed) => BLANK_YEARS.filter((y) => y <= installed).pop() || BLANK_YEARS[0];
 const xmlEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-/** Writes a blank Premiere Pro project at target (gzip XML, as Premiere saves them). */
-function writePremiereProject(target) {
+/** Writes a blank Premiere Pro project at target (gzip XML, as Premiere saves them), for the Premiere on this computer. */
+function writePremiereProject(target, year = blankYear(installedPremiere())) {
   if (fs.existsSync(target)) return { path: target, kept: true };
   const full = path.resolve(target);
   const win = /^[A-Za-z]:[\\/]/.test(full) || full.startsWith('\\\\');
-  const xml = fs.readFileSync(BLANK_PREMIERE, 'utf8')
+  const xml = fs.readFileSync(blankFor(year), 'utf8')
     .replace('{{PROJECT_PATH}}', xmlEsc(win ? `\\\\?\\${full.replace(/\//g, '\\')}` : full))
     .replace('{{PARENT_PATH}}', xmlEsc(path.dirname(path.dirname(full))));
   writeWhole(target, zlib.gzipSync(Buffer.from(xml, 'utf8')));
-  return { path: target, kept: false };
+  return { path: target, kept: false, year };
 }
 
 /** A folder inside root whose name is one of these (any case), or null. */
@@ -69,15 +94,24 @@ function copyTemplate(template, root) {
 }
 
 /**
- * Lays out the project folders in outDir for the shoot called name.
+ * Where the editors' project folders go: beside a SYNCS folder, in the shoot's main folder,
+ * or in the export folder itself when that is any other folder.
+ */
+const projectHome = (outDir) => (/^SYNCS$/i.test(path.basename(outDir)) ? path.dirname(outDir) : outDir);
+
+/**
+ * Lays out the project folders for an export to outDir, in projectHome(outDir), for the shoot called name.
  *   opts.premiere / opts.resolve / opts.finalcut   which editors to make for
  *   opts.timeline                                  the timeline files' name, when it isn't the shoot's
  *   opts.template                                  a folder to start from, or null
- * Returns { xmlDir, premiere, resolveDir, finalcutDir, made: [paths], kept: [paths] }.
+ * Returns { home, xmlDir, premiere, premiereYear, earlierPremiere, resolveDir, finalcutDir, made: [paths], kept: [paths] }.
+ * premiereYear is the version a new blank project was made for.
+ * earlierPremiere is a project an older AnySync left inside SYNCS; it is never moved or changed.
  * xmlDir is where the timelines go. In a shared shoot folder that is always its XML folder.
  */
 function makeProjectFolders(outDir, name, opts = {}) {
-  const out = { xmlDir: outDir, premiere: null, resolveDir: null, finalcutDir: null, made: [], kept: [] };
+  const home = projectHome(outDir);
+  const out = { home, xmlDir: outDir, premiere: null, premiereYear: null, earlierPremiere: null, resolveDir: null, finalcutDir: null, made: [], kept: [] };
   const any = opts.premiere || opts.resolve || opts.finalcut || opts.template;
   const shared = isShoot(outDir);
   if (shared) out.xmlDir = folderIn(outDir, 'xml') || path.join(outDir, 'XML');
@@ -86,29 +120,34 @@ function makeProjectFolders(outDir, name, opts = {}) {
   let premiereDir = null;
   if (opts.template) {
     if (!fs.existsSync(opts.template) || !fs.statSync(opts.template).isDirectory()) throw new Error(`The project template folder is missing: ${opts.template}`);
-    copyTemplate(opts.template, outDir);
-    out.xmlDir = pick(outDir, ['xml', 'edit', 'timelines']) || path.join(outDir, 'XML');
+    copyTemplate(opts.template, home);
+    out.xmlDir = pick(home, ['xml', 'edit', 'timelines']) || path.join(outDir, 'XML');
     const blank = findPrproj(opts.template);
     if (blank) {
       // the template's own Premiere project, renamed for the shoot
-      const target = path.join(outDir, path.relative(opts.template, path.dirname(blank)), `${name}.prproj`);
+      const target = path.join(home, path.relative(opts.template, path.dirname(blank)), `${name}.prproj`);
       if (fs.existsSync(target)) out.kept.push(target);
       else { fs.mkdirSync(path.dirname(target), { recursive: true }); fs.copyFileSync(blank, target); out.made.push(target); }
       out.premiere = target;
     }
-    premiereDir = pick(outDir, ['premiere', 'premiere pro', 'adobe premiere', 'ap']);
+    premiereDir = pick(home, ['premiere', 'premiere pro', 'adobe premiere', 'ap']);
   } else if (!shared) {
     out.xmlDir = path.join(outDir, 'XML');
   }
   fs.mkdirSync(out.xmlDir, { recursive: true });
   if (opts.premiere && !out.premiere) {
-    const r = writePremiereProject(path.join(premiereDir || path.join(outDir, 'Premiere'), `${name}.prproj`));
+    const r = writePremiereProject(path.join(premiereDir || path.join(home, 'Premiere'), `${name}.prproj`));
     (r.kept ? out.kept : out.made).push(r.path);
     out.premiere = r.path;
+    out.premiereYear = r.year || null;
   }
-  const rel = (p) => path.relative(outDir, p) || '.';
+  if (opts.premiere && home !== outDir) {
+    const old = path.join(outDir, 'Premiere', `${name}.prproj`);
+    if (fs.existsSync(old)) out.earlierPremiere = old;
+  }
+  const rel = (p) => path.relative(home, p) || '.';
   if (opts.resolve) {
-    out.resolveDir = pick(outDir, ['resolve', 'davinci', 'davinci resolve']) || path.join(outDir, 'DaVinci Resolve');
+    out.resolveDir = pick(home, ['resolve', 'davinci', 'davinci resolve']) || path.join(home, 'DaVinci Resolve');
     fs.mkdirSync(out.resolveDir, { recursive: true });
     const readme = path.join(out.resolveDir, 'HOW TO OPEN IN RESOLVE.txt');
     fs.writeFileSync(readme, [
@@ -130,10 +169,10 @@ function makeProjectFolders(outDir, name, opts = {}) {
     out.made.push(readme);
   }
   if (opts.finalcut) {
-    out.finalcutDir = pick(outDir, ['final cut', 'final cut pro', 'fcp', 'fcpx']) || path.join(outDir, 'Final Cut Pro');
+    out.finalcutDir = pick(home, ['final cut', 'final cut pro', 'fcp', 'fcpx']) || path.join(home, 'Final Cut Pro');
     fs.mkdirSync(out.finalcutDir, { recursive: true });
   }
   return out;
 }
 
-module.exports = { makeProjectFolders, writePremiereProject, findPrproj };
+module.exports = { makeProjectFolders, writePremiereProject, installedPremiere, blankYear, findPrproj };

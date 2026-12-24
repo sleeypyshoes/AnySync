@@ -7,6 +7,10 @@ const { readShoot, deviceFor } = require('./shootfolder');
 
 const SKIP_DIRS = /^(\.|__MACOSX$|\$RECYCLE\.BIN$|System Volume Information$|Adobe Premiere Pro Auto-Save$|Adobe Premiere Pro Audio Previews$|Adobe Premiere Pro Video Previews$|Proxies?$|Proxy$|CacheClip$|Render Files$|\.Trashes$|THMBNL$|TAKE$|GENERAL$)/i;
 const MADE_BY_ANYSYNC = /^(SYNCS|Review videos)$/i;   // exports and review videos are not footage
+// an editor's own folder, beside the footage: renders and media in there are not footage either
+const isEditorFolder = (name, dir) => /\.fcpbundle$/i.test(name)
+  || (/^Premiere$/i.test(name) && holds(dir, /\.prproj$/i)) || (/^DaVinci Resolve$/i.test(name) && holds(dir, /^HOW TO OPEN IN RESOLVE\.txt$/i));
+const holds = (dir, file) => { try { return fs.readdirSync(dir).some((n) => file.test(n)); } catch (_) { return false; } };
 const PROXY_FILE = /(_proxy|_prx|\.lrv$|S03\.MP4$)/i;
 const MIN_SECONDS = 2.5; // shorter than this is a mic test or a mis-press
 
@@ -17,7 +21,7 @@ function walk(dir, out, depth = 0) {
   for (const e of entries) {
     const full = path.join(dir, e.name);
     if (e.isDirectory()) {
-      if (!SKIP_DIRS.test(e.name) && !MADE_BY_ANYSYNC.test(e.name)) walk(full, out, depth + 1);
+      if (!SKIP_DIRS.test(e.name) && !MADE_BY_ANYSYNC.test(e.name) && !isEditorFolder(e.name, full)) walk(full, out, depth + 1);
     } else if (e.isFile() && !e.name.startsWith('._') && kindOf(e.name) && !PROXY_FILE.test(e.name)) {
       out.push(full);
     }

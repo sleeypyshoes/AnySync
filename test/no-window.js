@@ -145,7 +145,7 @@ const until = async (ok, ms = 20000) => { for (let t = 0; t < ms; t += 50) { if 
   fs.cpSync(path.join(moved, 'Footage'), plain, { recursive: true, preserveTimestamps: true });
   fs.writeFileSync(path.join(plain, 'Wide', 'BROKEN.MP4'), fs.readFileSync(path.join(plain, 'Wide', 'C20260824_0001.MP4')).subarray(0, 3000));
   const p = await sync(plain).done;
-  check('any other folder gets a SYNCS folder as before, and no sync.json', files(plain).includes('SYNCS/XML/plain.xml') && !files(plain).some((f) => /sync\.json|Misc/.test(f)));
+  check('any other folder gets a SYNCS folder as before, and no sync.json', files(plain).includes('SYNCS/XML/plain.xml') && files(plain).includes('Premiere/plain.prproj') && !files(plain).some((f) => /sync\.json|Misc/.test(f)));
   check('a broken clip is listed and the rest is finished', p.code === 0 && p.last.result === 'check' && p.last.notes.some((n) => /BROKEN\.MP4 \(Wide\) was left out/.test(n)), JSON.stringify(p.last));
 
   console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
