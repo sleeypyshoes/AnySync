@@ -1,0 +1,15 @@
+AnySync for Raspberry Pi (64-bit, Pi 4 or 5)
+
+This version has no window. It syncs a shoot folder and makes the editor timelines.
+
+1. Unpack:   tar xzf AnySync-*-pi.tar.gz
+2. Install:  AnySync-*-pi/install.sh
+3. Sync:     ~/.local/bin/anysync --sync "/path/to/shoot"
+
+It pauses by itself while Multicam or PiPrompter says it is recording. Older versions of
+those two don't say so yet, so don't run it during a shoot.
+
+To time it, use a COPY of a shoot and add:  --again --time
+The last line then also says how long each part took and the most memory AnySync used.
+Fingerprints of the sound are remembered in ~/.cache/anysync, so for a fair second
+timing delete that folder first.

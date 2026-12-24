@@ -146,6 +146,9 @@ It writes one line of JSON at a time, `{"step":"sync","progress":0.4}`, and ends
 pauses. `--editors premiere,resolve,finalcut` picks the editors, `--editors none` only
 syncs, and `--again` syncs afresh even when the shoot already holds an up-to-date sync.
 
+`npm run dist:pi` packs this for a Raspberry Pi 4 or 5 with the 64-bit system. It uses
+the Pi's own Node (18.15 or newer), ffmpeg and ffprobe.
+
 ## Tests
 
 ```
@@ -168,6 +171,7 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | --- | --- |
 | `src/engine/probe.js`, `scan.js` | Read metadata, group files into devices |
 | `src/engine/shootfolder.js` | Which folder is which camera or recorder, and `shoot.json` |
+| `tools/build-pi.js` | Packs the Raspberry Pi version, which has no window |
 | `src/engine/syncfile.js` | The sync kept in a shared shoot folder |
 | `src/cli.js`, `src/engine/shootjob.js` | Sync and export with no window |
 | `src/engine/busy.js` | Wait while another studio app is recording |

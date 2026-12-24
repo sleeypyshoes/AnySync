@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 'use strict';
-// AnySync with no window:   --sync <shoot folder> [--editors premiere,resolve,finalcut] [--again]
+// AnySync with no window:   --sync <shoot folder> [--editors premiere,resolve,finalcut] [--again] [--time]
 //
 // Writes one line of JSON at a time to standard output:
 //   {"step":"sync","progress":0.4}                     and "paused":"multicam" while that app is recording
 //   {"result":"ready","notes":[]}                      the last line: ready, check or stopped
+//                                                    with --time, also how long it took and the memory used
 // Leaves with 0 for ready and check, 1 for stopped, 2 for a command it doesn't understand.
 //
 // Runs on plain Node, so a Raspberry Pi needs no Electron. The installed app takes the same
@@ -13,15 +14,15 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const USAGE = 'Use: --sync <shoot folder> [--editors premiere,resolve,finalcut|none] [--again]';
+const USAGE = 'Use: --sync <shoot folder> [--editors premiere,resolve,finalcut|none] [--again] [--time]';
 
-/** { folder, editors, again }, or null when --sync isn't among the arguments. Throws on a mistake. */
+/** { folder, editors, again, time }, or null when --sync isn't among the arguments. Throws on a mistake. */
 function readArgs(argv) {
   const at = argv.indexOf('--sync');
   if (at < 0) return null;
   const folder = argv[at + 1];
   if (!folder || folder.startsWith('--')) throw new Error(`Which folder? ${USAGE}`);
-  const out = { folder, editors: undefined, again: argv.includes('--again') };
+  const out = { folder, editors: undefined, again: argv.includes('--again'), time: argv.includes('--time') };
   const ed = argv.indexOf('--editors');
   if (ed >= 0) {
     const { EDITORS } = require('./engine/shootjob');
@@ -50,6 +51,7 @@ async function main(argv, { dataDir, cacheDir } = {}) {
   try { os.setPriority(os.constants.priority.PRIORITY_LOW); } catch (_) { /* only slower for others */ }
   const stopper = new AbortController();
   for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => stopper.abort());
+  const began = Date.now();
   let last = '';
   const { runShoot } = require('./engine/shootjob');
   const r = await runShoot(args.folder, {
@@ -61,7 +63,10 @@ async function main(argv, { dataDir, cacheDir } = {}) {
       if (text !== last) { last = text; say(line); }
     },
   });
-  say({ result: r.result, notes: r.notes });
+  const time = args.time ? {
+    time: { seconds: Math.round((Date.now() - began) / 100) / 10, parts: r.timings || [], memoryMB: Math.round(process.resourceUsage().maxRSS / 1024) },
+  } : {};
+  say({ result: r.result, notes: r.notes, ...time });
   return r.result === 'stopped' ? 1 : 0;
 }
 

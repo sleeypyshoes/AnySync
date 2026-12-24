@@ -6,7 +6,6 @@ const path = require('path');
 const engine = require('./index');
 const { Gate } = require('./jobs');
 const { freeBytes } = require('./cloud');
-const { isShoot } = require('./shootfolder');
 const { readSync, writeSync } = require('./syncfile');
 const { watchBusy } = require('./busy');
 
@@ -24,7 +23,7 @@ const isCard = (dir) => ['DCIM', path.join('PRIVATE', 'M4ROOT'), path.join('PRIV
  *   openShoot    the folder open in AnySync's window, or null
  *   onStep       gets { step: 'sync' | 'conform', progress: 0..1, paused?: app id }
  *   signal       AbortSignal: stops cleanly
- * Returns { result: 'ready' | 'check' | 'stopped', notes: [text], files: [paths] }. Never throws.
+ * Returns { result: 'ready' | 'check' | 'stopped', notes: [text], files: [paths], timings: [text] }. Never throws.
  */
 async function runShoot(folder, options = {}) {
   const notes = [];
@@ -94,7 +93,7 @@ async function runShoot(folder, options = {}) {
     // a mic test that was too short is worth a note, but nobody has to look at it
     const broken = scan.skipped.some((s) => !s.short);
     const check = broken || scan.note || unsynced.length || report.uncertain || report.warnings.length;
-    return { result: check ? 'check' : 'ready', notes, files, shoot: isShoot(root) };
+    return { result: check ? 'check' : 'ready', notes, files, timings: saved ? [] : report.timings.map((t) => `${t.label}: ${t.text}${t.note ? ` (${t.note})` : ''}`) };
   } catch (e) {
     return stop(stopping() ? 'Stopped before it finished.' : String((e && e.message) || e));
   } finally {
