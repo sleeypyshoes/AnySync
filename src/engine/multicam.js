@@ -6,6 +6,7 @@ const { secondsOfDay } = require('./sync');
 const { chooseShots, findPauses } = require('./autocut');
 const { loadLevels } = require('./levels');
 const { mapLimit } = require('./scan');
+const { takeNames } = require('./takenames');
 
 const SPARE_SECONDS = 10;   // recorder sound kept either side of a take, so a cut can be stretched
 
@@ -17,7 +18,7 @@ const SPARE_SECONDS = 10;   // recorder sound kept either side of a take, so a c
  *   options.levels    Map of path -> levels, from levelsFor()
  *
  * Returns { projectName, rate, width, height, autoCut, takes: [{
- *   name, fullName, startTod,                    "Take 1", and the same with the shoot's name in front
+ *   name, folder, fullName, startTod,            "Intro", "01 Intro", and that with the shoot's name in front
  *   startF, endF, lengthF,                       the take inside its "Everything in sync" timeline
  *   cameras: [{ deviceId, name, channels, clips }],
  *   recorders: [{ deviceId, name, channels, clips }],
@@ -39,7 +40,7 @@ function buildMulticam(synced, options = {}) {
     else stretches.push({ start: c.start, end: endOf(c) });
   }
 
-  const pad = String(stretches.length).length;
+  const names = nameTakes(stretches, confirmed, tl.projectName);
   const takes = stretches.map((st, i) => {
     const touching = confirmed.filter((c) => c.start < st.end && endOf(c) > st.start);
     const sound = touching.filter((c) => c.kind !== 'video');
@@ -85,16 +86,56 @@ function buildMulticam(synced, options = {}) {
       cameras: cameras.map((d) => d.clips), startF, endF, main: mainIndex, pauses, fps, seed: `${first.clockStart}|${first.name}`,
     }).map((s) => ({ ...s, clip: cameras[s.camera].clips.find((p) => p.startF <= s.startF && s.startF < p.endF) }));
 
-    const number = `Take ${String(i + 1).padStart(pad, '0')}`;
     return {
-      name: stretches.length > 1 ? number : tl.projectName,
-      fullName: stretches.length > 1 ? `${tl.projectName} - ${number}` : tl.projectName,
+      ...names[i],
       startTod: secondsOfDay(st.start), startF, endF,
       lengthF: Math.max(endF, ...playing.map((p) => p.endF)),
       cameras, recorders, shots,
     };
   });
   return { projectName: tl.projectName, rate: tl.rate, width: tl.width, height: tl.height, autoCut: !!options.autoCut, takes };
+}
+
+/**
+ * What each take is called: its name on the PiPrompter, or else "Take 1", "Take 2" by order.
+ * Named takes get their number on the folder, so folders stay in shooting order.
+ */
+function nameTakes(stretches, clips, projectName) {
+  const known = takeNames(clips.map((c) => c.path));
+  const pad = String(stretches.length).length;
+  let names = stretches.map((st) => {
+    // seconds of the take each name was recorded for, sound first: a camera can roll across several
+    const found = new Map();
+    const count = (list) => {
+      for (const c of list) {
+        const shared = Math.min(st.end, c.start + c.duration) - Math.max(st.start, c.start);
+        if (shared > 0 && known.has(c.path)) found.set(known.get(c.path), (found.get(known.get(c.path)) || 0) + shared);
+      }
+    };
+    const byStart = [...clips].sort((a, b) => a.start - b.start);
+    count(byStart.filter((c) => c.kind !== 'video'));
+    if (!found.size) count(byStart.filter((c) => c.kind === 'video'));
+    const longest = Math.max(...found.values());
+    const all = [...found].filter(([, s]) => s >= Math.min(longest, 5)).map(([name]) => name);
+    return all.length > 2 ? `${all[0]} + ${all.length - 1} more` : all.join(' + ') || null;
+  });
+  const anyNamed = names.some(Boolean);
+  if (!anyNamed && names.length === 1) return [{ name: projectName, folder: projectName, fullName: projectName }];
+  const base = names.map((name, i) => name || `Take ${String(i + 1).padStart(pad, '0')}`);
+  // the same name twice: both get the time they started, to the second if the minute is not enough
+  const clock = (i, parts) => {
+    const s = Math.floor(secondsOfDay(stretches[i].start));
+    return [s / 3600, (s / 60) % 60, s % 60].slice(0, parts).map((v) => String(Math.floor(v)).padStart(2, '0')).join('.');
+  };
+  names = base;
+  for (const parts of [2, 3]) {
+    const same = (name) => names.filter((n) => n.toLowerCase() === name.toLowerCase()).length;
+    names = names.map((name, i) => (same(name) > 1 ? `${base[i]} (${clock(i, parts)})` : name));
+  }
+  return names.map((name, i) => {
+    const folder = anyNamed ? `${String(i + 1).padStart(2, '0')} ${name}` : name;
+    return { name, folder, fullName: `${projectName} - ${folder}` };
+  });
 }
 
 /** Splits startF..endF into parts to play (nothing covers them for a second or more) and parts to switch off. */

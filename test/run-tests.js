@@ -287,6 +287,51 @@ function check(name, ok, detail) {
     const found = findPauses([{ levels: talk, at: 2, from: 0, to: 30 }], 32);
     check('auto cut: finds a one second pause where it is', found.length === 1 && Math.abs(found[0].start - 12) < 0.05 && Math.abs(found[0].end - 13) < 0.05, JSON.stringify(found));
   }
+  // ---- take names from the PiPrompter
+  {
+    const { takeNames } = require('../src/engine/takenames');
+    const dir = path.join(outDir, 'take-names');
+    fs.rmSync(dir, { recursive: true, force: true });
+    const put = (rel, text = '') => { const f = path.join(dir, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); return f; };
+    const session = (name, ...files) => JSON.stringify({ name, named: false, script: { text: 'SECRET SCRIPT' }, masters: files.map((file) => ({ file, started: 1767261600 })) });
+    put('takes/session_2026-01-01_10-00-00.json', session('Intro', 'audio_a/run_01.wav', 'audio_a/run_02.wav'));
+    put('takes/session_2026-01-01_11-00-00.json', session('Outro', 'audio_b\\run_01.wav'));
+    put('takes/session_2026-01-01_12-00-00.json', session('Freestyle 2026-01-01 12.00', 'audio_c/run_09.wav'));
+    put('takes/session_2026-01-01_13-00-00.json', '{"name": "SECRET SCRIPT');
+    put('job/2026-01-01 1000 Folder name/Misc/Session/session_2026-01-01_10-00-00.json', session('Real name', 'audio_a/run_01.wav'));
+    const files = {
+      first: put('takes/audio_a/run_01.wav'), second: put('takes/audio_a/run_02.wav'), other: put('takes/audio_b/run_01.wav'),
+      madeUp: put('takes/audio_c/run_09.wav'), unlisted: put('takes/audio_d/x.wav'),
+      renamed: put('job/2026-01-01 1000 Folder name/Audio/Clean/Real name - Sound clean, part 1.wav'),
+      camera: put('job/2026-01-01 1000 Folder name/Footage/Camera A/PRIVATE/M4ROOT/CLIP/C0001.MP4'),
+      folderOnly: put('job/2026-01-01 1100 Second take/Audio/run_01.wav'), noName: put('job/2026-01-01 1200 Untitled/Audio/run_01.wav'),
+    };
+    const names = takeNames(Object.values(files));
+    const got = Object.keys(files).map((k) => names.get(files[k]) || '-').join('|');
+    check('take names: from the session file, then the delivered folder, never a made-up one', got === 'Intro|Intro|Outro|-|-|Real name|Real name|Second take|-', got);
+
+    // in the exports: takes sharing a name, and one without
+    const sounds = result.clips.filter((c) => c.kind !== 'video');
+    const written = [...new Set(sounds.map((c) => path.dirname(c.path)))].map((d) => {
+      const f = path.join(d, 'session_test.json');
+      fs.writeFileSync(f, session('A & B', ...sounds.filter((c) => path.dirname(c.path) === d).map((c) => c.name)));
+      return f;
+    });
+    try {
+      const named = E.buildMulticam(synced, {});
+      const heard = named.takes.filter((t) => t.recorders.length).map((t) => t.name);
+      check('take names: the same name twice gets the time on each', heard.length > 1 && new Set(heard).size === heard.length && heard.every((n) => /^A & B \(\d\d\.\d\d(\.\d\d)?\)$/.test(n)), heard.join('|'));
+      check('take names: a take without one keeps its number', named.takes.every((t, i) => t.recorders.length || t.name === `Take ${i + 1}`));
+      check('take names: folders are numbered in shooting order', named.takes.every((t, i) => t.folder === `0${i + 1} ${t.name}`), named.takes.map((t) => t.folder).join('|'));
+      const o = E.exportAll(synced, path.join(dir, 'out'), { report: false, multicam: { premiere: true, resolve: true, finalcut: true } });
+      const texts = o.files.map((f) => fs.readFileSync(f, 'utf8'));
+      const bins = [...walk(parseXml(texts[0]))].filter((n) => n.name === 'bin').map((n) => n.children.find((c) => c.name === 'name').text);
+      const plainText = (s) => s.replace(/&amp;/g, '&');
+      check('take names: Premiere and Final Cut show them', named.takes.every((t) => bins.map(plainText).includes(t.folder) && plainText(texts[0]).includes(`<name>${t.name} - Everything in sync</name>`) && plainText(texts[1]).includes(`<event name="TEST SHOOT - ${t.folder}">`)));
+      check('take names: nothing else from the session file is passed on', !texts.some((x) => x.includes('SECRET')) && !JSON.stringify(named).includes('SECRET'));
+    } finally { written.forEach((f) => fs.rmSync(f, { force: true })); }
+  }
+
   // ---- projects kept inside the app
   {
     const pdir = path.join(outDir, 'projects');

@@ -159,7 +159,7 @@ function exportMulticamXmeml(mc, result, tl, opts = {}) {
 
   const sequences = mc.takes.map((take) => {
     const syncId = `sequence-${nextSequence++}`, cutId = `sequence-${nextSequence++}`;
-    return bin(take.name, everythingInSync(take, syncId) + cuts(take, cutId, syncId));
+    return bin(take.folder, everythingInSync(take, syncId) + cuts(take, cutId, syncId));
   }).join('');
   const body = (footage ? bin('Footage', footage) : '') + (audio ? bin('Audio', audio) : '') + bin('Sequences', sequences);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n<xmeml version="4"><project><name>${esc(mc.projectName)}</name><children>${body}</children></project></xmeml>\n`;

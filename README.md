@@ -77,6 +77,12 @@ event in Final Cut) named after it, with two timelines:
   never picks a camera that wasn't rolling. Nothing that was said is taken out, and the same
   footage always gives the same cut.
 
+Takes recorded with the PiPrompter keep the name they had there, numbered in shooting order
+(`01 Intro`, `02 Outro`). AnySync finds it in the `session_….json` kept with the sound, or in the name
+of the delivered folder. That file also holds the script, which AnySync never keeps or passes on. If
+only the sound files were copied, the name is gone and the takes are called Take 1, Take 2 and so on,
+like any other shoot. Two takes with one name also get the time they started.
+
 | Editor | File | How the sound works |
 | --- | --- | --- |
 | Premiere Pro | `<shoot> multicam.xml` | Each cut's sound comes from inside Everything in sync, so it follows when you stretch a cut, and a sound you turn off there is off in every cut |
@@ -172,6 +178,7 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | `src/engine/timeline.js` | Build the four sequences |
 | `src/engine/export-xmeml.js`, `export-fcpxml.js` | Write the editor files |
 | `src/engine/multicam.js`, `autocut.js`, `levels.js` | Multicam takes, and choosing the cuts from the pauses |
+| `src/engine/takenames.js` | What each take was called on the PiPrompter |
 | `src/engine/export-multicam-xmeml.js`, `export-multicam-fcpxml.js` | Write the multicam timelines |
 | `src/engine/report.js` | The sync report |
 | `src/engine/edits.js` | Clips taken out on the Timeline tab, lav-only timelines |
