@@ -91,7 +91,7 @@ function buildReport(result, fps) {
     ['Checking against long recordings', t.refine, ''],
     ['Total', t.total, t.audioSeconds && t.total ? `${Math.round(t.audioSeconds / (t.total / 1000))}x faster than real time` : ''],
   ].map(([label, ms, note]) => ({ label, ms, text: took(ms), note }));
-  return { fps, reference: ref ? ref.name : null, clockMaster: master ? master.name : null, counts: result.counts, uncertain: result.uncertain || 0, devices, matrix, clips, timings, warnings: result.warnings, anchorPairs: result.anchorPairs };
+  return { fps, reference: ref ? ref.name : null, clockMaster: master ? master.name : null, counts: result.counts, uncertain: result.uncertain || 0, devices, matrix, clips, skipped: result.skipped || [], timings, warnings: result.warnings, anchorPairs: result.anchorPairs };
 }
 
 function csvCell(v) {
@@ -108,6 +108,7 @@ function reportCsv(rep) {
       c.residualFrames != null ? c.residualFrames.toFixed(2) : '', c.matchedTo, c.score != null ? c.score.toFixed(3) : '', c.z != null ? c.z.toFixed(1) : '',
       c.driftPpm != null ? c.driftPpm.toFixed(1) : '', c.duration.toFixed(2), c.reason]);
   }
+  for (const s of rep.skipped || []) rows.push([s.track, s.name, 'left out', ...Array(12).fill(''), s.reason]);
   return rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
 
@@ -132,6 +133,10 @@ function reportText(rep, projectName) {
     const w = Math.max(14, ...rep.matrix.map((r) => r.name.length + 2));
     L.push(' '.repeat(w) + rep.matrix.map((r) => r.name.padEnd(w)).join(''));
     for (const r of rep.matrix) L.push(r.name.padEnd(w) + r.cells.map((c) => (c.tc || '-').padEnd(w)).join(''));
+  }
+  if (rep.skipped && rep.skipped.length) {
+    L.push('', 'FILES LEFT OUT');
+    for (const s of rep.skipped) L.push(`  ${s.track ? s.track + ': ' : ''}${s.name}, ${s.reason}`);
   }
   L.push('', 'TIME TAKEN');
   for (const t of rep.timings) L.push(`  ${t.label.padEnd(34)} ${t.text.padStart(10)}  ${t.note}`);

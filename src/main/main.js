@@ -1,10 +1,25 @@
 'use strict';
 const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+// --sync <folder>: sync and export with no window, then leave (src/cli.js)
+if (app.isPackaged && process.argv.includes('--sync')) {
+  const dataDir = app.getPath('userData');
+  if (app.dock) app.dock.hide();
+  require('../cli').main(process.argv.slice(1), { dataDir, cacheDir: require('path').join(dataDir, 'fingerprints') }).then((code) => app.exit(code));
+  return;
+}
 const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
 const engine = require('../engine');
 const updates = require('./updates');
+const studio = require('./studio');
+const { startOptions, lastPlace, look } = require('./window');
+
+// one copy at a time: starting AnySync again brings this window forward
+const start = startOptions(process.argv);
+// the options are sent along ready-made: the argv that second-instance gets can be in another order
+if (!app.requestSingleInstanceLock(start)) { app.exit(0); return; }
+let openNext = start.folder;   // the folder to open once the page is ready
 
 let win = null;
 let lastSynced = null;
@@ -16,9 +31,12 @@ let project = { id: null, createdAt: null, ui: null, stale: false, folder: null 
 const projectsDir = () => path.join(app.getPath('userData'), 'projects');
 
 function createWindow() {
+  const place = lastPlace();
   win = new BrowserWindow({
     width: 1320,
     height: 880,
+    ...place.bounds,
+    fullscreen: !!start.fullScreen,
     minWidth: 980,
     minHeight: 640,
     backgroundColor: '#0C0B14',   // the Midnight theme's background, until the page has loaded
@@ -26,12 +44,31 @@ function createWindow() {
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false },
   });
+  if (place.maximized && !start.fullScreen) win.maximize();
+  look(win, (on) => send('full-screen', on));
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.on('closed', () => { win = null; });
 }
 
+app.on('second-instance', (_e, _argv, _cwd, sent) => {
+  const o = sent || {};
+  if (!win) { openNext = o.folder || null; if (app.isReady()) createWindow(); return; }
+  if (win.isMinimized()) win.restore();
+  win.show(); win.focus();
+  if (o.fullScreen != null) win.setFullScreen(o.fullScreen);
+  if (o.folder) send('open-folder', o.folder);
+});
+// an installed copy tells the other studio apps it is here; one run from source keeps quiet
+const inStudio = !!process.env.GORILLAGEAR_STUDIO_DIR || (process.platform === 'win32' ? updates.canSelfUpdate() : app.isPackaged);
+app.on('will-quit', () => { if (inStudio) studio.stopped(); });
+ipcMain.handle('start-folder', () => { const f = openNext; openNext = null; return f; });
+ipcMain.handle('full-screen', (_e, on) => { if (win) win.setFullScreen(on == null ? !win.isFullScreen() : !!on); });
+ipcMain.handle('is-full-screen', () => !!(win && win.isFullScreen()));
+ipcMain.handle('shared-theme', () => (inStudio ? studio.sharedTheme() : null));
+
 app.whenReady().then(() => {
   createWindow();
+  if (inStudio) studio.started([process.env.APPIMAGE || process.execPath]);
   updates.init({ onState: (st) => send('update-state', st), isBusy: () => !!(proxyJob || deliverJob || reviewJob) });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
@@ -80,7 +117,46 @@ ipcMain.handle('pick-outdir', async (_e, suggested) => {
   return r.canceled ? null : r.filePaths[0];
 });
 
-ipcMain.handle('scan', (_e, root) => engine.scanFolder(root, (done, total, name) => send('progress', { stage: 'Reading files', detail: name, fraction: total ? done / total : 0 })));
+// A shared shoot folder keeps its own copy of the sync, so another machine can carry on from it
+let lastScan = null;   // { root, files } of the folder scanned last
+ipcMain.handle('scan', async (_e, root) => {
+  const scan = await engine.scanFolder(root, (done, total, name) => send('progress', { stage: 'Reading files', detail: name, fraction: total ? done / total : 0 }));
+  lastScan = { root, files: scan.files };
+  return { ...scan, savedSync: !!engine.readSync(root, scan.files) };
+});
+/** Opens the sync kept in the shoot folder that was just scanned. */
+ipcMain.handle('open-saved-sync', (_e, root) => {
+  const saved = lastScan && lastScan.root === root ? engine.readSync(root, lastScan.files) : null;
+  if (!saved) return null;
+  lastSynced = saved.synced;
+  edits = { removed: saved.removed };
+  const { result } = lastSynced;
+  const devices = result.devices.map((d) => ({ id: d.id, name: d.name, type: d.type, clips: result.clips.filter((c) => c.deviceId === d.id) }));
+  return { devices, name: lastSynced.timelines.projectName, machine: saved.machine, at: saved.at, synced: summary() };
+});
+/**
+ * The shoot saved in the app for a folder, unless the folder itself holds a newer sync
+ * (made overnight on another machine, say). Returns its id, or null to scan the folder.
+ */
+ipcMain.handle('find-shoot', (_e, root) => {
+  const key = (p) => { const r = path.resolve(p); return process.platform === 'linux' ? r : r.toLowerCase(); };
+  const p = engine.projects.listProjects(projectsDir()).find((x) => x.root && key(x.root) === key(root));
+  const at = p && engine.syncedAt(root);
+  return p && !(at && String(p.updatedAt) < at) ? p.id : null;
+});
+function saveToShoot() {
+  const root = project.ui && project.ui.root;
+  if (!root || !lastSynced) return;
+  try { engine.writeSync(root, lastSynced, { removed: edits.removed, files: lastScan && lastScan.root === root ? lastScan.files : null, appVersion: app.getVersion() }); }
+  catch (e) { logProblem('saving the sync in the shoot folder', e); }
+}
+/** Says which shoot this window has open, so a sync with no window leaves it alone. */
+let toldOpen = null;
+function tellOpen(root) {
+  if (root === toldOpen) return;
+  toldOpen = root;
+  try { fs.writeFileSync(path.join(app.getPath('userData'), 'open-shoot.json'), JSON.stringify({ pid: process.pid, root })); } catch (_) { /* only a courtesy */ }
+}
 
 ipcMain.handle('probe-paths', async (_e, paths) => {
   const { clips, skipped } = await engine.probePaths(paths, (done, total, name) => send('progress', { stage: 'Reading files', detail: name, fraction: total ? done / total : 0 }));
@@ -132,17 +208,19 @@ function saveNow() {
 app.on('before-quit', () => { if (saveTimer) saveNow(); });
 
 ipcMain.handle('projects-list', () => engine.projects.listProjects(projectsDir()));
-ipcMain.handle('project-save', (_e, ui, stale) => { project.ui = ui; project.stale = !!stale; saveSoon(); return project.id; });
+ipcMain.handle('project-save', (_e, ui, stale) => { project.ui = ui; tellOpen(ui.root || null); project.stale = !!stale; saveSoon(); return project.id; });
 ipcMain.handle('project-new', (_e, folderId) => {
   if (saveTimer) saveNow();
   lastSynced = null; edits = { removed: [] };
   project = { id: null, createdAt: null, ui: null, stale: false, folder: folderId || null };
+  tellOpen(null);
   return true;
 });
 ipcMain.handle('project-open', (_e, id) => {
   if (saveTimer) saveNow();
   const p = engine.projects.loadProject(projectsDir(), id);
   project = { id: p.id, createdAt: p.createdAt, ui: p.ui, stale: !!p.stale, folder: p.folder || null };
+  tellOpen((p.ui && p.ui.root) || null);
   edits = { removed: (p.edits && p.edits.removed) || [] };
   lastSynced = null;
   if (p.synced && p.synced.result) {
@@ -178,6 +256,7 @@ ipcMain.handle('project-move', (_e, id, folderId) => {
 ipcMain.handle('edits-set', (_e, removed) => {
   edits = { removed: Array.isArray(removed) ? removed.map(String) : [] };
   saveSoon();
+  saveToShoot();
   return summary();
 });
 
@@ -194,6 +273,7 @@ ipcMain.handle('sync', (_e, input) => new Promise((resolve, reject) => {
       edits = { removed: edits.removed.filter((p) => still.has(p)) };
       project.stale = false;
       saveSoon();
+      saveToShoot();
       resolve(summary());
     } else if (m.type === 'error') reject(new Error(m.message));
   });

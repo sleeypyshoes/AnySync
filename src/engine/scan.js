@@ -3,8 +3,10 @@
 const fs = require('fs');
 const path = require('path');
 const { probeFile, kindOf } = require('./probe');
+const { readShoot, deviceFor } = require('./shootfolder');
 
 const SKIP_DIRS = /^(\.|__MACOSX$|\$RECYCLE\.BIN$|System Volume Information$|Adobe Premiere Pro Auto-Save$|Adobe Premiere Pro Audio Previews$|Adobe Premiere Pro Video Previews$|Proxies?$|Proxy$|CacheClip$|Render Files$|\.Trashes$|THMBNL$|TAKE$|GENERAL$)/i;
+const MADE_BY_ANYSYNC = /^(SYNCS|Review videos)$/i;   // exports and review videos are not footage
 const PROXY_FILE = /(_proxy|_prx|\.lrv$|S03\.MP4$)/i;
 const MIN_SECONDS = 2.5; // shorter than this is a mic test or a mis-press
 
@@ -15,7 +17,7 @@ function walk(dir, out, depth = 0) {
   for (const e of entries) {
     const full = path.join(dir, e.name);
     if (e.isDirectory()) {
-      if (!SKIP_DIRS.test(e.name)) walk(full, out, depth + 1);
+      if (!SKIP_DIRS.test(e.name) && !MADE_BY_ANYSYNC.test(e.name)) walk(full, out, depth + 1);
     } else if (e.isFile() && !e.name.startsWith('._') && kindOf(e.name) && !PROXY_FILE.test(e.name)) {
       out.push(full);
     }
@@ -52,21 +54,10 @@ async function probePaths(paths, onProgress) {
     done++;
     if (onProgress) onProgress(done, unique.length, path.basename(f));
     if (!clip) { skipped.push({ path: f, reason: 'unreadable or empty' }); return null; }
-    if (clip.duration < MIN_SECONDS) { skipped.push({ path: f, reason: `only ${clip.duration.toFixed(1)} s long` }); return null; }
+    if (clip.duration < MIN_SECONDS) { skipped.push({ path: f, short: true, reason: `only ${clip.duration.toFixed(1)} s long` }); return null; }
     return clip;
   })).filter(Boolean);
   return { clips, skipped };
-}
-
-/** The folder that names a clip's device: the first folder under the root that differs between clips. */
-function deviceFolder(root, file) {
-  const rel = path.relative(root, path.dirname(file));
-  if (!rel || rel.startsWith('..')) return path.basename(path.dirname(file));
-  const parts = rel.split(path.sep);
-  // Camera cards bury clips in fixed folders; name the device after the folder above them.
-  const cardDirs = /^(PRIVATE|M4ROOT|CLIP|DCIM|AVCHD|BDMV|STREAM|CONTENTS|XDROOT|\d{3}[A-Z_0-9]{5})$/i;
-  const meaningful = parts.filter((p) => !cardDirs.test(p));
-  return meaningful[0] || parts[0];
 }
 
 let nextId = 1;
@@ -76,22 +67,23 @@ function newDevice(name, type) {
 
 /**
  * Groups clips into devices. Clips in one folder that come from different camera
- * bodies (model or serial differs) are split; the user can merge or split afterwards.
+ * bodies (model or serial differs) are split, unless shoot.json says the folder is one
+ * device; the user can merge or split afterwards.
  */
-function groupIntoDevices(clips, root) {
+function groupIntoDevices(clips, root, shoot = null) {
   const groups = new Map();
   for (const c of clips) {
-    const folder = root ? deviceFolder(root, c.path) : path.basename(path.dirname(c.path));
-    const body = c.kind === 'video' && (c.serial || c.model) ? `${c.model || ''}#${c.serial || ''}` : '';
-    const key = `${c.kind}|${folder}`;
-    if (!groups.has(key)) groups.set(key, new Map());
-    const byBody = groups.get(key);
+    const folder = path.basename(path.dirname(c.path));
+    const from = root ? deviceFor(root, c.path, shoot) : { key: folder, name: folder, listed: false };
+    const body = !from.listed && c.kind === 'video' && (c.serial || c.model) ? `${c.model || ''}#${c.serial || ''}` : '';
+    const key = `${c.kind}|${from.key}`;
+    if (!groups.has(key)) groups.set(key, { kind: c.kind, folder: from.name, byBody: new Map() });
+    const { byBody } = groups.get(key);
     if (!byBody.has(body)) byBody.set(body, []);
     byBody.get(body).push(c);
   }
   const devices = [];
-  for (const [key, byBody] of groups) {
-    const [kind, folder] = key.split('|');
+  for (const { kind, folder, byBody } of groups.values()) {
     const split = byBody.size > 1;
     for (const [body, list] of byBody) {
       const model = list.find((c) => c.model);
@@ -106,9 +98,15 @@ function groupIntoDevices(clips, root) {
   return devices;
 }
 
+const sizeOf = (f) => { try { return fs.statSync(f).size; } catch (_) { return 0; } };
+
 async function scanFolder(root, onProgress) {
   const { clips, skipped } = await probePaths([root], onProgress);
-  return { root, devices: groupIntoDevices(clips, root), skipped };
+  const shoot = readShoot(root);
+  return {
+    root, files: [...clips, ...skipped].map((c) => ({ path: c.path, size: sizeOf(c.path) })), name: shoot.name, note: shoot.note, devices: groupIntoDevices(clips, root, shoot),
+    skipped: skipped.map((s) => ({ ...s, track: deviceFor(root, s.path, shoot).name })),
+  };
 }
 
 module.exports = { scanFolder, probePaths, groupIntoDevices, newDevice, mapLimit };

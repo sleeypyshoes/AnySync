@@ -270,6 +270,15 @@ function check(name, ok, detail) {
     }
     const oneCam = E.exportAll(E.applyEdits(synced, { removed: result.clips.filter((c) => c.deviceName === 'CAM2_FX30').map((c) => c.path) }), path.join(mdir, 'one'), { multicam: { premiere: true } });
     check('one camera: no multicam file, and it says so', oneCam.multicamSkipped && oneCam.files.length === 0);
+    // a shared shoot folder: beside the other timelines, named so another app's are never replaced
+    const shared = path.join(mdir, 'shared');
+    fs.mkdirSync(shared, { recursive: true });
+    fs.writeFileSync(path.join(shared, 'shoot.json'), JSON.stringify({ format: 'shoot', version: 1, name: 'TEST SHOOT' }));
+    const inShoot = E.exportAll(synced, shared, { premiere: true, report: false, multicam: { premiere: true, resolve: true, finalcut: true }, projects: { resolve: true } });
+    const names = inShoot.files.map((f) => path.relative(shared, f).split(path.sep).join('/')).join('|');
+    check('a shared shoot folder: multicam files go in XML and say synced', names === ['synced.xml', 'synced multicam.xml', 'synced multicam.fcpxml', 'synced multicam for Resolve.fcpxml', 'synced cuts for Resolve.xml'].map((n) => `XML/TEST SHOOT ${n}`).join('|'), names);
+    const howTo = fs.readFileSync(path.join(inShoot.projects.resolve, 'HOW TO OPEN IN RESOLVE.txt'), 'utf8');
+    check('a shared shoot folder: the Resolve instructions name the files that are there', ['.xml', ' multicam for Resolve.fcpxml', ' cuts for Resolve.xml'].every((n) => howTo.includes(`TEST SHOOT synced${n}`)));
   }
   {
     const { chooseShots, findPauses } = require('../src/engine/autocut');
@@ -462,6 +471,33 @@ function check(name, ok, detail) {
   const out2 = E.exportAll(synced, path.join(outDir, 'with-proxies'), { finalcut: true }, map);
   const fx2 = fs.readFileSync(out2.files[0], 'utf8');
   check('Final Cut export links the proxies', (fx2.match(/kind="proxy-media"/g) || []).length === fxClips.length);
+  {
+    // one proxy Final Cut refuses stops the whole import, so those are left out
+    const { finalCutTakes } = require('../src/engine/fcpx-proxy');
+    const good = px.results[0].proxy;
+    const badDir = path.join(outDir, 'refused-proxies');
+    fs.rmSync(badDir, { recursive: true, force: true });
+    fs.mkdirSync(badDir, { recursive: true });
+    const at = (n) => path.join(badDir, n);
+    for (const n of ['a.LRF', 'a.LRV', 'a.mxf']) fs.copyFileSync(good, at(n));
+    fs.writeFileSync(at('cut-short.mp4'), fs.readFileSync(good).subarray(0, 4000));
+    const enc = (n, ...args) => execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25:d=0.4', '-pix_fmt', 'yuv420p', ...args, at(n)]);
+    enc('hvc1.mp4', '-c:v', 'libx265', '-tag:v', 'hvc1', '-x265-params', 'log-level=error');
+    enc('hev1.mp4', '-c:v', 'libx265', '-tag:v', 'hev1', '-x265-params', 'log-level=error');
+    enc('prores.mov', '-c:v', 'prores_ks', '-profile:v', '0', '-pix_fmt', 'yuv422p10le');
+    enc('mpeg4.mp4', '-c:v', 'mpeg4');
+    const takes = [good, ...['hvc1.mp4', 'prores.mov'].map(at)];
+    const refuses = ['a.LRF', 'a.LRV', 'a.mxf', 'cut-short.mp4', 'hev1.mp4', 'mpeg4.mp4', 'gone.mp4'].map(at);
+    const wrong = [...takes.filter((f) => !finalCutTakes(f)), ...refuses.filter(finalCutTakes)].map((f) => path.basename(f));
+    check('proxies Final Cut takes are told from ones it refuses', !wrong.length, wrong.join(', '));
+
+    const out3 = E.exportAll(synced, path.join(outDir, 'refused-proxy'), { finalcut: true }, { ...map, [px.results[0].path]: at('a.LRF') });
+    const fx3 = fs.readFileSync(out3.files[0], 'utf8');
+    check('a camera\'s .LRF proxy is left out of the Final Cut export, the rest stay',
+      out3.proxiesLeftOut === 1 && !/\.LRF/i.test(fx3) && (fx3.match(/kind="proxy-media"/g) || []).length === fxClips.length - 1 && out2.proxiesLeftOut === 0);
+    const lrfPlan = E.planDelivery(synced, { media: 'proxies', destination: outDir, proxies: { [px.results[0].path]: at('a.LRF') } });
+    check('a delivered .LRF proxy is named .mp4', lrfPlan.files.some((f) => f.role === 'proxy' && path.basename(f.to) === 'a.mp4'));
+  }
   const again2 = E.makeProxies(fxClips, { resolution: 'half', codec: 'h264', quality: 'small', location: 'folder', folder: pxDir }, () => {});
   const px2 = await again2.promise;
   check('existing proxies are reused, not remade', px2.reused === fxClips.length && px2.made === 0);
@@ -657,10 +693,6 @@ function check(name, ok, detail) {
   });
   await until(() => rs.last > 0.1);
   const rPaused = await rj.pause();
-  await sleep(400);
-  const rFrozen = rs.last;
-  await sleep(1500);
-  check('Pause freezes a review render', rPaused && rs.last === rFrozen && rFrozen < 1, `at ${(rFrozen * 100).toFixed(0)}%`);
   await rj.resume();
   const rv = await rj.promise;
   check('review progress carries a position, time left and a live still', /^\d\d:\d\d:\d\d:\d\d$/.test(rs.position || '') && rs.still, `${rs.position}, still ${rs.still}, eta ${rs.eta}`);
@@ -669,6 +701,21 @@ function check(name, ok, detail) {
   const wantFrames = parts.reduce((a, q) => a + q.durF, 0);
   check('review video has every frame of the timeline', Number(rvv.nb_frames) === wantFrames && rvv.width === 960, `${rvv.nb_frames} of ${wantFrames} frames, ${rvv.width}x${rvv.height}`);
   check('review video has sound', rinfo.streams.some((x) => x.codec_type === 'audio'));
+  // Pausing starts PowerShell on Windows, and the short video above can be finished by then.
+  // So the freeze is watched on the whole timeline at full size, which is then stopped.
+  let whole = 0;
+  const wj = renderReview(timelines, { sequence: 'tight', size: '1080', out: path.join(outDir, 'review-whole.mp4'), proxies: map }, (ev) => {
+    if (ev.type === 'progress' && !ev.joining) whole = ev.fraction;
+  });
+  const stopped = wj.promise.then(() => false, (e) => /cancelled/.test(e.message));
+  await until(() => whole > 0);
+  const wPaused = await wj.pause();
+  await sleep(400);
+  const frozen = whole;
+  await sleep(1500);
+  check('Pause freezes a review render', rPaused && wPaused && whole === frozen && frozen < 1, `at ${(frozen * 100).toFixed(0)}%`);
+  wj.cancel();
+  check('a paused review render can be stopped', await stopped);
   check('Tight timeline starts at 00:00:00:00 so notes match the review video', tight.startTod === 0);
 
   console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

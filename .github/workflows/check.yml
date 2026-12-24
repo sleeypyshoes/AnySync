@@ -19,11 +19,14 @@ jobs:
       - run: npm test         # also makes the shoot and the long clip that the window test uses
       - run: mkdir "$env:USERPROFILE\Dropbox"
       - run: npx electron --no-sandbox test/smoke-main.js test/fixtures/shoot test/out/smoke
+      - run: npx electron --no-sandbox test/window-main.js
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: window
-          path: test/out/smoke/*.png
+          path: |
+            test/out/smoke/*.png
+            test/out/window/*.png
   # the installer: put it on, open the installed app, and sync a shoot with what came in it
   installed:
     runs-on: windows-latest
