@@ -436,7 +436,7 @@ function makeProxies(clips, userSettings, onEvent = () => {}, runOptions = {}) {
     async function worker() {
       while (!stopped && next < todo.length) {
         await gate.wait();
-        if (stopped) break;
+        if (stopped || next >= todo.length) break;      // another worker may have taken the last clip during a pause
         const job = todo[next++];
         const c = job.clip;
         const began = Date.now();

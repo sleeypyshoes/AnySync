@@ -273,7 +273,7 @@ function renderReview(timelines, options, onEventRaw = () => {}) {
     await Promise.all(Array.from({ length: Math.min(workers, parts.length) }, async () => {
       while (!cancelled && next < parts.length) {
         await gate.wait();
-        if (cancelled) break;
+        if (cancelled || next >= parts.length) break;      // another worker may have taken the last piece during a pause
         const i = next++;
         outputs[i] = await renderPart(parts[i], i);
       }
