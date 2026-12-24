@@ -147,6 +147,11 @@ function check(name, ok, detail) {
       const nodes = [...walk(parseXml(fs.readFileSync(file, 'utf8')))];
       const seqs = nodes.filter((n) => n.name === 'sequence' && n.children.length);
       check(`${label}: two timelines per take`, seqs.length === 14 && seqs.filter((s) => / - Auto cut$/.test(kid(s, 'name').text)).length === 7);
+      const bins = nodes.filter((n) => n.name === 'bin' && kid(n, 'children').children.some((c) => c.name === 'sequence'));
+      check(`${label}: each take has its own bin with its two timelines, all named after it`, bins.length === 7 && bins.every((b, i) => {
+        const name = kid(b, 'name').text;
+        return name === `Take ${i + 1}` && kid(b, 'children').children.map((s) => kid(s, 'name').text).join('|') === `${name} - Everything in sync|${name} - Auto cut`;
+      }));
       const ids = nodes.filter((n) => n.name === 'clipitem' || n.name === 'clip' && n.children.length).map((n) => n.attrs.id);
       check(`${label}: no id is used twice`, new Set(ids).size === ids.length);
       // read the links back the way Premiere does: by track number and position, never by id
@@ -176,7 +181,7 @@ function check(name, ok, detail) {
     // the picture and the sound of each cut are the same moment as in Everything in sync
     let off = 0, cuts = 0;
     mc.takes.forEach((t, i) => {
-      const seq = px.find((n) => n.name === 'sequence' && n.children.length && kid(n, 'name').text === `TEST SHOOT - Take ${i + 1} - Auto cut`);
+      const seq = px.find((n) => n.name === 'sequence' && n.children.length && kid(n, 'name').text === `Take ${i + 1} - Auto cut`);
       const m = kid(seq, 'media');
       const pics = kid(kid(m, 'video'), 'track').children.filter((c) => c.name === 'clipitem');
       const sounds = kid(kid(m, 'audio'), 'track').children.filter((c) => c.name === 'clipitem');
@@ -201,6 +206,9 @@ function check(name, ok, detail) {
       const time = (v) => { const [a, b] = v.replace('s', '').split('/'); return Number(a) / Number(b || 1); };
       const angles = new Set(nodes.filter((n) => n.name === 'mc-angle').map((n) => n.attrs.angleID));
       const used = nodes.filter((n) => n.name === 'mc-source');
+      const events = nodes.filter((n) => n.name === 'event');
+      check(`${label}: each take has its own event with its two timelines, all named after it`, events.length === 7 && events.every((v, i) => v.attrs.name === `TEST SHOOT - Take ${i + 1}` &&
+        v.children.filter((c) => c.name === 'project').map((p) => p.attrs.name).join('|') === `Take ${i + 1} - Everything in sync|Take ${i + 1} - Auto cut`));
       check(`${label}: a multicam clip per take, and every angle used exists`, nodes.filter((n) => n.name === 'multicam').length === 7 && used.length > 14 && used.every((n) => angles.has(n.attrs.angleID)));
       check(`${label}: one picture per cut, and sound with it`, nodes.filter((n) => n.name === 'mc-clip').every((n) => n.children.filter((c) => ['all', 'video'].includes(c.attrs.srcEnable)).length === 1 && n.children.some((c) => ['all', 'audio'].includes(c.attrs.srcEnable))));
       // pieces in an angle or a project follow each other without holes or overlaps

@@ -1,6 +1,7 @@
 'use strict';
-// Multicam timelines as FCPXML, for Final Cut Pro and DaVinci Resolve. Each take becomes a
-// real multicam clip with an angle per camera and per recorder, and two projects:
+// Multicam timelines as FCPXML, for Final Cut Pro and DaVinci Resolve. Each take is an event
+// of its own, named after it (Final Cut has no folders for projects), holding a real
+// multicam clip with an angle per camera and per recorder, and two projects:
 //
 //   Everything in sync   whole clips, cameras above the line and recorders below it
 //   Auto cut             the multicam clip, cut: picture from one angle, sound from the
@@ -25,8 +26,9 @@ function exportMulticamFcpxml(mc, opts = {}) {
   }
   const gap = (atF, durF) => `<gap name="Gap" offset="${T(atF)}" start="0s" duration="${T(durF)}"/>`;
 
-  let media = '', events = '', projects = '';
-  mc.takes.forEach((take, n) => {
+  let media = '';
+  const events = mc.takes.map((take, n) => {
+    let projects = '';
     // ---- the multicam clip: one angle per device, clips in order with gaps between them
     const devices = [...take.cameras, ...take.recorders];
     const angleId = (d) => `take${n + 1}-angle${devices.indexOf(d) + 1}`;
@@ -54,7 +56,7 @@ function exportMulticamFcpxml(mc, opts = {}) {
     };
     const mcClip = (s, attrs) => `<mc-clip ref="${ref}" ${attrs} name="${esc(name)}" start="${T(s.startF)}" duration="${T(s.endF - s.startF)}">${sources(s.camera, s.startF, s.endF)}</mc-clip>`;
 
-    events += `      ${mcClip({ camera: take.shots[0].camera, startF: 0, endF: take.lengthF }, '')}\n`;
+    const whole = mcClip({ camera: take.shots[0].camera, startF: 0, endF: take.lengthF }, '');
 
     // ---- Everything in sync
     const lanes = [...take.cameras.map((d, i) => [d, i + 1]), ...take.recorders.map((d, i) => [d, -(i + 1)])];
@@ -79,7 +81,9 @@ function exportMulticamFcpxml(mc, opts = {}) {
       at = s.endF - take.startF;
     }
     projects += project(`${take.name} - ${mc.autoCut ? 'Auto cut' : 'Multicam'}`, at, spine);
-  });
+    // the shoot's name is in the event's, as a library may hold other shoots with a Take 1
+    return `    <event name="${esc(take.fullName)}">\n      ${whole}\n${projects}    </event>\n`;
+  }).join('');
 
   function project(name, lengthF, spine) {
     return `      <project name="${esc(name)}">\n        <sequence format="${format}" duration="${T(lengthF)}" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">\n          <spine>\n${spine}          </spine>\n        </sequence>\n      </project>\n`;
@@ -88,7 +92,7 @@ function exportMulticamFcpxml(mc, opts = {}) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n<fcpxml version="${opts.version || '1.10'}">\n` +
     libraryOption(opts.libraryPath) +
     `  <resources>\n${resourcesXml()}${media}  </resources>\n` +
-    `  <library>\n    <event name="${esc(mc.projectName)}">\n${events}${projects}    </event>\n  </library>\n</fcpxml>\n`;
+    `  <library>\n${events}  </library>\n</fcpxml>\n`;
 }
 
 module.exports = { exportMulticamFcpxml };

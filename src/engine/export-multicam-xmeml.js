@@ -1,5 +1,6 @@
 'use strict';
-// Multicam timelines as Final Cut Pro 7 XML, for Premiere Pro. Two timelines per take:
+// Multicam timelines as Final Cut Pro 7 XML, for Premiere Pro. Each take has a bin of its
+// own, named after it, with two timelines:
 //
 //   Everything in sync   whole clips, every camera and every sound on its own track
 //   Auto cut             one picture track of multicam clips. Each cut's sound is a piece
@@ -158,7 +159,7 @@ function exportMulticamXmeml(mc, result, tl, opts = {}) {
 
   const sequences = mc.takes.map((take) => {
     const syncId = `sequence-${nextSequence++}`, cutId = `sequence-${nextSequence++}`;
-    return everythingInSync(take, syncId) + cuts(take, cutId, syncId);
+    return bin(take.name, everythingInSync(take, syncId) + cuts(take, cutId, syncId));
   }).join('');
   const body = (footage ? bin('Footage', footage) : '') + (audio ? bin('Audio', audio) : '') + bin('Sequences', sequences);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n<xmeml version="4"><project><name>${esc(mc.projectName)}</name><children>${body}</children></project></xmeml>\n`;

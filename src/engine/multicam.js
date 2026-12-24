@@ -17,7 +17,8 @@ const SPARE_SECONDS = 10;   // recorder sound kept either side of a take, so a c
  *   options.levels    Map of path -> levels, from levelsFor()
  *
  * Returns { projectName, rate, width, height, autoCut, takes: [{
- *   name, startTod, startF, endF, lengthF,       the take inside its "Everything in sync" timeline
+ *   name, fullName, startTod,                    "Take 1", and the same with the shoot's name in front
+ *   startF, endF, lengthF,                       the take inside its "Everything in sync" timeline
  *   cameras: [{ deviceId, name, channels, clips }],
  *   recorders: [{ deviceId, name, channels, clips }],
  *       clips: [{ clip, startF, endF, inF, sound: [{ startF, endF, on }] }]
@@ -84,8 +85,10 @@ function buildMulticam(synced, options = {}) {
       cameras: cameras.map((d) => d.clips), startF, endF, main: mainIndex, pauses, fps, seed: `${first.clockStart}|${first.name}`,
     }).map((s) => ({ ...s, clip: cameras[s.camera].clips.find((p) => p.startF <= s.startF && s.startF < p.endF) }));
 
+    const number = `Take ${String(i + 1).padStart(pad, '0')}`;
     return {
-      name: stretches.length > 1 ? `${tl.projectName} - Take ${String(i + 1).padStart(pad, '0')}` : tl.projectName,
+      name: stretches.length > 1 ? number : tl.projectName,
+      fullName: stretches.length > 1 ? `${tl.projectName} - ${number}` : tl.projectName,
       startTod: secondsOfDay(st.start), startF, endF,
       lengthF: Math.max(endF, ...playing.map((p) => p.endF)),
       cameras, recorders, shots,

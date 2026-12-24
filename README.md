@@ -60,7 +60,8 @@ covered by the MIT licence: if you fork AnySync, replace them with your own.
 ## Multicam and auto cut
 
 With two or more cameras, Export also writes multicam timelines in a file of their own. A take is a
-stretch where at least one camera kept rolling, and each take gets two timelines:
+stretch where at least one camera kept rolling, and each take gets a folder of its own (an
+event in Final Cut) named after it, with two timelines:
 
 - **Everything in sync**: the whole take uncut, every camera and every sound on its own track. Camera
   sound is switched off wherever a recorder was running.
