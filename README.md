@@ -48,6 +48,15 @@ Under **More options**, choose **Lav tracks only** for the sound to leave out th
 sound and keep just the recorders you tick, or **Both versions** for the usual files plus
 a `(lavs only)` set. Avid needs AAF, which AnySync does not write yet.
 
+## Look
+
+AnySync shares its colours, fonts and five looks (Midnight, Purple, Dark, Blue, Light) with
+Multicam and the PiPrompter. Press **Look** under the name to choose one. The `gg-` files in
+`src/renderer` are copied from the gorilla-gear-theme repo: change them there, never here,
+and use the names in `style.css` instead of typing a colour. Green means OK, orange means
+check this, and purple means chosen or under way. The GorillaGear name and wordmark are not
+covered by the MIT licence: if you fork AnySync, replace them with your own.
+
 ## Projects and clean-up
 
 AnySync saves each project inside the app as you work, so there is nothing to save.
