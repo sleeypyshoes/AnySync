@@ -231,15 +231,16 @@ if (require.main === module) {
 }
 /**
  * One short take: a clip per camera, none long enough to hold two separate minutes, and the
- * PiPrompter's sound in two versions. The strangers filmed something else.
+ * PiPrompter's sound in two versions. The strangers filmed something else, and so did Stray,
+ * which has the longest clip of all. Room 2 is another take, filmed by two cameras of its own.
  */
 function buildShort(root) {
   fs.rmSync(root, { recursive: true, force: true });
-  for (const d of ['Wide', 'Close', 'Late', 'Tiny', 'Stranger 1', 'Stranger 2', 'Stranger 3']) fs.mkdirSync(path.join(root, 'Footage', d), { recursive: true });
+  for (const d of ['Wide', 'Close', 'Late', 'Tiny', 'Stranger 1', 'Stranger 2', 'Stranger 3', 'Stray', 'Room 2 left', 'Room 2 right']) fs.mkdirSync(path.join(root, 'Footage', d), { recursive: true });
   fs.mkdirSync(path.join(root, 'Audio'));
-  const scene = path.join(root, 'scene.f32'), others = [31, 32, 33].map((seed) => ({ seed, file: path.join(root, `other${seed}.f32`) }));
+  const scene = path.join(root, 'scene.f32'), others = [310, 7321, 45333, 90344, 123355].map((seed) => ({ seed, file: path.join(root, `other${seed}.f32`) }));
   makeScene(scene, 5150, 200);
-  for (const o of others) makeScene(o.file, o.seed, 120);
+  for (const o of others) makeScene(o.file, o.seed, 180);
   const truth = { clips: {} };
   const add = (dir, name, from, dur, clock, src = scene) => {
     videoClip(src, path.join(root, 'Footage', dir, name), { from, dur, audio: 'scene', filter: 'highpass=f=200,lowpass=f=3200,volume=0.6', creation: DAY + clock });
@@ -254,7 +255,11 @@ function buildShort(root) {
   add('Close', 'C1.MP4', 25.2, 90, 5000);
   add('Late', 'L1.MP4', 100.3, 50, 101);      // rolled on for 20 s after the sound stopped
   add('Tiny', 'T1.MP4', 60, 7, 60);           // too short to be sure of
-  others.forEach((o, i) => add(`Stranger ${i + 1}`, `S${i + 1}.MP4`, 5, [45, 100, 25][i], [40, 30, 90000][i], o.file));
+  others.slice(0, 3).forEach((o, i) => add(`Stranger ${i + 1}`, `S${i + 1}.MP4`, [5, 6, 7][i], [45, 100, 25][i], [40, 30, 90000][i], o.file));
+  // the hiss under a clip is made from its start time, so no two unrelated clips start at the same one
+  add('Stray', 'X1.MP4', 8, 170, 20, others[3].file);
+  add('Room 2 left', 'R1.MP4', 4, 60, 7000, others[4].file);
+  add('Room 2 right', 'R2.MP4', 11.4, 40, 7300, others[4].file);
   for (const f of [scene, ...others.map((o) => o.file)]) fs.rmSync(f);
   fs.writeFileSync(path.join(root, 'truth.json'), JSON.stringify(truth, null, 2));
 }

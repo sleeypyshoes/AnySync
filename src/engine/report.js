@@ -46,7 +46,7 @@ function buildReport(result, fps) {
   const master = result.devices.find((d) => d.isClockMaster) || ref;
   const devices = result.devices.map((d) => ({
     id: d.id, name: d.name, type: d.type, isReference: d.isReference, isClockMaster: d.isClockMaster, locked: d.locked,
-    timeBase: d.timeBase, tcMode: d.tcMode,
+    timeBase: d.timeBase, tcMode: d.tcMode, syncGroup: d.syncGroup || 0,
     // positive = this device's clock is behind the timeline (which follows the clock master)
     clockDifference: d.locked ? d.clockDifference : null,
     timecodeDifference: d.locked && d.tcMode === 'free run' ? d.timecodeDifference : null,
@@ -58,6 +58,7 @@ function buildReport(result, fps) {
     d.clockDifferenceTc = signedTc(d.clockDifference, fps);
     const m = master ? master.name : 'the timeline';
     d.clockDifferenceWords = d.clockDifference == null ? '' : d.isClockMaster ? 'sets the time of day' :
+      master && d.syncGroup !== master.syncGroup ? 'synced apart from the rest' :
       Math.abs(d.clockDifference) < 0.02 ? `in step with ${m}` : `${words(d.clockDifference)} ${d.clockDifference > 0 ? 'behind' : 'ahead of'} ${m}`;
     d.timecodeDifferenceTc = signedTc(d.timecodeDifference, fps);
   }
@@ -67,7 +68,7 @@ function buildReport(result, fps) {
     id: row.id, name: row.name,
     cells: locked.map((col) => {
       const diff = col.clockDifference - row.clockDifference; // row clock minus column clock
-      return { id: col.id, seconds: diff, tc: row === col ? '' : signedTc(diff, fps) };
+      return { id: col.id, seconds: diff, tc: row === col || row.syncGroup !== col.syncGroup ? '' : signedTc(diff, fps) };
     }),
   }));
   const clips = result.clips.map((c) => ({

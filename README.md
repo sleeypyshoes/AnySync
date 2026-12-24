@@ -21,6 +21,9 @@ your editor opens directly, with every device on its own track.
   by sound, searching first near where the clocks say, then within ten minutes,
   then across the whole day. A device is only locked when separate probes agree,
   or, when it has one short clip, when both halves of that clip agree.
+- **One stray clip can't spoil a sync.** Devices that match each other but not the longest
+  recording are synced as a group of their own, and the report says so. A recording that
+  matches nothing is listed as unsynced.
 - **Fine-tunes every clip by audio**, then re-checks short clips against the long
   recordings.
 - **Uses what you already synced.** Import a Premiere, Resolve or Final Cut

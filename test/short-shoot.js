@@ -23,16 +23,37 @@ function check(name, ok, detail) {
   const RAW = 'Audio 1 Original', CLEAN = 'Audio 2 Cleaned';
   check('original and cleaned sound get a track each', only(RAW, CLEAN).map((d) => d.clips.length).join() === '1,1', devices.map((d) => d.name).join(', '));
 
-  const synced = await E.sync({ name: 'SHORT', devices }, {});
+  const room = ['Room 2 left', 'Room 2 right'];
+  const synced = await E.sync({ name: 'SHORT', devices: devices.filter((d) => !room.includes(d.name)) }, {});
   const by = Object.fromEntries(synced.result.clips.map((c) => [c.name, c]));
   const same = Object.keys(truth).filter((n) => n !== 'T1.MP4');
   const base = by['C1.MP4'].start - truth['C1.MP4'];
   const worst = Math.max(...same.map((n) => Math.abs(by[n].start - base - truth[n]) * 1000));
   check('every short clip of the take is synced, one of them only partly covered', same.every((n) => by[n].status === 'confirmed') && worst < 10, `${same.map((n) => by[n].status).join(', ')}, ${worst.toFixed(1)} ms worst`);
+  check('one long stray clip does not keep the rest apart, and is unsynced itself', by['X1.MP4'].status === 'unsynced' && synced.result.devices.find((d) => d.isReference).type === 'audio' && !synced.result.devices.find((d) => d.name === 'Stray').isReference);
   const how = synced.result.devices.find((d) => d.name === 'Wide').lockMethod;
   check('it says how it was sure', how === 'audio, two parts of one clip agree', how);
   check('clips of something else stay unsynced', ['S1.MP4', 'S2.MP4', 'S3.MP4'].every((n) => by[n].status === 'unsynced'));
   check('a clip too short for two halves stays unsynced', by['T1.MP4'].status === 'unsynced');
+
+  // ---- two takes that have nothing in common
+  const status = (r) => Object.fromEntries(r.result.clips.map((c) => [c.name, c]));
+  const apart = (r) => Math.abs(r['R2.MP4'].start - r['R1.MP4'].start - 7.4) < 0.01;
+  const both = await E.sync({ name: 'TWO', devices: only('Wide', 'Close', RAW, 'Stray', ...room) }, {});
+  const two = status(both);
+  check('two groups: each is synced within itself', ['W1.MP4', 'C1.MP4', 'R1.MP4', 'R2.MP4'].every((n) => two[n].status === 'confirmed') && two['X1.MP4'].status === 'unsynced' && apart(two) && Math.abs(two['C1.MP4'].start - two['W1.MP4'].start + 5.2) < 0.01);
+  check('two groups: the report says so, and where the second one went', both.report.warnings.length === 1 && /^Room 2 left and Room 2 right match each other/.test(both.report.warnings[0]) && /by the clock\.$/.test(both.report.warnings[0]), both.report.warnings.join(' / '));
+  const cell = (row, col) => { const i = both.report.matrix.findIndex((r) => r.name === row); return both.report.matrix[i].cells[both.report.matrix.findIndex((r) => r.name === col)].tc; };
+  check('two groups: no clock difference is claimed between them', cell('Wide', 'Room 2 left') === '' && cell('Wide', 'Close') !== '' && cell('Room 2 left', 'Room 2 right') !== '');
+  const clash = only('Wide', 'Close', RAW, ...room);
+  for (const d of clash) for (const c of d.clips) if (/^R/.test(c.name)) c.clockStart -= 7000 - 5000;
+  const late = await E.sync({ name: 'CLASH', devices: clash }, {});
+  const l = status(late);
+  check('two groups whose clocks clash never lie side by side', apart(l) && l['R1.MP4'].start > Math.max(...['W1.MP4', 'C1.MP4', 'Intro - Sound 1 Original.wav'].map((n) => l[n].start + l[n].duration)) && /after everything else/.test(late.report.warnings.join()), late.report.warnings.join(' / '));
+  check('two groups: their takes are not mixed', E.buildMulticam(late).takes.every((t) => new Set(t.cameras.map((d) => /^Room/.test(d.name))).size === 1));
+  const set = only('Stray', ...room);
+  const byHand = status(await E.sync({ name: 'HAND', devices: set, manualOffsets: { [set.find((d) => d.name === 'Stray').id]: 100 } }, {}));
+  check('a stray lined up by hand stays where it was put', byHand['X1.MP4'].start != null && byHand['X1.MP4'].status !== 'unsynced' && apart(byHand), byHand['X1.MP4'].status);
 
   for (const sound of [RAW, CLEAN]) {
     const { result } = await E.sync({ name: 'PAIR', devices: only('Wide', sound) }, {});
