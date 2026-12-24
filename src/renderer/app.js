@@ -392,6 +392,7 @@ function updateExportSummary() {
   renderLavList();
   const editors = $$('.ed-chip.on').length;
   const several = exportCameras().length > 1;
+  $('.mc-opts').classList.toggle('hidden', !api.multicamOn);
   $('#exMulticam').disabled = !several || !editors;
   $('#autoCutRow').classList.toggle('hidden', !several || !editors || !$('#exMulticam').checked);
   $('#mainCamRow').classList.toggle('hidden', !$('#exAutoCut').checked);
@@ -422,7 +423,7 @@ async function runExport() {
   const projects = exportPrefs.projectFolders
     ? { premiere: !!ed.premiere, resolve: !!ed.resolve, finalcut: !!ed.finalcut, template: exportPrefs.template || null }
     : { premiere: false, resolve: false, finalcut: false, template: null };
-  const multicam = exportPrefs.multicam && exportCameras().length > 1
+  const multicam = api.multicamOn && exportPrefs.multicam && exportCameras().length > 1
     ? { premiere: !!ed.premiere, resolve: !!ed.resolve, finalcut: !!ed.finalcut, autoCut: !!exportPrefs.autoCut, main: state.mainCam || null } : null;
   const formats = { multicam, premiere: !!(ed.premiere || ed.resolve), finalcut: !!ed.finalcut, report: !!exportPrefs.report, sound, lavDevices, projects };
   if (!formats.premiere && !formats.finalcut && !formats.report && !exportPrefs.review) { toast('Pick at least one editor to export for.'); return; }

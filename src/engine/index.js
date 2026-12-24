@@ -10,6 +10,7 @@ const { exportXmeml } = require('./export-xmeml');
 const { exportFcpxml } = require('./export-fcpxml');
 const { exportMulticamXmeml } = require('./export-multicam-xmeml');
 const { exportMulticamFcpxml } = require('./export-multicam-fcpxml');
+const { multicamOn } = require('./features');
 const { buildMulticam, isMulticam, levelsFor } = require('./multicam');
 const { buildReport, reportCsv, reportText } = require('./report');
 const proxy = require('./proxy');
@@ -81,7 +82,8 @@ function stamp(d = new Date()) {
  *                       the recorders in formats.lavDevices (default: all of them)
  *   formats.multicam    { premiere, resolve, finalcut, autoCut, main, levels }: also write
  *                       multicam timelines for these editors. levels come from
- *                       multicamLevels() and are only needed for autoCut
+ *                       multicamLevels() and are only needed for autoCut. Left out while
+ *                       multicam is switched off (features.js)
  *   edits.removed       clips taken out on the Timeline tab
  */
 function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, report: true }, proxies = null, edits = {}) {
@@ -106,7 +108,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   const folders = makeProjectFolders(outDir, safeName(timelines.projectName), {
     ...formats.projects,
     timeline: safeName(timelines.projectName) + (isShoot(outDir) ? ' synced' : ''),
-    resolveMulticam: !!(formats.multicam && formats.multicam.resolve),
+    resolveMulticam: !!(multicamOn() && formats.multicam && formats.multicam.resolve),
   });
   const tlDir = folders.xmlDir;
   const libDir = folders.finalcutDir || outDir;
@@ -122,7 +124,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     })]);
   }
   // multicam timelines, in files of their own so the everyday ones stay as they are
-  const multicam = formats.multicam || {};
+  const multicam = (multicamOn() && formats.multicam) || {};
   let multicamSkipped = false, multicamTakes = null;
   if (multicam.premiere || multicam.resolve || multicam.finalcut) {
     for (const v of variants) {
@@ -154,6 +156,13 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     if (!fs.existsSync(file)) continue;
     const to = path.join(older, path.relative([ownDir, outDir].find((d) => file.startsWith(d + path.sep)) || folders.home, file));
     try { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(file, to); kept.push(to); } catch (_) { /* overwritten instead */ }
+  }
+  // multicam files a test version left beside these are set aside, so nobody imports them by mistake
+  if (!multicamOn()) for (const v of variants) for (const label of ['multicam.xml', 'multicam.fcpxml', 'multicam for Resolve.fcpxml', 'cuts for Resolve.xml']) {
+    const file = path.join(tlDir, `${safeName(v.timelines.projectName)}${shared ? ' synced' : ''} ${label}`);
+    if (!fs.existsSync(file)) continue;
+    const to = path.join(older, path.relative([ownDir, outDir].find((d) => file.startsWith(d + path.sep)) || folders.home, file));
+    try { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(file, to); kept.push(to); } catch (_) { /* it stays where it is */ }
   }
   const written = [];
   for (const [file, text] of made) {

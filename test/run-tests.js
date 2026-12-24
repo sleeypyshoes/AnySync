@@ -7,6 +7,7 @@ const E = require('../src/engine');
 const { parseXml, walk } = require('../src/engine/xml');
 const { build, buildJump } = require('./make-fixtures');
 
+process.env.ANYSYNC_MULTICAM = '1';   // switched off for people, still tested here
 const root = path.join(__dirname, 'fixtures', 'shoot');
 const outDir = path.join(__dirname, 'out');
 let failed = 0;
@@ -270,6 +271,15 @@ function check(name, ok, detail) {
     }
     const oneCam = E.exportAll(E.applyEdits(synced, { removed: result.clips.filter((c) => c.deviceName === 'CAM2_FX30').map((c) => c.path) }), path.join(mdir, 'one'), { multicam: { premiere: true } });
     check('the export says how many takes there are', o.multicamTakes.takes === 7 && o.multicamTakes.short === 0, JSON.stringify(o.multicamTakes));
+    process.env.ANYSYNC_MULTICAM = '';
+    const offDir = path.join(mdir, 'off');
+    fs.mkdirSync(path.join(offDir, 'XML'), { recursive: true });
+    fs.writeFileSync(path.join(offDir, 'XML', 'TEST SHOOT multicam.xml'), 'from a test version');
+    const plain = E.exportAll(synced, offDir, { premiere: true, finalcut: true, report: false, multicam: { premiere: true, resolve: true, finalcut: true, autoCut: true, levels }, projects: { resolve: true } });
+    const offFiles = fs.readdirSync(path.join(offDir, 'XML')).sort().join('|');
+    check('multicam switched off: only the plain timelines, and none is mentioned', offFiles === 'TEST SHOOT.fcpxml|TEST SHOOT.xml' && !/multicam/i.test(fs.readFileSync(path.join(plain.projects.resolve, 'HOW TO OPEN IN RESOLVE.txt'), 'utf8')) && !plain.multicamSkipped && !plain.multicamTakes, offFiles);
+    check('multicam switched off: one from a test version is set aside, not deleted', fs.readFileSync(path.join(plain.older, 'XML', 'TEST SHOOT multicam.xml'), 'utf8') === 'from a test version');
+    process.env.ANYSYNC_MULTICAM = '1';
     check('one camera: no multicam file, and it says so', oneCam.multicamSkipped && oneCam.files.length === 0);
     // a shared shoot folder: beside the other timelines, named so another app's are never replaced
     const shared = path.join(mdir, 'shared');

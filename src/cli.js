@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// AnySync with no window:   --sync <shoot folder> [--editors premiere,resolve,finalcut] [--auto-cut | --no-multicam] [--premiere-year 2027] [--again] [--time]
+// AnySync with no window:   --sync <shoot folder> [--editors premiere,resolve,finalcut] [--premiere-year 2027] [--again] [--time]
 //
 // Writes one line of JSON at a time to standard output:
 //   {"step":"sync","progress":0.4}                     and "paused":"multicam" while that app is recording
@@ -8,13 +8,16 @@
 //                                                    with --time, also how long it took and the memory used
 // Leaves with 0 for ready and check, 1 for stopped, 2 for a command it doesn't understand.
 //
+// --auto-cut and --no-multicam are understood too, but change nothing while multicam is
+// switched off (engine/features.js).
+//
 // Runs on plain Node, so a Raspberry Pi needs no Electron. The installed app takes the same
 // options (src/main/main.js).
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const USAGE = 'Use: --sync <shoot folder> [--editors premiere,resolve,finalcut|none] [--auto-cut | --no-multicam] [--premiere-year 2027] [--again] [--time]';
+const USAGE = 'Use: --sync <shoot folder> [--editors premiere,resolve,finalcut|none] [--premiere-year 2027] [--again] [--time]';
 
 /** { folder, editors, multicam, autoCut, premiereYear, again, time }, or null when --sync isn't among the arguments. Throws on a mistake. */
 function readArgs(argv) {
@@ -26,7 +29,7 @@ function readArgs(argv) {
     folder, editors: undefined, multicam: !argv.includes('--no-multicam'), autoCut: argv.includes('--auto-cut'),
     again: argv.includes('--again'), time: argv.includes('--time'),
   };
-  if (out.autoCut && !out.multicam) throw new Error(`Auto cut is made in the multicam timelines, so it can't go with --no-multicam. ${USAGE}`);
+  if (out.autoCut && !out.multicam && require('./engine/features').multicamOn()) throw new Error(`Auto cut is made in the multicam timelines, so it can't go with --no-multicam. ${USAGE}`);
   const ed = argv.indexOf('--editors');
   if (ed >= 0) {
     const { EDITORS } = require('./engine/shootjob');
