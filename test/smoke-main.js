@@ -140,6 +140,24 @@ app.whenReady().then(async () => {
     const zoom1 = await js(`TL.pps`);
     if (!(zoom1 > zoom0 * 1.5)) errors.push(`double click did not zoom in on the clip: ${zoom0} -> ${zoom1}`);
     await js(`document.querySelector('#tlFit').click()`); await sleep(300);
+    // zoomed in, scrubbing to either edge scrolls the timeline along until the button is let go
+    await js(`document.querySelector('#tlIn').click(); document.querySelector('#tlIn').click(); document.querySelector('#tlIn').click(); TL.scroll = TL.t0; TL.render()`); await sleep(300);
+    const er = await js(`(() => { const r = document.querySelector('#tlRuler').getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top + 10), w: Math.round(r.width) }; })()`);
+    const where = `({ scroll: TL.scroll, head: TL.playhead, t0: TL.t0, t1: TL.t1, seen: document.querySelector('#tlHead').style.display !== 'none' })`;
+    const e0 = await js(where);
+    const dragTo = (x) => win.webContents.sendInputEvent({ type: 'mouseMove', x, y: er.y, button: 'left', modifiers: ['leftButtonDown'] });
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: er.x + 300, y: er.y, button: 'left', clickCount: 1, modifiers: ['leftButtonDown'] });
+    dragTo(er.x + er.w - 3); await sleep(1000);
+    const e1 = await js(where); await sleep(5000);
+    const e2 = await js(where);
+    dragTo(er.x + 3); await sleep(1000);
+    const e3 = await js(where);
+    win.webContents.sendInputEvent({ type: 'mouseUp', x: er.x + 3, y: er.y, button: 'left', clickCount: 1 }); await sleep(100);
+    const e4 = await js(where); await sleep(400);
+    const e5 = await js(where);
+    console.log('scrub to the edges:', JSON.stringify([e0, e1, e2, e3, e4, e5]));
+    if (!(e1.scroll > e0.scroll && e1.head > e0.head && e1.seen && e2.head > e1.head && e2.seen && e3.scroll < e2.scroll && e3.seen && e5.scroll === e4.scroll)) errors.push('the timeline did not follow the playhead to the edges');
+    await js(`document.querySelector('#tlFit').click()`); await sleep(300);
     // scrubbing along the ruler must not move the page
     const rr = await js(`(() => { const v = document.querySelector('#view-timeline'); v.scrollTop = v.scrollHeight; const r = document.querySelector('#tlRuler').getBoundingClientRect(); return { x: Math.round(r.left + 20), y: Math.round(r.top + 10), w: Math.round(r.width) }; })()`);
     const probe = `(() => { const v = document.querySelector('#view-timeline'); return v.scrollTop + ':' + Math.round(document.querySelector('#tlRuler').getBoundingClientRect().top) + ':' + v.scrollHeight; })()`;

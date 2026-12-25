@@ -479,21 +479,38 @@
     };
     // click to jump, drag on the ruler to scrub, drag on the lanes to move the view
     let drag = null;
+    // scrubbing near or past either edge scrolls the timeline along, faster the further out the pointer is
+    const EDGE = 40;
+    const scrubTo = (x) => seek(tOf(Math.max(0, Math.min(lanesW(), x))));
+    function scrollAtEdge(time) {
+      if (!drag || !drag.scrub) return;
+      const W = lanesW(), dt = Math.min(0.05, (time - (drag.last || time)) / 1000);
+      drag.last = time;
+      const past = drag.x > W - EDGE ? drag.x - (W - EDGE) : drag.x < EDGE ? drag.x - EDGE : 0;
+      const more = past > 0 ? xOf(tl.t1) - (W - 12) : 12 - xOf(tl.t0);   // pixels still hidden that way
+      if (drag.moved && past && more > 0) {
+        const px = Math.min(more, Math.min(Math.abs(past), 160) * 10 * dt);
+        tl.scroll += (Math.sign(past) * px) / tl.pps;
+        drawLanes();
+        scrubTo(drag.x);
+      }
+      requestAnimationFrame(scrollAtEdge);
+    }
     lanes.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       lanes.focus({ preventScroll: true });
       const r = lanes.getBoundingClientRect();
       const x = e.clientX - r.left;
       const onRuler = e.clientY - r.top < 26;
-      drag = { x0: e.clientX, scroll0: tl.scroll, moved: false, scrub: onRuler, wasPlaying: tl.playing };
+      drag = { x0: e.clientX, scroll0: tl.scroll, moved: false, x, scrub: onRuler, wasPlaying: tl.playing };
       lanes.setPointerCapture(e.pointerId);
-      if (onRuler) { if (tl.playing) stop(); seek(tOf(x)); }
+      if (onRuler) { if (tl.playing) stop(); seek(tOf(x)); requestAnimationFrame(scrollAtEdge); }
     });
     lanes.addEventListener('pointermove', (e) => {
       if (!drag) return;
       const dx = e.clientX - drag.x0;
       if (Math.abs(dx) > 3) drag.moved = true;
-      if (drag.scrub) seek(tOf(e.clientX - lanes.getBoundingClientRect().left));
+      if (drag.scrub) { drag.x = e.clientX - lanes.getBoundingClientRect().left; scrubTo(drag.x); }
       else if (drag.moved) { tl.scroll = drag.scroll0 - dx / tl.pps; drawLanes(); lanes.classList.add('grabbing'); }
     });
     lanes.addEventListener('pointerup', (e) => {
@@ -514,6 +531,7 @@
       drawLanes();
       drawEditBar();
     });
+    lanes.addEventListener('pointercancel', () => { drag = null; lanes.classList.remove('grabbing'); });
     lanes.addEventListener('dblclick', (e) => {
       const c = clipUnder(e);
       if (!c) return;
