@@ -471,23 +471,46 @@
       }
     }, { passive: false });
 
+    // the lanes capture the pointer, so the event's own target is always the lanes: look under the pointer instead
+    const clipUnder = (e) => {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const blk = el && el.closest('.blk2');
+      return blk ? tl.clips.find((q) => q.path === blk.dataset.path) || null : null;
+    };
     // click to jump, drag on the ruler to scrub, drag on the lanes to move the view
-    let drag = null;
+    let drag = null, lastClick = null;
+    // scrubbing near or past either edge scrolls the timeline along, faster the further out the pointer is
+    const EDGE = 40;
+    const scrubTo = (x) => seek(tOf(Math.max(0, Math.min(lanesW(), x))));
+    function scrollAtEdge(time) {
+      if (!drag || !drag.scrub) return;
+      const W = lanesW(), dt = Math.min(0.05, (time - (drag.last || time)) / 1000);
+      drag.last = time;
+      const past = drag.x > W - EDGE ? drag.x - (W - EDGE) : drag.x < EDGE ? drag.x - EDGE : 0;
+      const more = past > 0 ? xOf(tl.t1) - (W - 12) : 12 - xOf(tl.t0);   // pixels still hidden that way
+      if (drag.moved && past && more > 0) {
+        const px = Math.min(more, Math.min(Math.abs(past), 160) * 10 * dt);
+        tl.scroll += (Math.sign(past) * px) / tl.pps;
+        drawLanes();
+        scrubTo(drag.x);
+      }
+      requestAnimationFrame(scrollAtEdge);
+    }
     lanes.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
       lanes.focus({ preventScroll: true });
       const r = lanes.getBoundingClientRect();
       const x = e.clientX - r.left;
       const onRuler = e.clientY - r.top < 26;
-      drag = { x0: e.clientX, scroll0: tl.scroll, moved: false, scrub: onRuler, wasPlaying: tl.playing };
+      drag = { x0: e.clientX, scroll0: tl.scroll, moved: false, x, scrub: onRuler, wasPlaying: tl.playing };
       lanes.setPointerCapture(e.pointerId);
-      if (onRuler) { if (tl.playing) stop(); seek(tOf(x)); }
+      if (onRuler) { if (tl.playing) stop(); seek(tOf(x)); requestAnimationFrame(scrollAtEdge); }
     });
     lanes.addEventListener('pointermove', (e) => {
       if (!drag) return;
       const dx = e.clientX - drag.x0;
       if (Math.abs(dx) > 3) drag.moved = true;
-      if (drag.scrub) seek(tOf(e.clientX - lanes.getBoundingClientRect().left));
+      if (drag.scrub) { drag.x = e.clientX - lanes.getBoundingClientRect().left; scrubTo(drag.x); }
       else if (drag.moved) { tl.scroll = drag.scroll0 - dx / tl.pps; drawLanes(); lanes.classList.add('grabbing'); }
     });
     lanes.addEventListener('pointerup', (e) => {
@@ -497,8 +520,7 @@
       if (d.scrub) { if (d.wasPlaying) play(); return; }
       if (d.moved) return;
       const x = e.clientX - lanes.getBoundingClientRect().left;
-      const blk = e.target.closest('.blk2');
-      const c = blk ? tl.clips.find((q) => q.path === blk.dataset.path) : null;
+      const c = clipUnder(e);
       const add = e.ctrlKey || e.metaKey || e.shiftKey;
       if (!c) { if (!add) tl.sel.clear(); }
       else if (add) { if (tl.sel.has(c.path)) tl.sel.delete(c.path); else tl.sel.add(c.path); }
@@ -508,16 +530,18 @@
       seek(tOf(x));
       drawLanes();
       drawEditBar();
+      // double click zooms in. Timed here: the browser drops its own dblclick when the clips are redrawn mid-click
+      const again = c && !add && lastClick && lastClick.path === c.path && e.timeStamp - lastClick.at < 500;
+      lastClick = c && !add && !again ? { path: c.path, at: e.timeStamp } : null;
+      if (again) zoomToClip(c);
     });
-    lanes.addEventListener('dblclick', (e) => {
-      const blk = e.target.closest('.blk2');
-      const c = blk ? tl.clips.find((q) => q.path === blk.dataset.path) : null;
-      if (!c) return;
+    lanes.addEventListener('pointercancel', () => { drag = null; lanes.classList.remove('grabbing'); });
+    function zoomToClip(c) {
       tl.pps = Math.max(MIN_PPS, Math.min(MAX_PPS, (lanesW() * 0.8) / c.duration));
       tl.scroll = c.start - (lanesW() * 0.1) / tl.pps;
       seek(c.start);
       drawLanes();
-    });
+    }
     window.addEventListener('resize', () => { if ($('#tlLanes')) drawLanes(); });
   }
 
