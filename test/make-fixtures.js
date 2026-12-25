@@ -264,4 +264,39 @@ function buildShort(root) {
   fs.writeFileSync(path.join(root, 'truth.json'), JSON.stringify(truth, null, 2));
 }
 
-module.exports = { build, buildJump, buildNoRecorder, buildShort };
+/**
+ * Glasses that were mostly used with nothing else rolling. The time inside each file is when it was copied off, the next
+ * day and seconds apart; the time in its name is when it ended, 37 s slow. One is too faint to find in the whole day,
+ * and stands out once its name says where to listen. The recorder also holds a silent file from six days later.
+ */
+function buildGlasses(root) {
+  fs.rmSync(root, { recursive: true, force: true });
+  for (const d of ['CAM', 'GLASSES', 'MIC']) fs.mkdirSync(path.join(root, d), { recursive: true });
+  const scene = path.join(root, 'scene.f32'), other = path.join(root, 'other.f32');
+  makeScene(scene, 31337, 1500);
+  makeScene(other, 8086, 300);
+  const truth = { clips: { 'MIC.wav': 0 }, apart: [], faint: null };
+  wavClip(scene, path.join(root, 'MIC', 'MIC.wav'), 0, 1490, 'volume=1.0', DAY + 1490);
+  const later = path.join(root, 'MIC', 'MIC later.wav');
+  ff(['-f', 'lavfi', '-t', '4', '-i', 'anullsrc=r=48000:cl=mono', '-c:a', 'pcm_f32le', later]);
+  fs.utimesSync(later, DAY + 6 * 86400, DAY + 6 * 86400);
+  const filter = 'highpass=f=200,lowpass=f=3200,volume=0.6';
+  [[100.2, 200], [500.4, 300], [1100.6, 250]].forEach(([from, dur], i) => {
+    videoClip(scene, path.join(root, 'CAM', `C000${i + 1}.MP4`), { from, dur, audio: 'scene', filter, creation: DAY + from });
+    truth.clips[`C000${i + 1}.MP4`] = from;
+  });
+  const p = (n) => String(n).padStart(2, '0');
+  const shots = [[-2400, 28, 0], [-1800, 27, 40], [-900, 29, 80], [150, 28], [620, 20, null, 'faint'], [660, 29], [1200, 15], [2600, 28, 200]];
+  shots.forEach(([at, dur, from, faint], i) => {
+    const d = new Date((DAY + at + dur - 37) * 1000);
+    const name = `GLASSES_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.mp4`;
+    const alone = from != null;
+    videoClip(alone ? other : scene, path.join(root, 'GLASSES', name), { from: alone ? from : at, dur, audio: 'scene', filter: faint ? filter.replace('0.6', '0.04') : filter, creation: DAY + 70000 + i * 10 });
+    if (alone) truth.apart.push(name); else truth.clips[name] = at;
+    if (faint) truth.faint = name;
+  });
+  fs.rmSync(scene); fs.rmSync(other);
+  fs.writeFileSync(path.join(root, 'truth.json'), JSON.stringify(truth, null, 2));
+}
+
+module.exports = { build, buildGlasses, buildJump, buildNoRecorder, buildShort };

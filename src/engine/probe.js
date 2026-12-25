@@ -4,6 +4,7 @@ const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { tools } = require('./tools');
+const { nameTime } = require('./wholeclip');
 
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.mxf', '.mts', '.m2ts', '.avi', '.braw', '.m4v', '.mkv', '.r3d', '.crm', '.insv', '.lrv']);
 const AUDIO_EXT = new Set(['.wav', '.bwf', '.mp3', '.m4a', '.aac', '.aif', '.aiff', '.flac', '.ogg', '.wma']);
@@ -161,6 +162,9 @@ async function probeFile(file) {
     // Recorders stamp the file when they stop, so the start is that minus the length.
     clip.clockStart = stat.mtimeMs / 1000 - duration;
     clip.clockSource = 'file modified time';
+    // Copying a file can change that. A time in its name that is well away from it is the better guess.
+    const named = nameTime(clip.name);
+    if (named != null && Math.abs(named - clip.clockStart) > duration + 600) { clip.clockStart = named; clip.clockSource = 'time in the file name'; }
   }
 
   if (v) {

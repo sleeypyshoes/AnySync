@@ -274,6 +274,14 @@ async function addDropped({ dirs, files }, type) {
     const res = await guard(() => api.probePaths(files));
     if (res) { noteSkipped(res.skipped); addDevices(res.devices, type || undefined); added += res.devices.length; skipped += res.skipped.length; }
   }
+  if (added && state.root) {
+    // cameras dropped in one by one belong to the folder that holds them all
+    const main = await guard(() => api.mainFolder(state.root, state.devices.flatMap((d) => d.clips.map((c) => c.path))));
+    if (main && main !== state.root) {
+      state.root = main;
+      if (state.nameAuto) { state.name = main.replace(/[\\/]+$/, '').split(/[\\/]/).pop(); $('#projectName').value = state.name; }
+    }
+  }
   idle();
   if (kept) { render(); toast(kept, true); if (proxySettings.auto) startProxies(); return; }
   if (!added) { toast('No video or audio files were found in what you dropped.'); return; }
@@ -1146,7 +1154,7 @@ function renderReport() {
   for (const d of rep.devices) {
     const probes = d.probes.map((p) => `<div class="probe">${p.agreed ? '<b>✓</b>' : '·'} ${esc(p.clip)}: ${p.agreed ? 'matched ' + esc(p.matchedTo) : p.strong ? 'matched ' + esc(p.matchedTo) + ' but disagreed with the other probes, so it was ignored' : 'no match'}${p.score != null ? `, score ${fmt(p.score)}, strength ${fmt(p.z, 1)}` : ''}</div>`).join('');
     html += `<tr><td><b>${esc(d.name)}</b><div class="probe">${d.type}${d.isReference ? ' · audio reference' : ''}</div></td>
-      <td class="mono">${d.isClockMaster ? 'sets the time of day' : d.locked ? `${esc(d.clockDifferenceTc)}<div class="probe">${esc(d.clockDifferenceWords)}</div>` : '<span class="badge unsynced">not found</span>'}</td>
+      <td class="mono">${d.isClockMaster ? 'sets the time of day' : d.locked ? `${esc(d.clockDifferenceTc)}<div class="probe">${esc(d.clockDifferenceWords)}</div>` : d.clipByClip ? '<span class="probe">not the same for every clip</span>' : '<span class="badge unsynced">not found</span>'}</td>
       <td class="mono">${d.timecodeDifference != null ? esc(d.timecodeDifferenceTc) + '<div class="probe">free-run timecode</div>' : d.tcMode === 'record run' ? '<span class="probe">record run, not usable</span>' : '<span class="probe">no timecode</span>'}</td>
       <td>${esc(d.lockMethod || '')}${d.lockStage ? `<div class="probe">found ${esc(d.lockStage)}</div>` : ''}${probes}</td>
       <td class="num">${d.lockMs ? esc(took(d.lockMs)) : ''}</td>
@@ -1159,6 +1167,10 @@ function renderReport() {
     html += `<h3 class="sec">Clock difference between every pair of tracks</h3><p class="sub">Each cell is the row's clock minus the column's clock. A plus sign means the row's clock is ahead.</p><table><tr><th></th>${rep.matrix.map((r) => `<th>${esc(r.name)}</th>`).join('')}</tr>`;
     for (const r of rep.matrix) html += `<tr><th>${esc(r.name)}</th>${r.cells.map((x) => `<td class="mono">${x.tc ? esc(x.tc) : '<span class="muted">·</span>'}</td>`).join('')}</tr>`;
     html += '</table>';
+  }
+
+  if (rep.byHand && rep.byHand.length) {
+    html += `<h3 class="sec">If an unsynced clip should have matched</h3><p class="sub">AnySync compares all of its sound with every other recording first. Clips recorded with nothing else rolling have nothing to match, and can stay as they are.</p><ol class="sub">${rep.byHand.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>`;
   }
 
   if (rep.skipped && rep.skipped.length) {
