@@ -1607,6 +1607,12 @@ function showFullScreen(on) {
   $('#btnFull').title = on ? `Leave full screen (${keys} or Escape)` : `Full screen (${keys})`;
 }
 $('#btnFull').addEventListener('click', () => api.fullScreen());
+
+// Back to GORILLAGEAR Studio, while it is running on this computer
+async function lookForStudio() { $('#btnHome').classList.toggle('hidden', api.practice || !(await api.studioHome(false))); }
+$('#btnHome').addEventListener('click', async () => { if (!(await api.studioHome(true))) lookForStudio(); });
+lookForStudio();
+setInterval(lookForStudio, 10000);
 api.onFullScreen(showFullScreen);
 api.isFullScreen().then(showFullScreen).catch(() => {});
 

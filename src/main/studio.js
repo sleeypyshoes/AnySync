@@ -34,4 +34,16 @@ function sharedTheme() {
   return s && typeof s.theme === 'string' ? s.theme : null;
 }
 
-module.exports = { started, stopped, sharedTheme };
+/** GORILLAGEAR Studio on this computer: is it running, and with show, bring its window forward. False when it isn't there. */
+async function home(show) {
+  const { port } = readJson(path.join(studioDir(), 'running', 'hub.json')) || {};
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  const at = `http://127.0.0.1:${port}/api/`, wait = () => ({ redirect: 'error', signal: AbortSignal.timeout(4000) });
+  try {
+    if ((await (await fetch(at + 'ping', wait())).json()).id !== 'hub') return false;
+    if (!show) return true;
+    return (await fetch(at + 'window/show', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', ...wait() })).ok;
+  } catch (_) { return false; }
+}
+
+module.exports = { started, stopped, sharedTheme, home };

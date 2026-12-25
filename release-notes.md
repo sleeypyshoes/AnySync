@@ -1,3 +1,4 @@
-AnySync 0.15.1
+AnySync 0.16.0
 
-- Looks like the rest of GORILLAGEAR Studio: the same titles, buttons and panels. Everything is where it was, and syncing and exports are unchanged.
+- With a new enough GORILLAGEAR Studio running on the same computer, a Home button at the top takes you back to it. Without Studio, nothing changes.
+- From 0.15.1: the same titles, buttons and panels as the rest of GORILLAGEAR Studio. Syncing and exports are unchanged.

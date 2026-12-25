@@ -70,6 +70,7 @@ ipcMain.handle('open-practice', (_e, name) => practice.open(name));
 ipcMain.handle('start-folder', () => { const f = openNext; openNext = null; return f; });
 ipcMain.handle('full-screen', (_e, on) => { if (win) win.setFullScreen(on == null ? !win.isFullScreen() : !!on); });
 ipcMain.handle('is-full-screen', () => !!(win && win.isFullScreen()));
+ipcMain.handle('studio-home', (_e, show) => (inStudio ? studio.home(!!show) : false));
 ipcMain.handle('shared-theme', () => (inStudio ? studio.sharedTheme() : null));
 
 app.whenReady().then(() => {
