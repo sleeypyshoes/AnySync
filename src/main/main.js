@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain: realIpc, shell } = require('electron');
 // --sync <folder>: sync and export with no window, then leave (src/cli.js)
 if (app.isPackaged && process.argv.includes('--sync')) {
   const dataDir = app.getPath('userData');
@@ -15,6 +15,9 @@ const { multicamOn } = require('../engine/features');
 const updates = require('./updates');
 const studio = require('./studio');
 const { startOptions, lastPlace, look } = require('./window');
+const practice = require('./practice');   // before anything is read from the settings folder
+const ipcMain = practice.guarded(realIpc);
+if (practice.asked && !practice.on) { app.exit(1); return; }
 
 // one copy at a time: starting AnySync again brings this window forward
 const start = startOptions(process.argv);
@@ -41,9 +44,10 @@ function createWindow() {
     minWidth: 980,
     minHeight: 640,
     backgroundColor: '#0C0B14',   // the Midnight theme's background, until the page has loaded
-    title: 'AnySync',
+    title: practice.on ? 'AnySync practice' : 'AnySync',
     autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false },
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false,
+      additionalArguments: practice.on ? [`--anysync-practice=${practice.look || ''}`] : [] },
   });
   if (place.maximized && !start.fullScreen) win.maximize();
   look(win, (on) => send('full-screen', on));
@@ -60,8 +64,9 @@ app.on('second-instance', (_e, _argv, _cwd, sent) => {
   if (o.folder) send('open-folder', o.folder);
 });
 // an installed copy tells the other studio apps it is here; one run from source keeps quiet
-const inStudio = !!process.env.GORILLAGEAR_STUDIO_DIR || (process.platform === 'win32' ? updates.canSelfUpdate() : app.isPackaged);
-app.on('will-quit', () => { if (inStudio) studio.stopped(); });
+const inStudio = !practice.on && (!!process.env.GORILLAGEAR_STUDIO_DIR || (process.platform === 'win32' ? updates.canSelfUpdate() : app.isPackaged));
+app.on('will-quit', () => { if (inStudio) studio.stopped(); practice.close(); });
+ipcMain.handle('open-practice', (_e, name) => practice.open(name));
 ipcMain.handle('start-folder', () => { const f = openNext; openNext = null; return f; });
 ipcMain.handle('full-screen', (_e, on) => { if (win) win.setFullScreen(on == null ? !win.isFullScreen() : !!on); });
 ipcMain.handle('is-full-screen', () => !!(win && win.isFullScreen()));
@@ -70,11 +75,11 @@ ipcMain.handle('shared-theme', () => (inStudio ? studio.sharedTheme() : null));
 app.whenReady().then(() => {
   createWindow();
   if (inStudio) studio.started([process.env.APPIMAGE || process.execPath]);
-  updates.init({ onState: (st) => send('update-state', st), isBusy: () => !!(proxyJob || deliverJob || reviewJob) });
+  if (!practice.on) updates.init({ onState: (st) => send('update-state', st), isBusy: () => !!(proxyJob || deliverJob || reviewJob) });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 app.on('before-quit', () => { if (proxyJob) proxyJob.cancel(); if (deliverJob) deliverJob.cancel(); if (reviewJob) reviewJob.cancel(); });
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('window-all-closed', () => { if (process.platform !== 'darwin' || practice.on) app.quit(); });   // the practice ends with its window, on a Mac too
 
 const send = (channel, payload) => { try { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); } catch (_) { /* window is closing */ } };
 

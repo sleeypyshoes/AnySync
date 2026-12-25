@@ -25,6 +25,7 @@ app.whenReady().then(async () => {
   const errors = [];
   win.webContents.on('console-message', (_e, level, message) => { if (level >= 2) errors.push(message); });
   try {
+    await js(`localStorage.setItem('anysync.showMeSeen', '1')`);
     await js(`localStorage.setItem('anysync.proxy', JSON.stringify({ auto: true, resolution: '540', codec: 'h264', quality: 'small', location: 'folder', folder: ${JSON.stringify(path.join(out, 'proxies'))} }))`);
     await js(`location.reload()`); await sleep(1500);
     // every look can be chosen, and is still there after the window is reloaded

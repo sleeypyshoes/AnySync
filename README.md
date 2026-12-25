@@ -72,6 +72,13 @@ did match by sound. A camera's clock can jump, for example when it restarts. Any
 a clip **Check** when it can't be sure: when the clock jumped somewhere around it, or when no clip matched by sound on one
 side of it, where a jump wouldn't show. Look at those by eye before you cut with them.
 
+## Show me how
+
+**Show me how** opens a second AnySync on a small made-up shoot (two cameras and a sound recorder with wrong clocks) and goes
+through scanning, syncing, checking the clip it wasn't sure about, playing it and exporting. It is offered the first time, while there
+are no shoots. That window has its own settings in the computer's temporary files, can't open your folders or deliver anything, and
+clears up after itself. The steps and their words are in `src/renderer/show-me.js`, the shoot in `src/engine/practice-shoot.js`.
+
 ## Look
 
 AnySync shares its colours, fonts and five looks (Midnight, Purple, Dark, Blue, Light) with

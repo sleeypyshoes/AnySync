@@ -1,0 +1,22 @@
+/* Show me how (show-me.js): the strip along the bottom of the practice, and the card. Colours only by the theme's names. */
+.coach { display: flex; align-items: center; gap: 16px; padding: 10px 18px; background: var(--panel2); border-top: 1px solid var(--line); font-size: 15px; position: relative; z-index: 12; }
+.coach-words { flex: 1; min-width: 0; line-height: 1.4; min-height: 63px; }
+.coach-words small { color: var(--muted); margin-right: 8px; }
+.coach-words b { font-size: 16px; }
+.coach-words p { margin: 0; }
+.coach-pill { flex: none; padding: 4px 13px; border: 1px solid var(--text); border-radius: 20px; font-size: 13px; font-weight: 600; }
+.coach .btn { flex: none; }
+.practice #versionLink { pointer-events: none; text-decoration: none; }
+@media (max-width: 1240px) { #btnShowMe { font-size: 0; } #btnShowMe::before { content: '?'; font-size: 13px; } }   /* no room for its name; the title says it */
+.practice .overlay { bottom: var(--coach, 0); }
+.practice .toast { bottom: calc(var(--coach, 0px) + 18px); }
+.practice #tlNote, .practice #btnShowMe, .practice #btnProjects, .practice #btnDeliver { display: none; }
+.sm-want { outline: 3px solid var(--text); outline-offset: 2px; }
+.sm-want:focus-visible { outline-color: var(--gg-focus); }
+.show-me { width: 520px; font-size: 15px; }
+.show-me h2 { font-size: 22px; }
+.show-me p { margin: 8px 0; }
+.show-me-buttons { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; }
+.show-me-buttons .btn { padding: 12px; font-size: 15px; }
+.show-me-list { display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; margin: 12px 0; }
+.show-me-list dt { font-weight: 700; } .show-me-list dd { margin: 0; color: var(--muted); }

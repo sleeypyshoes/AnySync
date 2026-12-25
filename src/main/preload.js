@@ -1,10 +1,16 @@
 'use strict';
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+const PRACTICE = '--anysync-practice=';
+const practice = process.argv.find((a) => a.startsWith(PRACTICE));   // from main/practice.js
+
 const call = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
 
 contextBridge.exposeInMainWorld('anysync', {
   multicamOn: process.env.ANYSYNC_MULTICAM === '1',   // as engine/features.js, which can't be loaded here
+  practice: practice != null,
+  practiceLook: practice ? practice.slice(PRACTICE.length) : '',
+  openPractice: call('open-practice'),
   pickFolder: call('pick-folder'),
   startFolder: call('start-folder'),
   findShoot: call('find-shoot'),

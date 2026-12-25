@@ -20,6 +20,7 @@ jobs:
       - run: mkdir "$env:USERPROFILE\Dropbox"
       - run: npx electron --no-sandbox test/smoke-main.js test/fixtures/shoot test/out/smoke
       - run: npx electron --no-sandbox test/window-main.js
+      - run: npx electron --no-sandbox test/show-me-main.js
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -27,7 +28,8 @@ jobs:
           path: |
             test/out/smoke/*.png
             test/out/window/*.png
-  # the window on a Mac: opened again, full screen and back, and closed. Not the rest of the app
+            test/out/show-me/*.png
+  # the window on a Mac: opened again, full screen and back, and closed, and Show me how. Not the rest of the app
   window-mac:
     runs-on: macos-latest
     timeout-minutes: 15
@@ -38,11 +40,14 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: PATH="$(dirname "$(node -p "require('ffmpeg-static')")"):$PATH" npx electron --no-sandbox test/window-main.js
+      - run: npx electron --no-sandbox test/show-me-main.js
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: window-mac
-          path: test/out/window/*.png
+          path: |
+            test/out/window/*.png
+            test/out/show-me/*.png
   # the installer: put it on, open the installed app, and sync a shoot with what came in it
   installed:
     runs-on: windows-latest
