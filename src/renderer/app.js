@@ -1591,7 +1591,8 @@ followTheme();
 // ---------- full screen
 function showFullScreen(on) {
   $('#btnFull').setAttribute('aria-pressed', String(!!on));
-  $('#btnFull').title = on ? 'Leave full screen (F11 or Escape)' : 'Full screen (F11)';
+  const keys = /^Mac/.test(navigator.platform) ? 'Ctrl+Cmd+F' : 'F11';   // a Mac keeps F11 for itself
+  $('#btnFull').title = on ? `Leave full screen (${keys} or Escape)` : `Full screen (${keys})`;
 }
 $('#btnFull').addEventListener('click', () => api.fullScreen());
 api.onFullScreen(showFullScreen);
