@@ -70,6 +70,7 @@ ipcMain.handle('open-practice', (_e, name) => practice.open(name));
 ipcMain.handle('start-folder', () => { const f = openNext; openNext = null; return f; });
 ipcMain.handle('full-screen', (_e, on) => { if (win) win.setFullScreen(on == null ? !win.isFullScreen() : !!on); });
 ipcMain.handle('is-full-screen', () => !!(win && win.isFullScreen()));
+ipcMain.handle('studio-home', (_e, show) => (inStudio ? studio.home(!!show) : false));
 ipcMain.handle('shared-theme', () => (inStudio ? studio.sharedTheme() : null));
 
 app.whenReady().then(() => {
@@ -79,7 +80,8 @@ app.whenReady().then(() => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 app.on('before-quit', () => { if (proxyJob) proxyJob.cancel(); if (deliverJob) deliverJob.cancel(); if (reviewJob) reviewJob.cancel(); });
-app.on('window-all-closed', () => { if (process.platform !== 'darwin' || practice.on) app.quit(); });   // the practice ends with its window, on a Mac too
+// The practice ends with its window, on a Mac too, and at once: it has nothing to save, and its folder can't go until it has ended
+app.on('window-all-closed', () => { if (practice.on) app.exit(0); else if (process.platform !== 'darwin') app.quit(); });
 
 const send = (channel, payload) => { try { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); } catch (_) { /* window is closing */ } };
 

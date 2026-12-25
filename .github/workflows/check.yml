@@ -31,7 +31,7 @@ jobs:
             test/out/show-me/*.png
   # the window on a Mac: opened again, full screen and back, and closed, and Show me how. Not the rest of the app
   window-mac:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
