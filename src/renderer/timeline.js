@@ -478,7 +478,7 @@
       return blk ? tl.clips.find((q) => q.path === blk.dataset.path) || null : null;
     };
     // click to jump, drag on the ruler to scrub, drag on the lanes to move the view
-    let drag = null;
+    let drag = null, lastClick = null;
     // scrubbing near or past either edge scrolls the timeline along, faster the further out the pointer is
     const EDGE = 40;
     const scrubTo = (x) => seek(tOf(Math.max(0, Math.min(lanesW(), x))));
@@ -530,16 +530,18 @@
       seek(tOf(x));
       drawLanes();
       drawEditBar();
+      // double click zooms in. Timed here: the browser drops its own dblclick when the clips are redrawn mid-click
+      const again = c && !add && lastClick && lastClick.path === c.path && e.timeStamp - lastClick.at < 500;
+      lastClick = c && !add && !again ? { path: c.path, at: e.timeStamp } : null;
+      if (again) zoomToClip(c);
     });
     lanes.addEventListener('pointercancel', () => { drag = null; lanes.classList.remove('grabbing'); });
-    lanes.addEventListener('dblclick', (e) => {
-      const c = clipUnder(e);
-      if (!c) return;
+    function zoomToClip(c) {
       tl.pps = Math.max(MIN_PPS, Math.min(MAX_PPS, (lanesW() * 0.8) / c.duration));
       tl.scroll = c.start - (lanesW() * 0.1) / tl.pps;
       seek(c.start);
       drawLanes();
-    });
+    }
     window.addEventListener('resize', () => { if ($('#tlLanes')) drawLanes(); });
   }
 
