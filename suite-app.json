@@ -4,7 +4,7 @@
   "name": "AnySync",
   "kind": "app",
   "by": "GORILLAGEAR",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "api": 1,
   "repo": "https://github.com/sleeypyshoes/anysync",
   "runs_on": ["windows", "mac"],
