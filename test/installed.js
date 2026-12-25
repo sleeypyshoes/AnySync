@@ -3,6 +3,7 @@
 //   node test/installed.js        (needs playwright-core, and test/make-fixtures.js run first)
 const assert = require('assert');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { _electron } = require('playwright-core');
@@ -25,6 +26,12 @@ const programs = path.join(process.env.LOCALAPPDATA, 'Programs');
   page.on('pageerror', (e) => errors.push(e.message));
   await page.waitForSelector('#lookLink');
   assert.equal(await app.evaluate(({ app: a }) => a.getVersion()), require('../package.json').version);
+
+  // the first time: the practice, as another copy of the installed app
+  const practices = () => fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('anysync-practice-'));
+  await page.click('#showMe .primary');
+  const until = async (ok, what) => { for (let i = 0; i < 60; i++) { if (ok()) return; await new Promise((r) => setTimeout(r, 500)); } assert.fail(what); };
+  await until(() => practices().some((n) => fs.existsSync(path.join(os.tmpdir(), n, 'app', 'Local Storage'))), 'the practice did not open');
 
   await page.click('#lookLink');
   await page.click('.theme[data-gg-theme=light]');
@@ -51,6 +58,7 @@ const programs = path.join(process.env.LOCALAPPDATA, 'Programs');
   assert.ok(!fs.existsSync(path.join(studio, 'settings.json')), 'it wrote the shared settings, which it may only read');
   assert.equal(spawnSync(exe, [], { env, timeout: 30000 }).status, 0, 'a second copy stayed open');
   await app.close();
+  await until(() => !practices().length, 'the practice was left behind');
   assert.ok(!fs.existsSync(path.join(studio, 'running', 'anysync.json')), 'it still says it is running');
 
   // the same app with no window, as another app starts it

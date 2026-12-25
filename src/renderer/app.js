@@ -1599,9 +1599,11 @@ api.onFullScreen(showFullScreen);
 api.isFullScreen().then(showFullScreen).catch(() => {});
 
 render();
+const pageReady = new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }));   // show-me.js comes after this file
 api.onOpenFolder(openFolder);
 api.startFolder().then(async (dir) => {
   if (dir) { await openFolder(dir); return; }
   const list = await api.listProjects();
   if (list && list.length && !clipCount()) openProjectsPanel();
+  else if (list && !list.length) { await pageReady; ShowMe.offer(); }   // the first time
 }).catch(() => {});

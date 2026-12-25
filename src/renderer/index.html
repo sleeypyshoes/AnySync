@@ -6,6 +6,7 @@
 <title>AnySync</title>
 <link rel="stylesheet" href="gg-theme.css">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="show-me.css">
 <script src="theme.js"></script>
 </head>
 <body>
@@ -23,6 +24,7 @@
     <button id="btnSync" class="btn primary" disabled>Sync</button>
     <button id="btnExport" class="btn" disabled>Export</button>
     <button id="btnDeliver" class="btn" disabled title="Send the footage and synced timelines to a client through Google Drive, Dropbox or any folder">Deliver</button>
+    <button id="btnShowMe" class="btn" title="Show me how: practise on a made-up shoot" aria-label="Show me how">Show me how</button>
     <button id="btnFull" class="btn icon" title="Full screen (F11)" aria-label="Full screen" aria-pressed="false"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
   </div>
 </header>
@@ -264,8 +266,18 @@
   </div>
 </div>
 
+<aside id="coach" class="coach hidden" aria-live="polite">
+  <span class="coach-pill">Practice. Made-up footage</span>
+  <div class="coach-words"><small id="coachCount"></small><b id="coachTitle"></b><p id="coachSay"></p></div>
+  <button id="coachSkip" class="btn ghost">Skip</button>
+  <button id="coachLeave" class="btn">Leave practice</button>
+</aside>
+
+<div id="showMe" class="overlay hidden"><div class="dialog show-me" role="dialog" aria-label="Show me how"></div></div>
+
 <div id="toast" class="toast hidden" role="alert"></div>
 <script src="app.js"></script>
 <script src="timeline.js"></script>
+<script src="show-me.js"></script>
 </body>
 </html>

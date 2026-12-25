@@ -1,4 +1,4 @@
-AnySync 0.13.1
+AnySync 0.14.0
 
-- Mac: full screen works. Before, the button did nothing. The keys are Ctrl+Cmd+F, or Escape to leave.
-- Windows: Pause during a review video now holds. Before, it could do nothing if you pressed it just as a piece of the video finished.
+- New: Show me how. It takes you through AnySync on a small made-up shoot: scan, sync, check a clip, play it and export. It is offered the first time, and the button at the top opens it again.
+- The practice opens in its own window. It can't touch your shoots, settings or footage, and it clears up after itself.
