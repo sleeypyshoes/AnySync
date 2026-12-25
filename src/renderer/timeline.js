@@ -471,6 +471,12 @@
       }
     }, { passive: false });
 
+    // the lanes capture the pointer, so the event's own target is always the lanes: look under the pointer instead
+    const clipUnder = (e) => {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      const blk = el && el.closest('.blk2');
+      return blk ? tl.clips.find((q) => q.path === blk.dataset.path) || null : null;
+    };
     // click to jump, drag on the ruler to scrub, drag on the lanes to move the view
     let drag = null;
     lanes.addEventListener('pointerdown', (e) => {
@@ -497,8 +503,7 @@
       if (d.scrub) { if (d.wasPlaying) play(); return; }
       if (d.moved) return;
       const x = e.clientX - lanes.getBoundingClientRect().left;
-      const blk = e.target.closest('.blk2');
-      const c = blk ? tl.clips.find((q) => q.path === blk.dataset.path) : null;
+      const c = clipUnder(e);
       const add = e.ctrlKey || e.metaKey || e.shiftKey;
       if (!c) { if (!add) tl.sel.clear(); }
       else if (add) { if (tl.sel.has(c.path)) tl.sel.delete(c.path); else tl.sel.add(c.path); }
@@ -510,8 +515,7 @@
       drawEditBar();
     });
     lanes.addEventListener('dblclick', (e) => {
-      const blk = e.target.closest('.blk2');
-      const c = blk ? tl.clips.find((q) => q.path === blk.dataset.path) : null;
+      const c = clipUnder(e);
       if (!c) return;
       tl.pps = Math.max(MIN_PPS, Math.min(MAX_PPS, (lanesW() * 0.8) / c.duration));
       tl.scroll = c.start - (lanesW() * 0.1) / tl.pps;

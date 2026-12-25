@@ -1,4 +1,4 @@
-AnySync 0.14.0
+AnySync 0.14.1
 
-- New: Show me how. It takes you through AnySync on a small made-up shoot: scan, sync, check a clip, play it and export. It is offered the first time, and the button at the top opens it again.
-- The practice opens in its own window. It can't touch your shoots, settings or footage, and it clears up after itself.
+- Fixed: clicking a clip on the Timeline tab didn't select it, so Remove clip stayed gray and Delete did nothing. Both work again, and so does a double click to zoom in on a clip.
+- New in 0.14.0: Show me how takes you through AnySync on a small made-up shoot. The button is at the top.

@@ -109,12 +109,15 @@ app.whenReady().then(async () => {
     console.log('zoom', pps0.toFixed(4), '->', pps1.toFixed(4), '| playing at', tc, '|', JSON.stringify(vstate));
     if (!(pps1 > pps0 * 1.5)) errors.push('ctrl+wheel did not zoom');
     if (!vstate.some((v) => !v.off && v.time > 0.5 && v.ready >= 2)) errors.push('no camera tile played');
-    // clean-up: click a clip, press Delete, undo, redo (real mouse and key events)
+    // clean-up: click a clip, press Delete, undo, redo (real mouse and key events).
+    // leftButtonDown matters: without it the pointer isn't captured, as it is with a real mouse
     await js(`document.querySelector('#tlFit').click()`); await sleep(300);
     const pt = await js(`(() => { const b = [...document.querySelectorAll('.blk2.confirmed')].find((x) => x.getBoundingClientRect().width > 12); const r = b.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), path: b.dataset.path }; })()`);
-    win.webContents.sendInputEvent({ type: 'mouseDown', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: pt.x, y: pt.y, button: 'left', clickCount: 1, modifiers: ['leftButtonDown'] });
     win.webContents.sendInputEvent({ type: 'mouseUp', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
     await sleep(300);
+    const picked = await js(`JSON.stringify({ sel: [...TL.sel], off: document.querySelector('#tlRemove').disabled })`);
+    if (picked !== JSON.stringify({ sel: [pt.path], off: false })) errors.push('clicking a clip did not select it: ' + picked);
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Delete' }); win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Delete' });
     await sleep(700);
     const rm1 = await js(`JSON.stringify({ removed: state.synced.removed, cls: document.querySelector('.blk2[data-path="' + CSS.escape(${JSON.stringify(pt.path)}) + '"]').className, status: document.querySelector('#statusLine').textContent, note: document.querySelector('#tlEditNote').textContent })`);
@@ -127,11 +130,21 @@ app.whenReady().then(async () => {
     const rm3 = await js(`state.synced.removed.length`);
     console.log('remove clip:', rm1, '| after undo', rm2, '| after redo', rm3);
     if (!/"removed":\["/.test(rm1) || !/removed/.test(JSON.parse(rm1).cls) || rm2 !== 0 || rm3 !== 1) errors.push('removing a clip on the timeline failed');
+    // a double click zooms in on the clip
+    const zoom0 = await js(`TL.pps`);
+    for (const clickCount of [1, 2]) {
+      win.webContents.sendInputEvent({ type: 'mouseDown', x: pt.x, y: pt.y, button: 'left', clickCount, modifiers: ['leftButtonDown'] });
+      win.webContents.sendInputEvent({ type: 'mouseUp', x: pt.x, y: pt.y, button: 'left', clickCount });
+    }
+    await sleep(300);
+    const zoom1 = await js(`TL.pps`);
+    if (!(zoom1 > zoom0 * 1.5)) errors.push(`double click did not zoom in on the clip: ${zoom0} -> ${zoom1}`);
+    await js(`document.querySelector('#tlFit').click()`); await sleep(300);
     // scrubbing along the ruler must not move the page
     const rr = await js(`(() => { const v = document.querySelector('#view-timeline'); v.scrollTop = v.scrollHeight; const r = document.querySelector('#tlRuler').getBoundingClientRect(); return { x: Math.round(r.left + 20), y: Math.round(r.top + 10), w: Math.round(r.width) }; })()`);
     const probe = `(() => { const v = document.querySelector('#view-timeline'); return v.scrollTop + ':' + Math.round(document.querySelector('#tlRuler').getBoundingClientRect().top) + ':' + v.scrollHeight; })()`;
     const seen = new Set([await js(probe)]);
-    win.webContents.sendInputEvent({ type: 'mouseDown', x: rr.x, y: rr.y, button: 'left', clickCount: 1 });
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: rr.x, y: rr.y, button: 'left', clickCount: 1, modifiers: ['leftButtonDown'] });
     for (let i = 1; i <= 40; i++) {
       win.webContents.sendInputEvent({ type: 'mouseMove', x: rr.x + Math.round((rr.w - 40) * i / 40), y: rr.y, button: 'left', modifiers: ['leftButtonDown'] });
       await sleep(60);
@@ -144,7 +157,7 @@ app.whenReady().then(async () => {
     // the timeline tab fits the window: every track is reachable and the bar between video and timeline resizes them
     const fitInfo = await js(`(() => { const ts = document.querySelector('#tlTrackScroll').getBoundingClientRect(); const v = document.querySelector('#view-timeline'); return JSON.stringify({ bottom: Math.round(ts.bottom), win: innerHeight, pageScroll: v.scrollHeight - v.clientHeight, viewer: Math.round(document.querySelector('.viewer').getBoundingClientRect().height) }); })()`);
     const sp = await js(`(() => { const r = document.querySelector('#tlSplit').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
-    win.webContents.sendInputEvent({ type: 'mouseDown', x: sp.x, y: sp.y, button: 'left', clickCount: 1 });
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: sp.x, y: sp.y, button: 'left', clickCount: 1, modifiers: ['leftButtonDown'] });
     for (let i = 1; i <= 8; i++) { win.webContents.sendInputEvent({ type: 'mouseMove', x: sp.x, y: sp.y - i * 10, button: 'left', modifiers: ['leftButtonDown'] }); await sleep(40); }
     win.webContents.sendInputEvent({ type: 'mouseUp', x: sp.x, y: sp.y - 80, button: 'left', clickCount: 1 });
     await sleep(300);
@@ -214,7 +227,7 @@ app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' }); await sleep(300);
     const escClosed = await js(`document.querySelector('#projectsPanel').classList.contains('hidden')`);
     await js(`document.querySelector('#btnProjects').click()`); await sleep(800);
-    win.webContents.sendInputEvent({ type: 'mouseDown', x: 8, y: 300, button: 'left', clickCount: 1 }); win.webContents.sendInputEvent({ type: 'mouseUp', x: 8, y: 300, button: 'left', clickCount: 1 }); await sleep(300);
+    win.webContents.sendInputEvent({ type: 'mouseDown', x: 8, y: 300, button: 'left', clickCount: 1, modifiers: ['leftButtonDown'] }); win.webContents.sendInputEvent({ type: 'mouseUp', x: 8, y: 300, button: 'left', clickCount: 1 }); await sleep(300);
     const clickClosed = await js(`document.querySelector('#projectsPanel').classList.contains('hidden')`);
     await js(`document.querySelector('#btnProjects').click()`); await sleep(800);
     console.log('projects window closes with Escape:', escClosed, '| with a click outside:', clickClosed);
