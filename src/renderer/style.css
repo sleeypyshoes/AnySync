@@ -218,6 +218,9 @@ body.dropping::after { content: 'Drop a folder to scan it, or files to add them'
 body.resizing-rows, body.resizing-rows * { cursor: row-resize !important; }
 .tl-lower { flex: 1; min-height: 140px; display: flex; flex-direction: column; gap: 6px; }
 .tl-lower .tl-bar { margin: 0; gap: 10px; flex-wrap: nowrap; }
+/* one line always: if the buttons wrapped, the tracks would jump down as a clip is taken out */
+.tl-lower .tl-bar .btn, .tl-lower .tl-bar .link { white-space: nowrap; flex: none; }
+.tl-lower .tl-bar #tlZoom { min-width: 60px; }
 .tl-editnote { font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
 .tl-lower .legend { font-size: 11.5px; white-space: nowrap; }
 .tl2 { flex: 1; min-height: 0; display: grid; grid-template-columns: 170px 1fr; grid-template-rows: 26px 1fr; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); overflow: hidden; user-select: none; }

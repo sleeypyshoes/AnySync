@@ -116,6 +116,8 @@ app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'mouseDown', x: pt.x, y: pt.y, button: 'left', clickCount: 1, modifiers: ['leftButtonDown'] });
     win.webContents.sendInputEvent({ type: 'mouseUp', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
     await sleep(300);
+    const lanesTop = `document.querySelector('#tlLanes').getBoundingClientRect().top`;
+    const top0 = await js(lanesTop);
     const picked = await js(`JSON.stringify({ sel: [...TL.sel], off: document.querySelector('#tlRemove').disabled })`);
     if (picked !== JSON.stringify({ sel: [pt.path], off: false })) errors.push('clicking a clip did not select it: ' + picked);
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Delete' }); win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Delete' });
@@ -130,6 +132,8 @@ app.whenReady().then(async () => {
     const rm3 = await js(`state.synced.removed.length`);
     console.log('remove clip:', rm1, '| after undo', rm2, '| after redo', rm3);
     if (!/"removed":\["/.test(rm1) || !/removed/.test(JSON.parse(rm1).cls) || rm2 !== 0 || rm3 !== 1) errors.push('removing a clip on the timeline failed');
+    const top1 = await js(lanesTop);
+    if (top1 !== top0) errors.push(`the tracks jumped when a clip was taken out: ${top0} -> ${top1}`);
     // a double click zooms in on the clip
     const zoom0 = await js(`TL.pps`);
     for (const clickCount of [1, 2]) {
