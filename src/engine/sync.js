@@ -12,6 +12,8 @@
 //   4. place every clip by the locked offset, fine-tune by audio
 //   5. re-check every clip against longer recordings, so short clips sit exactly
 //      on the long ones
+//   6. clips still without a place are searched for one by one, all of their sound against
+//      every other recording (wholeclip.js). What is found there has to be certain
 //
 // Devices that match each other but not the reference are synced as a group of their own,
 // with a reference of their own, so one long stray clip can't keep a whole shoot apart.
@@ -20,6 +22,7 @@ const { loadFeatures, FRAME_RATE } = require('./audio');
 const { correlate } = require('./correlate');
 const { mapLimit } = require('./scan');
 const { placeUnmatched, findJumps } = require('./clockjumps');
+const { findWholeClip, findBetween, guessFromNames, nameOrder } = require('./wholeclip');
 
 const DEFAULTS = {
   probesPerDevice: 5,
@@ -32,6 +35,7 @@ const DEFAULTS = {
   fineSegmentSeconds: 30,
   minActivity: 0.02,                 // below this the audio is a tone, hum or silence
   minRmsDb: -75,
+  strayHours: 12,                     // nothing that matched by sound this near: another day's clip
 };
 
 const median = (xs) => {
@@ -212,7 +216,7 @@ async function runSync(project, options = {}) {
   referenceForReport = reference;
   for (const d of devices) {
     d.lockFailed = false;
-    d.locked = false; d.isClockMaster = false; d.offset = null; d.lockMethod = null; d.probes = []; d.lockStage = null; d.lockMs = 0; d.isReference = false; d.groupRef = false; d.syncGroup = 0;
+    d.locked = false; d.isClockMaster = false; d.offset = null; d.lockMethod = null; d.probes = []; d.lockStage = null; d.lockMs = 0; d.isReference = false; d.groupRef = false; d.syncGroup = 0; d.clipByClip = false;
   }
 
   function addPlaced(c) {
@@ -459,6 +463,97 @@ async function runSync(project, options = {}) {
     for (const c of d.clips) if (c.status === 'confirmed') addPlaced(c);
   }
 
+  const crosses = (a, start, others) => others.some((b) => Math.min(start + a.duration, b.start + b.duration) - Math.max(start, b.start) > 0.5);
+  /** Every one of these clips searched for by itself (wholeclip.js). Returns [{ c, start, score, z, to }]. */
+  async function searchEach(d, clips, taken) {
+    const found = [];
+    const others = placed.filter((p) => p.deviceId !== d.id && (!d.locked || deviceById.get(p.deviceId).syncGroup === d.syncGroup)).map((p) => p.clip);
+    for (const [i, c] of clips.entries()) {
+      progress({ stage: 'Finding each device\'s clock offset', detail: `${d.name}: all of ${c.name}, clip ${i + 1} of ${clips.length}`, device: d });
+      const m = await findWholeClip(c, others, breathe);
+      if (m) found.push({ c, ...m });
+    }
+    // one device can't record two clips at once, so of two that cross the weaker is wrong
+    const kept = [];
+    for (const f of found.sort((a, b) => b.z - a.z)) if (!crosses(f.c, f.start, [...taken, ...kept.map((k) => ({ start: k.start, duration: k.c.duration }))])) kept.push(f);
+    return kept;
+  }
+  function placeFound({ c, start, score, z, to }) {
+    Object.assign(c, { start, score, z, status: 'confirmed', method: 'audio match, whole clip searched', matchedTo: to.name, matchedDevice: deviceById.get(to.deviceId).name, reason: null, uncertain: false, check: null });
+    addPlaced(c);
+  }
+  /** For a device the probes could not place: most of its clips may have been recorded with nothing else rolling. */
+  async function searchClipByClip(d) {
+    const began = Date.now();
+    const usable = d.clips.filter((c) => c.status === 'unsynced' && c.usableAudio);
+    let found = await searchEach(d, usable, []);
+    for (const c of usable) c.reason = 'all of its sound was compared with every other recording, and nothing matched';
+    if (found.length) {
+      // one group only: another group has a time of its own
+      const groupOf = (f) => deviceById.get(f.to.deviceId).syncGroup;
+      const tally = (g) => found.filter((f) => groupOf(f) === g).length;
+      const group = found.map(groupOf).reduce((a, b) => (tally(b) > tally(a) ? b : a));
+      found = found.filter((f) => groupOf(f) === group);
+      d.syncGroup = group; d.lockFailed = false;
+      const offsets = found.map((f) => f.start - f.c.deviceTime);
+      d.lockMethod = `audio, every clip searched in full: ${found.length} of ${d.clips.length} matched`;
+      if (found.length > 1 && Math.max(...offsets) - Math.min(...offsets) <= opt.agreeTolerance) {
+        // its clock can be trusted after all
+        d.locked = true; d.offset = median(offsets);
+        placeDevice(d);
+        for (const f of found) if (f.c.status !== 'confirmed') placeFound(f);
+      } else {
+        d.clipByClip = true;
+        found.forEach(placeFound);
+        const guess = guessFromNames(found.map((f) => f.c), opt.agreeTolerance);
+        searchBetween(d);
+        const others = placed.map((p) => p.clip).filter((q) => q.deviceId !== d.id && deviceById.get(q.deviceId).syncGroup === group);
+        if (guess) for (const c of d.clips) {
+          const at = c.status === 'unsynced' ? guess(c) : null;
+          if (at == null) continue;
+          const mates = d.clips.filter((x) => x !== c && x.status === 'confirmed');
+          if (c.usableAudio && !crosses(c, at, mates) && fineTune(c, at, opt.fineWindow) && !crosses(c, c.start, mates)) {
+            c.status = 'confirmed'; c.method = 'audio match, near the time in its name'; c.reason = null; addPlaced(c);
+          } else {
+            c.start = null; c.score = null; c.z = null; c.matchedTo = null;
+            if (!others.some((q) => at < q.start + q.duration + opt.agreeTolerance && at + c.duration > q.start - opt.agreeTolerance)) c.reason = 'going by the time in its name, nothing else was recording';
+          }
+        }
+      }
+    }
+    d.lockMs += Date.now() - began;
+  }
+  /**
+   * The names say what order a device's clips came in, so one that is still missing has to be between the found clips on
+   * either side of it. In that much less sound a fainter match stands out. If the names and the sound disagree about the
+   * order of the clips that were found, the names count for nothing.
+   */
+  function searchBetween(d) {
+    const order = nameOrder(d.clips);
+    const isFound = (c) => c.status === 'confirmed';
+    const known = order ? order.filter(isFound) : [];
+    if (known.length < 2 || known.some((c, i) => i && c.start < known[i - 1].start)) return;
+    const others = placed.map((p) => p.clip).filter((q) => q.deviceId !== d.id && deviceById.get(q.deviceId).syncGroup === d.syncGroup);
+    const dayStart = Math.min(...others.map((q) => q.start)), dayEnd = Math.max(...others.map((q) => q.start + q.duration));
+    order.forEach((c, i) => {
+      if (isFound(c) || !c.usableAudio || c.status === 'slowmo') return;
+      const before = order.slice(0, i).reverse().find(isFound), after = order.slice(i + 1).find(isFound);
+      const from = before ? before.start + before.duration : dayStart - c.duration, to = after ? after.start - c.duration : dayEnd;
+      if (to <= from) return;
+      const m = findBetween(c, others, from, to);
+      if (!m) return;
+      placeFound({ c, ...m });
+      c.method = 'audio match, between its neighbours by name';
+    });
+  }
+  /** Clips that only have the clock's word for where they go, with nothing to bear it out. */
+  async function searchUncertain(d) {
+    const began = Date.now();
+    const clips = d.clips.filter((c) => c.status === 'estimated' && c.uncertain && c.usableAudio);
+    for (const f of await searchEach(d, clips, d.clips.filter((c) => c.status === 'confirmed'))) placeFound(f);
+    d.lockMs += Date.now() - began;
+  }
+
   // ---------- 4. lock and place, device by device
   const isManual = (d) => manual[d.id] != null && Number.isFinite(manual[d.id]) && d !== reference;
   let pending = ranked.filter((d) => d !== reference && !isManual(d));
@@ -515,6 +610,10 @@ async function runSync(project, options = {}) {
       c.reason = d.clips.some((x) => x.usableAudio) ? 'no match found for this device: line up one clip by hand' : 'this device has no usable audio: line up one clip by hand';
     }
   }
+  if (refs.length) {
+    for (const d of pending) await searchClipByClip(d);
+    for (const d of devices) if (d.locked && !isRef(d)) await searchUncertain(d);
+  }
   timings.locking = devices.reduce((s, d) => s + d.lockMs, 0);
   timings.placing = Date.now() - t0 - timings.locking;
 
@@ -556,13 +655,28 @@ async function runSync(project, options = {}) {
     const pin = pinFor(c);
     if (pin) c.start = pin.start;
   }
+  // A clip left on a card from another day would stretch the timeline by days. One counts as that when
+  // no sound bears it out, and everything that was matched by sound is hours away from it.
+  {
+    const live = all.filter((c) => c.start != null);
+    const groupOf = (c) => deviceById.get(c.deviceId).syncGroup;
+    const meets = (a, b) => a.deviceId !== b.deviceId && groupOf(a) === groupOf(b) && a.start < b.start + b.duration && b.start < a.start + a.duration;
+    const sure = live.filter((c) => c.pinned || (c.status === 'confirmed' && live.some((q) => q.status === 'confirmed' && meets(c, q))));
+    for (const c of live) {
+      const near = sure.filter((q) => groupOf(q) === groupOf(c));
+      if (!near.length || near.some((q) => q === c || Math.max(q.start - (c.start + c.duration), c.start - (q.start + q.duration)) < opt.strayHours * 3600)) continue;
+      const when = new Date(c.clockStart * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+      Object.assign(c, { start: null, status: 'unsynced', method: 'not placed', uncertain: false, check: null, residual: null, reason: `its clock says ${when}, more than ${opt.strayHours} hours from everything that matched by sound` });
+      warnings.push(`${c.name} was left off the timeline: ${c.reason}.`);
+    }
+  }
   // Time of day on the timeline follows the first camera's clock: camera clocks are
   // usually set properly, recorder clocks often are not.
   let clockMaster = null;
   const taken = [];   // where the clips of the groups so far are
   for (const ref of refs.length ? refs : [reference].filter(Boolean)) {
-    const group = devices.filter((d) => d.locked && d.syncGroup === ref.syncGroup);
-    const master = group.find((d) => d.type === 'camera' && d.clips.some((c) => c.status === 'confirmed')) || ref;
+    const group = devices.filter((d) => (d.locked || d.clipByClip) && d.syncGroup === ref.syncGroup);
+    const master = group.find((d) => d.locked && d.type === 'camera' && d.clips.some((c) => c.status === 'confirmed')) || ref;
     const basis = master.clips.filter((c) => c.status === 'confirmed');
     let shift = basis.length ? median(basis.map((c) => c.start - c.clockStart)) : 0;
     const clips = group.flatMap((d) => d.clips).filter((c) => c.start != null);
@@ -575,7 +689,7 @@ async function runSync(project, options = {}) {
       if (group.length > 1) warnings.push(`${names} match each other by sound, but not the rest of the shoot. They are synced with each other, and ${clash ? 'put after everything else, because their clocks say the same time as other clips' : 'placed in the day by the clock'}.`);
     }
     for (const c of clips) c.start -= shift;
-    for (const d of group) d.offset -= shift;
+    for (const d of group) if (d.locked) d.offset -= shift;
     taken.push(...clips.map((c) => ({ start: c.start, end: c.start + c.duration })));
   }
   // Devices the user gave an offset for: "this clock is X behind the timeline".
@@ -641,7 +755,7 @@ function buildResult(devices, all, reference, timings, warnings, anchorCount) {
     const drifts = d.clips.map((c) => c.driftPpm).filter((x) => x != null);
     out.devices.push({
       id: d.id, name: d.name, type: d.type, model: d.model || null,
-      isReference: d.isReference, isClockMaster: !!d.isClockMaster, locked: d.locked,
+      isReference: d.isReference, isClockMaster: !!d.isClockMaster, locked: d.locked, clipByClip: !!d.clipByClip,
       timeBase: d.timeBase, tcMode: d.tcMode, syncGroup: d.syncGroup,
       offset: d.locked ? d.offset : null,
       // how far this device's clock / timecode is from the timeline

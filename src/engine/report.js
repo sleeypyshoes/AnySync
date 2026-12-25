@@ -40,17 +40,24 @@ function took(ms) {
   return ms < 1000 ? `${Math.round(ms)} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`;
 }
 
+/** The last resort, done in the editor the person already knows. */
+const BY_HAND = [
+  'In Premiere, put the clip on a timeline with any clip it overlaps, and line the two up. One pair is enough for a camera whose clock is steady.',
+  'Choose File > Export > Final Cut Pro XML.',
+  'In AnySync press Import synced XML, pick that file, and sync again. What you lined up stays exactly where you put it.',
+];
+
 /** Adds display-ready fields. Everything the report shows comes from here. */
 function buildReport(result, fps) {
   const ref = result.devices.find((d) => d.isReference);
   const master = result.devices.find((d) => d.isClockMaster) || ref;
   const devices = result.devices.map((d) => ({
-    id: d.id, name: d.name, type: d.type, isReference: d.isReference, isClockMaster: d.isClockMaster, locked: d.locked,
+    id: d.id, name: d.name, type: d.type, isReference: d.isReference, isClockMaster: d.isClockMaster, locked: d.locked, clipByClip: !!d.clipByClip,
     timeBase: d.timeBase, tcMode: d.tcMode, syncGroup: d.syncGroup || 0,
     // positive = this device's clock is behind the timeline (which follows the clock master)
     clockDifference: d.locked ? d.clockDifference : null,
     timecodeDifference: d.locked && d.tcMode === 'free run' ? d.timecodeDifference : null,
-    lockMethod: d.locked ? d.lockMethod : 'not locked',
+    lockMethod: d.locked || d.clipByClip ? d.lockMethod : 'not locked',
     lockStage: d.lockStage, lockMs: d.lockMs,
     probes: d.probes, driftPpm: d.driftPpm, residualSpread: d.residualSpread, counts: d.counts,
   }));
@@ -92,7 +99,7 @@ function buildReport(result, fps) {
     ['Checking against long recordings', t.refine, ''],
     ['Total', t.total, t.audioSeconds && t.total ? `${Math.round(t.audioSeconds / (t.total / 1000))}x faster than real time` : ''],
   ].map(([label, ms, note]) => ({ label, ms, text: took(ms), note }));
-  return { fps, reference: ref ? ref.name : null, clockMaster: master ? master.name : null, counts: result.counts, uncertain: result.uncertain || 0, devices, matrix, clips, skipped: result.skipped || [], timings, warnings: result.warnings, anchorPairs: result.anchorPairs };
+  return { fps, reference: ref ? ref.name : null, clockMaster: master ? master.name : null, counts: result.counts, uncertain: result.uncertain || 0, devices, matrix, clips, byHand: result.counts.unsynced ? BY_HAND : [], skipped: result.skipped || [], timings, warnings: result.warnings, anchorPairs: result.anchorPairs };
 }
 
 function csvCell(v) {
@@ -121,7 +128,7 @@ function reportText(rep, projectName) {
   L.push('TRACKS');
   for (const d of rep.devices) {
     L.push(`  ${d.name} (${d.type})`);
-    L.push(`    clock difference   : ${d.isClockMaster ? 'sets the time of day' : d.locked ? `${d.clockDifferenceTc}  (${d.clockDifferenceWords})` : 'not found'}`);
+    L.push(`    clock difference   : ${d.isClockMaster ? 'sets the time of day' : d.locked ? `${d.clockDifferenceTc}  (${d.clockDifferenceWords})` : d.clipByClip ? 'not the same for every clip' : 'not found'}`);
     if (d.timecodeDifference != null) L.push(`    timecode difference: ${d.timecodeDifferenceTc}  (free-run timecode)`);
     else if (d.tcMode === 'record run') L.push('    timecode           : record run, not usable for sync');
     L.push(`    locked by          : ${d.lockMethod}${d.lockStage ? `, found ${d.lockStage}` : ''}${d.lockMs ? `, took ${took(d.lockMs)}` : ''}`);
@@ -139,6 +146,7 @@ function reportText(rep, projectName) {
     L.push('', 'FILES LEFT OUT');
     for (const s of rep.skipped) L.push(`  ${s.track ? s.track + ': ' : ''}${s.name}, ${s.reason}`);
   }
+  if (rep.counts.unsynced) L.push('', 'IF AN UNSYNCED CLIP SHOULD HAVE MATCHED', ...BY_HAND.map((s, i) => `  ${i + 1}. ${s}`));
   L.push('', 'TIME TAKEN');
   for (const t of rep.timings) L.push(`  ${t.label.padEnd(34)} ${t.text.padStart(10)}  ${t.note}`);
   if (rep.warnings.length) { L.push('', 'WARNINGS'); for (const w of rep.warnings) L.push('  ' + w); }

@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('anysync', {
   sync: call('sync'),
   exportAll: call('export'),
   defaultExportDir: call('default-export-dir'),
+  mainFolder: call('main-folder'),
   showInFolder: call('show-in-folder'),
   version: call('version'),
   updateState: call('update-state'),

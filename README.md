@@ -23,7 +23,12 @@ your editor opens directly, with every device on its own track.
   or, when it has one short clip, when both halves of that clip agree.
 - **One stray clip can't spoil a sync.** Devices that match each other but not the longest
   recording are synced as a group of their own, and the report says so. A recording that
-  matches nothing is listed as unsynced.
+  matches nothing is listed as unsynced. So is a clip left on a card from another day.
+- **Searches harder before it gives up.** For a camera the probes can't place, such as
+  glasses that were mostly used on their own, every clip is searched for by itself: all of
+  its sound against every other recording, whatever its clock says. A match only counts when
+  it stands out and both halves of the clip land on the same moment. The times and numbers in the file
+  names say where to listen, and never decide by themselves.
 - **Fine-tunes every clip by audio**, then re-checks short clips against the long
   recordings.
 - **Uses what you already synced.** Import a Premiere, Resolve or Final Cut
@@ -47,7 +52,7 @@ Pro, each with Footage / Audio / Sequences folders and four sequences:
 | Unsynced | Anything that could not be placed |
 
 Plus a sync report as `.csv` and `.txt`. The files are named after the shoot and saved
-in a `SYNCS` folder beside the rushes.
+in a `SYNCS` folder beside the rushes, in the folder that holds all the cameras.
 
 A shared shoot folder (one with a `shoot.json`) is filled in instead: timelines go in
 its `XML` folder as `<shoot> synced`, and AnySync's own files in `Misc/AnySync`. The

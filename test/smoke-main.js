@@ -40,6 +40,13 @@ app.whenReady().then(async () => {
     await js(`Theme.choose('midnight')`);
     await js(`document.querySelector('#btnProxies').click()`); await sleep(300); await shot('0-proxy-settings');
     await js(`document.querySelector('#btnProxyClose').click()`); await sleep(200);
+    // cameras dropped in one by one: the shoot is the folder that holds them both, not the first camera's
+    await js(`proxySettings.auto = false`);
+    for (const cam of ['CAM1_A7IV', 'CAM2_FX30']) { await js(`addDropped({ dirs: [${JSON.stringify(path.join(shoot, cam))}], files: [] }, null)`); await sleep(500); await waitIdle(); }
+    const dropped = await js(`exportDir().then((dir) => ({ root: state.root, name: state.name, dir }))`);
+    console.log('cameras dropped one by one:', JSON.stringify(dropped));
+    if (dropped.root !== shoot || dropped.name !== path.basename(shoot) || dropped.dir !== path.join(shoot, 'SYNCS')) errors.push('the main folder is wrong');
+    await js(`api.newProject().then(() => { resetProject(); proxySettings = loadProxySettings(); render(); })`); await sleep(300);
     // a folder dropped on the window is scanned; its proxy job shows a live still and time left, and can be paused
     const longDir = path.join(__dirname, 'out', 'long');
     if (fs.existsSync(longDir)) {

@@ -22,7 +22,8 @@ function check(name, ok, detail) {
   const fx = result.devices.find((d) => d.name === 'FX30');
   check('no recorder: the camera with the most sound is the reference', result.devices.find((d) => d.isReference).name === 'ACTION');
   check('no recorder: a camera with one overlapping clip is found, though the reference clips are 0.9 s out', fx.locked && fx.lockMethod === 'audio, two parts of one clip agree', String(fx.lockMethod));
-  check('no recorder: nothing is left unsynced', result.counts.unsynced === 0, String(result.counts.unsynced));
+  check('no recorder: only the clip left on the card three days earlier is unsynced', result.counts.unsynced === 1 && by['A0.MP4'].status === 'unsynced', String(result.counts.unsynced));
+  check('no recorder: the clip from another day is named in a warning', result.warnings.some((w) => /^A0\.MP4 was left off the timeline/.test(w)));
   const long = by[truth.long];
   const worst = Math.max(...['A1.MP4', 'A2.MP4'].map((n) => Math.abs((by[n].start - long.start) - (truth.clips[n] - truth.clips[truth.long])) * 1000));
   check('no recorder: overlapping clips are within 10 ms of the truth', long.status === 'confirmed' && worst < 10, worst.toFixed(1) + ' ms worst');

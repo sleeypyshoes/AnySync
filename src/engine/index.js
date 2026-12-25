@@ -1,6 +1,7 @@
 'use strict';
 // Public face of the engine. The app's main process and the tests both use this.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { scanFolder, probePaths, groupIntoDevices, newDevice } = require('./scan');
 const { runSync } = require('./sync');
@@ -59,9 +60,24 @@ function commonFolder(paths) {
   return /^[A-Za-z]:$/.test(joined) ? joined + path.sep : (joined || path.sep);
 }
 
+/**
+ * The shoot's main folder. root is the first folder the person added, which is one camera's when they dropped the
+ * cameras in one by one: then it is the folder all the clips share. A shoot already exported to root stays there,
+ * so its Premiere project and timelines are not split over two places.
+ */
+function mainFolder(root, clipPaths) {
+  const paths = (clipPaths || []).filter(Boolean);
+  if (!root) return commonFolder(paths);
+  const inside = (p) => { const r = path.relative(root, p); return r !== '..' && !r.startsWith('..' + path.sep) && !path.isAbsolute(r); };
+  if (isShoot(root) || paths.every((p) => inside(path.resolve(p))) || fs.existsSync(path.join(root, 'SYNCS'))) return root;
+  const shared = commonFolder([...paths, path.join(root, 'x')]);
+  // clips from two drives, or from all over one, share no folder worth the name
+  return !shared || shared === path.parse(shared).root || shared === os.homedir() ? root : shared;
+}
+
 /** Where exports go by default: into a shared shoot folder itself, else a SYNCS folder beside the rushes. */
 function defaultExportDir(root, clipPaths) {
-  const base = root || commonFolder(clipPaths || []);
+  const base = mainFolder(root, clipPaths);
   if (base && isShoot(base)) return base;
   return base ? path.join(base, 'SYNCS') : null;
 }
@@ -173,4 +189,4 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     projects: { home: folders.home, premiere: folders.premiere, premiereYear: folders.premiereYear, earlierPremiere: folders.earlierPremiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
 }
 
-module.exports = { isShoot, writeSync, readSync, syncedAt, buildMulticam, multicamLevels: levelsFor, applyEdits, recorders, projects, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };
+module.exports = { isShoot, writeSync, readSync, syncedAt, buildMulticam, multicamLevels: levelsFor, applyEdits, recorders, projects, mainFolder, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };
