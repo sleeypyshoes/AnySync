@@ -4,7 +4,7 @@
 .coach-words small { color: var(--muted); margin-right: 8px; }
 .coach-words b { font-size: 16px; }
 .coach-words p { margin: 0; }
-.coach-pill { flex: none; padding: 4px 13px; border: 1px solid var(--text); border-radius: 20px; font-size: 13px; font-weight: 600; }
+.coach-pill { flex: none; padding: 4px 13px; background: var(--gg-raised-2); border-radius: 20px; font-size: 13px; font-weight: 600; }
 .coach .btn { flex: none; }
 .practice #versionLink { pointer-events: none; text-decoration: none; }
 @media (max-width: 1240px) { #btnShowMe { font-size: 0; } #btnShowMe::before { content: '?'; font-size: 13px; } }   /* no room for its name; the title says it */
@@ -14,7 +14,7 @@
 .sm-want { outline: 3px solid var(--text); outline-offset: 2px; }
 .sm-want:focus-visible { outline-color: var(--gg-focus); }
 .show-me { width: 520px; font-size: 15px; }
-.show-me h2 { font-size: 22px; }
+.show-me h2 { font-size: 27px; }
 .show-me p { margin: 8px 0; }
 .show-me-buttons { display: flex; flex-direction: column; gap: 8px; margin-top: 18px; }
 .show-me-buttons .btn { padding: 12px; font-size: 15px; }
