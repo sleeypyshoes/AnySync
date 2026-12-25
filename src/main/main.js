@@ -37,7 +37,7 @@ function createWindow() {
     width: 1320,
     height: 880,
     ...place.bounds,
-    fullscreen: !!start.fullScreen,
+    ...(start.fullScreen ? { fullscreen: true } : {}),   // false would mean never, on a Mac
     minWidth: 980,
     minHeight: 640,
     backgroundColor: '#0C0B14',   // the Midnight theme's background, until the page has loaded

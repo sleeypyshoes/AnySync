@@ -120,7 +120,11 @@ function windowsSuspendScript(pids, resume) {
     '  $p = $null',
     '  try { $p = [System.Diagnostics.Process]::GetProcessById($id) } catch { $p = $null }',
     '  if ($p -ne $null) {',
-    `    try { if ($nt::${resume ? 'NtResumeProcess' : 'NtSuspendProcess'}($p.Handle) -ne 0) { $bad = 1 } } catch { $bad = 1 }`,
+    '    $done = $false',
+    `    try { $done = $nt::${resume ? 'NtResumeProcess' : 'NtSuspendProcess'}($p.Handle) -eq 0 } catch { $done = $false }`,
+    // One that ended while this was starting can't be frozen, and needn't be: that is no reason to undo the rest
+    '    if (-not $done) { try { $done = $p.WaitForExit(1000) } catch { try { $null = [System.Diagnostics.Process]::GetProcessById($id) } catch { $done = $true } } }',
+    '    if (-not $done) { $bad = 1 }',
     '  }',
     '}',
     'exit $bad',

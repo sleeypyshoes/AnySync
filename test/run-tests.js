@@ -808,7 +808,7 @@ function check(name, ok, detail) {
   await sleep(400);
   const frozen = whole;
   await sleep(1500);
-  check('Pause freezes a review render', rPaused && wPaused && whole === frozen && frozen < 1, `at ${(frozen * 100).toFixed(0)}%`);
+  check('Pause freezes a review render', rPaused && wPaused && whole === frozen && frozen < 1, `at ${(frozen * 100).toFixed(0)}%, then ${(whole * 100).toFixed(1)}%, the short one ${rPaused}, the whole one ${wPaused}`);
   wj.cancel();
   check('a paused review render can be stopped', await stopped);
   check('Tight timeline starts at 00:00:00:00 so notes match the review video', tight.startTod === 0);
