@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { tools } = require('./tools');
+const { h264 } = require('./encoder');
 
 const RATE = 16000;
 const SECONDS = 150;
@@ -56,7 +57,7 @@ async function clip(file, sound, { from, seconds, clock, colour, size, silent })
   const across = `(W-w)/2+(W-w)*0.4*sin((t+${from})*1.1)`, down = `(H-h)/2+(H-h)*0.3*cos((t+${from})*0.7)`;
   await ffmpeg(['-f', 'lavfi', '-t', String(seconds), '-i', `color=c=${colour}:s=480x270:r=25`, '-f', 'lavfi', '-t', String(seconds), '-i', `color=c=white:s=${size}x${size}:r=25`,
     ...(silent ? [] : ['-i', heard]), '-filter_complex', `[0:v][1:v]overlay=x='${across}':y='${down}'[v]`, '-map', '[v]', ...(silent ? [] : ['-map', '2:a', '-c:a', 'aac', '-b:a', '96k', '-ar', '48000']),
-    '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '30', '-pix_fmt', 'yuv420p', '-metadata', `creation_time=${new Date((START + from + clock) * 1000).toISOString()}`, file]);
+    ...h264('ultrafast', 30, 1), '-pix_fmt', 'yuv420p', '-metadata', `creation_time=${new Date((START + from + clock) * 1000).toISOString()}`, file]);
   if (!silent) fs.rmSync(heard);
 }
 

@@ -9,6 +9,7 @@ const { execFile, spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { tools } = require('./tools');
+const { PHONE } = require('./encoder');
 const { findCloudFolders, freeBytes } = require('./cloud');
 const { workRoot, removeQuietly, cleanLeftovers, moveFile, Gate, Meter, stillOutput, stillWatcher } = require('./jobs');
 
@@ -20,8 +21,8 @@ const RESOLUTIONS = {
   '540': { label: '540p', height: () => 540 },
 };
 const CODECS = {
-  h264: { label: 'H.264', software: 'libx264', hw: ['h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_videotoolbox'] },
-  hevc: { label: 'H.265 (HEVC)', software: 'libx265', hw: ['hevc_nvenc', 'hevc_qsv', 'hevc_amf', 'hevc_videotoolbox'] },
+  h264: { label: 'H.264', software: 'libx264', hw: ['h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_videotoolbox', 'h264_mediacodec'] },
+  hevc: { label: 'H.265 (HEVC)', software: 'libx265', hw: ['hevc_nvenc', 'hevc_qsv', 'hevc_amf', 'hevc_videotoolbox', 'hevc_mediacodec'] },
 };
 const QUALITY = {
   small: { label: 'Small files', crf: { libx264: 28, libx265: 30 }, mbpsAt1080: 3 },
@@ -47,9 +48,11 @@ function tryEncoder(name) {
 /** The encoder to use for a codec: the first graphics-card encoder that works, else software. */
 async function pickEncoder(codec, useHardware) {
   const c = CODECS[codec] || CODECS.h264;
+  if (PHONE) return c.hw.find((name) => name.endsWith('_mediacodec'));   // all there is on a phone
   if (useHardware) {
     for (const name of c.hw) {
       if (name.endsWith('_videotoolbox') && process.platform !== 'darwin') continue;
+      if (name.endsWith('_mediacodec')) continue;
       if ((name.endsWith('_amf')) && process.platform !== 'win32') continue;
       if (await tryEncoder(name)) return name;
     }
