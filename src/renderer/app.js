@@ -22,6 +22,7 @@ const state = {
   proxyStatus: new Map(), // original path -> { status, proxy, error }
   delivery: null,     // { running, fraction, summary, root }
   review: null,       // { running, fraction, out, summary }
+  subs: null,         // { running, fraction, file, summary }
   pendingReview: null, // review to render once a delivery finishes
   cloud: [],
   deliverDest: null,  // chosen destination folder
@@ -344,7 +345,7 @@ function renderLavList() {
     : '<div class="warn small-text">There are no separate sound recorders in this shoot, so a lav-only timeline would have no sound.</div>';
 }
 // Export choices are remembered, so most days it's open and press Export.
-const EXPORT_DEFAULTS = { editors: { premiere: true, resolve: false, finalcut: false }, multicam: true, autoCut: false, projectFolders: true, template: null, sound: 'all', report: true, review: false, reviewSeq: 'tight', reviewSize: '720' };
+const EXPORT_DEFAULTS = { editors: { premiere: true, resolve: false, finalcut: false }, multicam: true, autoCut: false, projectFolders: true, template: null, sound: 'all', report: true, subtitles: false, review: false, reviewSeq: 'tight', reviewSize: '720' };
 function loadExportPrefs() {
   let p = null;
   try { p = JSON.parse(localStorage.getItem('anysync.exportPrefs') || 'null'); } catch (_) { p = null; }
@@ -368,6 +369,7 @@ function readExportForm() {
   state.mainCam = $('#exMainCam').value || null;
   exportPrefs.projectFolders = $('#exProjects').checked;
   exportPrefs.report = $('#fmtReport').checked;
+  exportPrefs.subtitles = $('#fmtSubs').checked;
   exportPrefs.review = $('#fmtReview').checked;
   exportPrefs.reviewSeq = $('#fmtReviewSeq').value;
   exportPrefs.reviewSize = $('#fmtReviewSize').value;
@@ -383,6 +385,10 @@ function showExportForm() {
   if (exportCameras().some((d) => d.id === state.mainCam)) $('#exMainCam').value = state.mainCam;
   $('#exProjects').checked = !!exportPrefs.projectFolders;
   $('#fmtReport').checked = !!exportPrefs.report;
+  $('#fmtSubs').checked = !!exportPrefs.subtitles;
+  const from = $('#fmtSubsFrom').value;
+  $('#fmtSubsFrom').innerHTML = '<option value="">Listen to the best sound</option>' + state.devices.filter((d) => d.clips.some((c) => c.hasAudio)).map((d) => `<option value="${esc(d.id)}">Listen to ${esc(d.name)} first</option>`).join('');
+  if ([...$('#fmtSubsFrom').options].some((o) => o.value === from)) $('#fmtSubsFrom').value = from;
   $('#fmtReview').checked = !!exportPrefs.review;
   $('#fmtReviewSeq').value = exportPrefs.reviewSeq;
   $('#fmtReviewSize').value = exportPrefs.reviewSize;
@@ -394,7 +400,9 @@ function updateExportSummary() {
   const bits = [{ all: 'all sound', lavs: 'lav tracks only', both: 'both sound versions' }[soundChoice()]];
   if ($('#exProjects').checked) bits.push('project folders');
   if ($('#fmtReport').checked) bits.push('sync report');
+  if ($('#fmtSubs').checked) bits.push('subtitles');
   if ($('#fmtReview').checked) bits.push('review video');
+  $('#subsOpts').classList.toggle('hidden', !$('#fmtSubs').checked);
   $('#exMoreSum').textContent = '· ' + bits.join(', ');
   $('#reviewOpts').classList.toggle('hidden', !$('#fmtReview').checked);
   renderLavList();
@@ -405,7 +413,7 @@ function updateExportSummary() {
   $('#autoCutRow').classList.toggle('hidden', !several || !editors || !$('#exMulticam').checked);
   $('#mainCamRow').classList.toggle('hidden', !$('#exAutoCut').checked);
   $('#mcOneCam').classList.toggle('hidden', several);
-  const any = editors || $('#fmtReport').checked || $('#fmtReview').checked;
+  const any = editors || $('#fmtReport').checked || $('#fmtSubs').checked || $('#fmtReview').checked;
   $('#btnExportGo').disabled = !any;
   $('#btnExportGo').textContent = editors ? 'Export' : any ? 'Save' : 'Pick an editor';
 }
@@ -434,7 +442,7 @@ async function runExport() {
   const multicam = api.multicamOn && exportPrefs.multicam && exportCameras().length > 1
     ? { premiere: !!ed.premiere, resolve: !!ed.resolve, finalcut: !!ed.finalcut, autoCut: !!exportPrefs.autoCut, main: state.mainCam || null } : null;
   const formats = { multicam, premiere: !!(ed.premiere || ed.resolve), finalcut: !!ed.finalcut, report: !!exportPrefs.report, sound, lavDevices, projects };
-  if (!formats.premiere && !formats.finalcut && !formats.report && !exportPrefs.review) { toast('Pick at least one editor to export for.'); return; }
+  if (!formats.premiere && !formats.finalcut && !formats.report && !exportPrefs.subtitles && !exportPrefs.review) { toast('Pick at least one editor to export for.'); return; }
   let dir = await exportDir();
   if (!dir) { await changeExportDir(); dir = state.exportDir; }
   if (!dir) return;
@@ -445,6 +453,7 @@ async function runExport() {
   state.lastOutDir = dir;
   const sep = dir.includes('\\') ? '\\' : '/';
   if (exportPrefs.review) startReview(dir.replace(/[\\/]+$/, '') + sep + 'Review videos', $('#fmtReviewSeq').value, $('#fmtReviewSize').value);
+  if (exportPrefs.subtitles) startSubtitles($('#fmtSubsFrom').value || null);
   const box = $('#exportResult');
   // a path as it is inside the export folder, or inside the shoot when it is beside that folder
   const shown = (f) => { const base = [dir, res.projects.home].find((d) => d && f.startsWith(d.replace(/[\\/]+$/, '') + sep)); return base ? f.slice(base.length).replace(/^[\\/]/, '') : f; };
@@ -465,6 +474,7 @@ async function runExport() {
     (res.multicamSkipped ? '<div class="muted">No multicam timelines: two cameras were never confirmed rolling at the same time.</div>' : '') +
     ((state.synced.removed || []).length ? `<div class="muted">${state.synced.removed.length} clip${state.synced.removed.length === 1 ? ' you took out is' : 's you took out are'} left out.</div>` : '') +
     (res.older ? `<div class="muted">The previous export was moved to ${esc(res.older.slice(dir.length).replace(/^[\\/]/, ''))}.</div>` : '') +
+    (exportPrefs.subtitles ? `<div class="muted">The subtitles go beside the timelines when they are ready; their progress is at the bottom of the window. Import the .srt for the timeline you cut with, and put it at the very start of it before you cut.</div>` : '') +
     (exportPrefs.review ? `<div class="muted">The review video is rendering into Review videos; its progress is at the bottom of the window.</div>` : '');
   const ps = state.proxy && state.proxy.summary;
   const left = ed.finalcut ? res.proxiesLeftOut : 0;
@@ -873,6 +883,37 @@ function renderReviewBar() {
   paintJob('review', { running: false, fraction: 0, title: r.error === 'cancelled' ? 'Review video stopped.' : `Review video stopped: ${r.error || ''}` });
 }
 
+// ---------- subtitles
+async function startSubtitles(first) {
+  state.subs = { running: true, fraction: 0 };
+  renderSubsBar();
+  if (!(await guard(() => api.startSubtitles(first)))) { state.subs = null; renderSubsBar(); }
+}
+api.onSubtitlesEvent((ev) => {
+  const s = state.subs || (state.subs = { running: true, fraction: 0 });
+  if (ev.type === 'progress') Object.assign(s, { fraction: ev.fraction, file: ev.file, eta: ev.etaSeconds, paused: ev.paused });
+  else if (ev.type === 'paused') s.paused = true;
+  else if (ev.type === 'resumed') s.paused = false;
+  else if (ev.type === 'done') Object.assign(s, { running: false, paused: false, summary: ev.summary });
+  else if (ev.type === 'error') { Object.assign(s, { running: false, error: ev.message }); if (ev.message !== 'cancelled') toast('No subtitles were made: ' + ev.message); }
+  renderSubsBar();
+});
+function renderSubsBar() {
+  const s = state.subs;
+  if (!s) return paintJob('subs', null);
+  $('#btnSubsOpen').classList.toggle('hidden', s.running || !s.summary);
+  if (s.running) {
+    return paintJob('subs', { running: true, paused: s.paused, busy: !s.file, fraction: s.fraction, title: `${s.paused ? 'Subtitles paused' : 'Listening for the subtitles'} · ${pct(s.fraction)}`,
+      detail: bits([s.file, s.paused ? '' : timeLeft(s.eta)]) });
+  }
+  if (s.summary) {
+    const { count, missed, heard, ms } = s.summary;
+    return paintJob('subs', { running: false, fraction: 1, title: `Subtitles ready: ${count} · ${took(ms)}`,
+      detail: bits([heard ? 'Read them through: some words will be wrong' : '', missed.length ? `${missed.length} file${missed.length === 1 ? '' : 's'} could not be listened to (${missed[0].name}: ${missed[0].problem})` : '']) });
+  }
+  paintJob('subs', { running: false, fraction: 0, title: s.error === 'cancelled' ? 'Subtitles stopped. What was already listened to is kept.' : `No subtitles were made: ${s.error || ''}` });
+}
+
 // ---------- rendering
 function showTab(name) {
   if (name !== 'timeline' && window.TL) window.TL.stop();
@@ -1269,6 +1310,12 @@ $('#btnReviewCancel').addEventListener('click', () => {
   else { state.review = null; renderReviewBar(); }
 });
 $('#btnReviewOpen').addEventListener('click', () => { if (state.review && state.review.out) api.openPath(state.review.out); });
+$('#btnSubsCancel').addEventListener('click', () => {
+  if (state.subs && state.subs.running) api.cancelSubtitles();
+  else { state.subs = null; renderSubsBar(); }
+});
+$('#btnSubsOpen').addEventListener('click', () => { if (state.subs && state.subs.summary) api.showInFolder(state.subs.summary.files[0]); });
+$('#btnSubsPause').addEventListener('click', async () => { await togglePause(state.subs, api.pauseSubtitles, 'Listening'); renderSubsBar(); });
 $('#btnDeliverOpen').addEventListener('click', () => { if (state.delivery && state.delivery.root) api.openPath(state.delivery.root); });
 $('#btnProxyClose').addEventListener('click', () => { readProxyPanel(); $('#proxyPanel').classList.add('hidden'); });
 $('#btnProxyGo').addEventListener('click', () => { readProxyPanel(); $('#proxyPanel').classList.add('hidden'); startProxies(); });

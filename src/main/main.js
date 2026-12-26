@@ -76,7 +76,7 @@ ipcMain.handle('shared-theme', () => (inStudio ? studio.sharedTheme() : null));
 app.whenReady().then(() => {
   createWindow();
   if (inStudio) studio.started([process.env.APPIMAGE || process.execPath]);
-  if (!practice.on) updates.init({ onState: (st) => send('update-state', st), isBusy: () => !!(proxyJob || deliverJob || reviewJob) });
+  if (!practice.on) updates.init({ onState: (st) => send('update-state', st), isBusy: () => !!(proxyJob || deliverJob || reviewJob || subtitleJob) });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 app.on('before-quit', () => { if (proxyJob) proxyJob.cancel(); if (deliverJob) deliverJob.cancel(); if (reviewJob) reviewJob.cancel(); });
@@ -298,8 +298,22 @@ ipcMain.handle('export', async (_e, outDir, formats) => {
       onProgress: (done, total, file) => send('progress', { stage: 'Finding the pauses for auto cut', detail: path.basename(file), fraction: done / total }),
     });
   }
-  return engine.exportAll(lastSynced, outDir, formats, proxyMap, edits);
+  lastExport = engine.exportAll(lastSynced, outDir, formats, proxyMap, edits);
+  return lastExport;
 });
+
+// ---------- subtitles for the timelines just exported
+let lastExport = null, subtitleJob = null;
+ipcMain.handle('subtitles-start', (_e, first) => {
+  if (!lastSynced || !lastExport) throw new Error('Export first.');
+  if (subtitleJob) subtitleJob.cancel();
+  const job = engine.subtitles(current(), lastExport, { first }, (ev) => { if (subtitleJob === job) send('subtitles-event', ev); });
+  subtitleJob = job;
+  job.promise.catch((e) => { if (subtitleJob === job) send('subtitles-event', { type: 'error', message: e.message }); }).finally(() => { if (subtitleJob === job) subtitleJob = null; });
+  return true;
+});
+ipcMain.handle('subtitles-cancel', () => { if (subtitleJob) subtitleJob.cancel(); return true; });
+ipcMain.handle('subtitles-pause', (_e, paused) => (subtitleJob ? (paused ? subtitleJob.pause() : subtitleJob.resume()) : false));
 
 ipcMain.handle('proxy-options', () => engine.proxyOptions);
 ipcMain.handle('default-export-dir', (_e, root, paths) => engine.defaultExportDir(root, paths));

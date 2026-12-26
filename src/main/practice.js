@@ -29,7 +29,7 @@ const no = () => { throw new Error('Not in the practice. Leave it first.'); };
 const INSTEAD = {
   'pick-folder': () => shoot(),
   'pick-xml': no, 'pick-outdir': no, 'pick-proxy-folder': no, 'proxies-link': no, 'proxies-relink': no,
-  'deliver-plan': no, 'deliver-start': no, 'cloud-folders': () => [],
+  'deliver-plan': no, 'deliver-start': no, 'subtitles-start': no, 'cloud-folders': () => [],
   'update-state': () => ({ status: 'off', current: app.getVersion() }), 'update-check': no, 'update-install': no, 'open-practice': no,
 };
 const CHECKED = { scan: (root) => [root], 'probe-paths': (paths) => paths, export: (dir) => [dir], 'review-start': (o) => [o.dir], 'read-anchors': (file) => [file],

@@ -4,12 +4,12 @@
   "name": "AnySync",
   "kind": "app",
   "by": "GORILLAGEAR",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "api": 1,
   "repo": "https://github.com/sleeypyshoes/anysync",
   "runs_on": ["windows", "mac"],
   "window": { "desktop": true, "fullscreen": true, "min": [980, 640] },
   "provides": { "shoot.open": 1, "shoot.sync": 1, "export.timeline": 1 },
-  "uses": {},
+  "uses": { "hear.file": 1 },
   "updates": "self"
 }

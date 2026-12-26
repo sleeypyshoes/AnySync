@@ -1,5 +1,5 @@
-AnySync 0.16.0
+AnySync 0.17.0
 
-- With a new enough GORILLAGEAR Studio running on the same computer, a Home button at the top takes you back to it. Without Studio, nothing changes.
-- Leaving the practice in Show me how now ends it straight away. On a Mac it could stay open in the background.
-- From 0.15.1: the same titles, buttons and panels as the rest of GORILLAGEAR Studio. Syncing and exports are unchanged.
+- Subtitles: tick them in Export, More options, and you get an .srt for the Tight timeline and one for Full day. AnySync listens to the best sound there is at each moment, on your own computer, and sends nothing anywhere. Read them through, because some words will be wrong.
+- In a shoot made with the PiPrompter, the subtitles use the words of the script.
+- For other footage this needs PiPrompter 0.23 or newer on the same computer. It hears English only.

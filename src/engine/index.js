@@ -18,6 +18,7 @@ const proxy = require('./proxy');
 const { deliver, planDelivery } = require('./deliver');
 const { findCloudFolders } = require('./cloud');
 const { renderReview } = require('./review');
+const { makeSubtitles } = require('./subtitles');
 const { applyEdits, recorders } = require('./edits');
 const projects = require('./projects');
 const { writeWhole } = require('./jobs');
@@ -185,8 +186,15 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     writeWhole(file, text);
     written.push(file);
   }
-  return { files: written, dir: outDir, proxiesLeftOut, multicamSkipped, multicamTakes, older: kept.length ? older : null, ms: Date.now() - t0,
+  return { files: written, dir: outDir, proxiesLeftOut, multicamSkipped, multicamTakes, older: kept.length ? older : null, olderDir: older, xmlDir: tlDir, ms: Date.now() - t0,
     projects: { home: folders.home, premiere: folders.premiere, premiereYear: folders.premiereYear, earlierPremiere: folders.earlierPremiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
 }
 
-module.exports = { isShoot, writeSync, readSync, syncedAt, buildMulticam, multicamLevels: levelsFor, applyEdits, recorders, projects, mainFolder, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };
+/** Makes the subtitle files for an export that was just made (what exportAll returned). See subtitles.js. */
+function subtitles(edited, exported, options, onEvent) {
+  const base = safeName(edited.timelines.projectName) + (isShoot(exported.dir) ? ' synced' : '');
+  const file = (label) => path.join(exported.xmlDir, `${base} - ${label}.srt`);
+  return makeSubtitles(edited.timelines, { ...options, files: { tight: file('Tight'), full: file('Full day') }, older: exported.olderDir }, onEvent);
+}
+
+module.exports = { isShoot, writeSync, readSync, syncedAt, buildMulticam, multicamLevels: levelsFor, applyEdits, recorders, projects, mainFolder, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, subtitles, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };

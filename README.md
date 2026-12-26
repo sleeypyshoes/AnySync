@@ -142,6 +142,17 @@ timeline: every camera in a grid with each clip's name burned in, and its own ti
 00:00:00:00 that matches the Tight sequence in the exported XML, so
 producers' notes line up with the edit.
 
+## Subtitles
+
+Tick "Subtitles" in Export (More options) and AnySync writes two `.srt` files beside the timelines, one that matches Tight and
+one that matches Full day. Import the one for the timeline you cut with and put it at the very start, before you cut.
+
+The words come from the presenter's script where the PiPrompter followed it. Any other sound is listened to on this computer by
+the PiPrompter's speech recogniser, so that needs a PiPrompter that can (`hear.file` in its `suite-app.json`). It hears English
+only, has no full stops, and gets some words wrong. It listens to the best sound at each moment: a recorder where one was
+running, or a camera, or the track you choose. What it hears is kept in the shared Studio folder (`heard`), so no file is
+listened to twice, and GORILLAGEAR Studio can use the same words on a cut timeline in Premiere.
+
 ## Run it from source
 
 ```
@@ -223,6 +234,7 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | `src/engine/export-multicam-xmeml.js`, `export-multicam-fcpxml.js` | Write the multicam timelines |
 | `src/engine/report.js` | The sync report |
 | `src/engine/edits.js` | Clips taken out on the Timeline tab, lav-only timelines |
+| `src/engine/subtitles.js`, `heard.js` | Subtitles for the timelines, and what is said in a file |
 | `src/engine/projects.js` | Shoots saved inside the app, and their folders |
 | `src/engine/projectfiles.js` | Project folders and the Premiere project made on export |
 

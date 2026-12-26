@@ -128,6 +128,9 @@
           <div class="muted small-text">Start from my own template folder: <span id="pjTemplate" class="path"></span> <button id="pjPickTemplate" class="btn small">Choose</button> <a id="pjClearTemplate" class="link hidden">Remove</a></div></div>
         <label>Also save</label>
         <div><label class="check tight"><input type="checkbox" id="fmtReport"> Sync report (.csv and .txt)</label>
+          <label class="check tight"><input type="checkbox" id="fmtSubs"> Subtitles (.srt)</label>
+          <div id="subsOpts" class="review-opts muted small-text hidden">Listens on this computer with PiPrompter and sends nothing anywhere. English only, and some words will need putting right.
+            <select id="fmtSubsFrom" aria-label="Which sound to listen to"></select></div>
           <label class="check tight"><input type="checkbox" id="fmtReview"> Review video for producers and directors (.mp4)</label>
           <div id="reviewOpts" class="review-opts muted small-text">Every camera in a grid with clip names, and its own timecode from 00:00:00:00.
             <select id="fmtReviewSeq"><option value="tight">Tight timeline</option><option value="full">Full day timeline</option></select>
@@ -250,6 +253,21 @@
     <button id="btnReviewOpen" class="btn small hidden">Open</button>
     <button id="btnReviewPause" class="btn small">Pause</button>
     <button id="btnReviewCancel" class="btn small">Stop</button>
+  </div>
+</div>
+
+<div id="subsBar" class="job hidden">
+  <img id="subsStill" class="job-still hidden" alt="">
+  <div class="job-main">
+    <div id="subsText" class="job-title">Making subtitles</div>
+    <div id="subsDetail" class="job-detail"></div>
+    <div class="bar"><div id="subsFill" class="bar-fill"></div></div>
+    <div class="bar thin"><div id="subsSubFill" class="bar-fill"></div></div>
+  </div>
+  <div class="job-buttons">
+    <button id="btnSubsOpen" class="btn small hidden">Show</button>
+    <button id="btnSubsPause" class="btn small">Pause</button>
+    <button id="btnSubsCancel" class="btn small">Stop</button>
   </div>
 </div>
 

@@ -13,6 +13,13 @@ let nextDir = shoot;
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [nextDir] });
 app.commandLine.appendSwitch('no-sandbox');
 app.commandLine.appendSwitch('disable-gpu');
+// a stand-in for PiPrompter's listening program: it hears a word every two seconds. Plain node, as the app's own would open a window
+const studio = process.env.GORILLAGEAR_STUDIO_DIR = path.join(out, 'studio');
+fs.rmSync(studio, { recursive: true, force: true });
+fs.mkdirSync(path.join(studio, 'apps'), { recursive: true });
+fs.writeFileSync(path.join(studio, 'ears.js'), "for (let t = 0; t < 600; t += 2) console.log(JSON.stringify({ words: [['word', t, t + 1, 1]] })); console.log(JSON.stringify({ done: true }));");
+const node = (process.env.PATH || process.env.Path || '').split(path.delimiter).map((d) => path.join(d, process.platform === 'win32' ? 'node.exe' : 'node')).find((f) => fs.existsSync(f));
+fs.writeFileSync(path.join(studio, 'apps', 'piprompter.json'), JSON.stringify({ id: 'piprompter', launch: [node, path.join(studio, 'ears.js')], provides: { 'hear.file': 1 } }));
 require('../src/main/main.js');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -217,8 +224,10 @@ app.whenReady().then(async () => {
     const mcOn = process.env.ANYSYNC_MULTICAM === '1';
     if ((await js(`document.querySelector('.mc-opts').offsetParent === null`)) === mcOn) errors.push('the multicam choices should only show when multicam is switched on');
     if (mcOn) await js(`const a = document.querySelector('#exAutoCut'); a.checked = true; a.dispatchEvent(new Event('change', { bubbles: true }))`); await sleep(200);
+    await js(`const u = document.querySelector('#fmtSubs'); u.checked = true; u.dispatchEvent(new Event('change', { bubbles: true }))`); await sleep(200);
     await js(`document.querySelector('.export-dialog').scrollTop = 0`);
     await shot('5b-export-more');
+    await js(`document.querySelector('#subsOpts').scrollIntoView({ block: 'center' })`); await sleep(200); await shot('5c-export-subtitles');
     console.log('export editors on at first:', chips0, '| summary:', await js(`document.querySelector('#exMoreSum').textContent`));
     if (chips0 !== 'premiere') errors.push('Premiere should be the default editor');
     await js(`document.querySelector('#btnExportGo').click()`); await sleep(500); await waitIdle(); await sleep(1000); await shot('5-export');
@@ -234,6 +243,10 @@ app.whenReady().then(async () => {
     const rText = await js(`document.querySelector('#reviewText').textContent`);
     console.log('review bar:', rText);
     if (!/Review video ready/.test(rText)) errors.push('review video failed');
+    const subs = await js(`document.querySelector('#subsText').textContent + ' | ' + document.querySelector('#subsDetail').textContent`);
+    console.log('subtitles:', subs);
+    if (!/Subtitles ready: \d+/.test(subs) || !/Read them through/.test(subs)) errors.push('subtitles failed');
+    for (const f of ['Tight', 'Full day']) if (!/^1\r\n00:.* --> .*\r\nWord\r\n/.test(fs.readFileSync(path.join(out, 'XML', `shoot - ${f}.srt`), 'utf8'))) errors.push(`the ${f} subtitles are wrong`);
     // deliver to a (fake) Dropbox folder found through the Dropbox app's settings file
     await js(`document.querySelector('#btnExportClose').click(); document.querySelector('#btnDeliver').click()`); await sleep(1500);
     await shot('7-deliver');
