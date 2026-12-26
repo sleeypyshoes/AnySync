@@ -6,6 +6,8 @@ const path = require('path');
 const E = require('../src/engine');
 const { parseXml, walk } = require('../src/engine/xml');
 const { build, buildJump } = require('./make-fixtures');
+const { readProject, playProject } = require('./read-premiere');
+const zlib = require('zlib');
 
 process.env.ANYSYNC_MULTICAM = '1';   // switched off for people, still tested here
 const root = path.join(__dirname, 'fixtures', 'shoot');
@@ -231,7 +233,7 @@ function playBack(nodes, mc) {
 
     const mdir = path.join(outDir, 'multicam');
     fs.rmSync(mdir, { recursive: true, force: true });
-    const o = E.exportAll(synced, mdir, { report: false, multicam: { premiere: true, resolve: true, finalcut: true, autoCut: true, levels } });
+    const o = E.exportAll(synced, mdir, { report: false, multicam: { premiere: true, resolve: true, finalcut: true, autoCut: true, levels }, projects: { premiereYear: 2026 } });
     check('multicam files are written for each editor', o.files.map((f) => path.basename(f)).join('|') === 'TEST SHOOT multicam.xml|TEST SHOOT multicam.fcpxml|TEST SHOOT multicam for Resolve.fcpxml|TEST SHOOT cuts for Resolve.xml', o.files.map((f) => path.basename(f)).join('|'));
 
     for (const [label, file] of [['Premiere', o.files[0]], ['Resolve cuts', o.files[3]]]) {
@@ -304,6 +306,28 @@ function playBack(nodes, mc) {
       const rows = nodes.filter((n) => n.name === 'mc-angle' || n.name === 'spine');
       check(`${label}: angles and cuts run on without holes`, rows.every((r) => { let at = 0; return r.children.every((c) => { const ok = Math.abs(time(c.attrs.offset) - at) < 1e-6; at += time(c.attrs.duration); return ok; }); }));
     }
+    // Premiere 2027: the finished project instead of an XML
+    {
+      const pdir = path.join(mdir, 'project');
+      const make = (year, more = {}) => E.exportAll(synced, pdir, { report: false, multicam: { premiere: true, autoCut: true, levels }, projects: { premiere: true, premiereYear: year, ...more } });
+      const open = (file) => readProject(zlib.gunzipSync(fs.readFileSync(file)).toString('utf8'));
+      const p = make(2027), target = path.join(pdir, 'Premiere', 'TEST SHOOT.prproj');
+      check('Premiere project: it is the only file, and named after the shoot', p.files.join('|') === target && p.projects.premiere === target && !fs.existsSync(path.join(pdir, 'XML', 'TEST SHOOT multicam.xml')), p.files.join('|'));
+      const project = open(target), seen = playProject(project, mc);
+      check('Premiere project: every object is there once, and none is missing', project.twice === 0 && project.loose === 0, `${project.twice} twice, ${project.loose} missing`);
+      check('Premiere project: the cuts show the right camera at the right moment', seen.ok, seen.text);
+      const takes = project.panel.find((x) => x.Sequences).Sequences;
+      check('Premiere project: a bin per take, holding its timelines', JSON.stringify(takes) === JSON.stringify(mc.takes.map((t) => ({ [t.folder]: [`${t.name} - Auto cut`, ...(t.cameras.length > 1 ? [`${t.name} - Multicam`] : []), `${t.name} - Everything in sync`] }))), JSON.stringify(takes).slice(0, 200));
+      const inSync = mc.takes.every((t) => {
+        const s = project.timelines.get(`${t.name} - Everything in sync`), clips = s.audio.flatMap((x) => x.clips);
+        return [...t.cameras, ...t.recorders].flatMap((d) => d.clips).every((q) => q.sound.every((part) => clips.filter((c) => c.file === q.clip.path && Math.abs(c.start - part.startF / mc.rate.fps) < 1e-6 && c.on === part.on).flatMap((c) => c.channels).sort().join() === Array.from({ length: Math.min(q.clip.audioChannels, 8) }, (_, i) => i).join()));
+      });
+      check('Premiere project: every channel of every sound is there, off where a better one plays', inSync);
+      const before = fs.readFileSync(target), again = make(2027);
+      check('Premiere project: one that is already there is never written over', fs.readFileSync(target).equals(before) && again.files.join('|') === path.join(pdir, 'Premiere', 'TEST SHOOT 2.prproj') && !fs.existsSync(path.join(pdir, 'Older exports')), again.files.join('|'));
+      const old = E.exportAll(synced, path.join(pdir, 'older'), { report: false, multicam: { premiere: true }, projects: { premiere: true, premiereYear: 2026 } });
+      check('Premiere project: an older Premiere gets the XML', old.files.map((f) => path.basename(f)).join('|') === 'TEST SHOOT multicam.xml' && old.projects.finished.length === 0);
+    }
     const oneCam = E.exportAll(E.applyEdits(synced, { removed: result.clips.filter((c) => c.deviceName === 'CAM2_FX30').map((c) => c.path) }), path.join(mdir, 'one'), { multicam: { premiere: true } });
     check('the export says how many takes there are', o.multicamTakes.takes === 7 && o.multicamTakes.short === 0, JSON.stringify(o.multicamTakes));
     process.env.ANYSYNC_MULTICAM = '';
@@ -320,7 +344,7 @@ function playBack(nodes, mc) {
     const shared = path.join(mdir, 'shared');
     fs.mkdirSync(shared, { recursive: true });
     fs.writeFileSync(path.join(shared, 'shoot.json'), JSON.stringify({ format: 'shoot', version: 1, name: 'TEST SHOOT' }));
-    const inShoot = E.exportAll(synced, shared, { premiere: true, report: false, multicam: { premiere: true, resolve: true, finalcut: true }, projects: { resolve: true } });
+    const inShoot = E.exportAll(synced, shared, { premiere: true, report: false, multicam: { premiere: true, resolve: true, finalcut: true }, projects: { resolve: true, premiereYear: 2026 } });
     const names = inShoot.files.map((f) => path.relative(shared, f).split(path.sep).join('/')).join('|');
     check('a shared shoot folder: multicam files go in XML and say synced', names === ['synced.xml', 'synced multicam.xml', 'synced multicam.fcpxml', 'synced multicam for Resolve.fcpxml', 'synced cuts for Resolve.xml'].map((n) => `XML/TEST SHOOT ${n}`).join('|'), names);
     const howTo = fs.readFileSync(path.join(inShoot.projects.resolve, 'HOW TO OPEN IN RESOLVE.txt'), 'utf8');
@@ -379,10 +403,20 @@ function playBack(nodes, mc) {
       }
     }
     check('Premiere: a camera can be chosen wherever it was rolling', missing <= 2 * mc.rate.fps, `${missing} frames it can't`);
+    const { exportPremiereProject } = require('../src/engine/export-premiere-project');
+    const { blankProject } = require('../src/engine/projectfiles');
+    const target = path.join(outDir, 'DAY', 'Premiere', 'DAY.prproj');
+    const projectOf = (m, list, tracks) => readProject(exportPremiereProject(m, { ...result, clips: list }, { ...synced.timelines, tracks }, { blank: blankProject(target, 2027), target }));
+    const whole = projectOf(mc, clips, [track('A', true), track('B', true), track('M', false)]), shown = playProject(whole, mc);
+    check('Premiere project: nothing goes black when a camera stops and starts again', shown.ok && whole.twice + whole.loose === 0, shown.text);
+    const angles = whole.timelines.get('Take 1 - Multicam').video.map((t) => `${t.name}: ${t.clips.map((c) => c.name).join('+')}`).join('|');
+    check('Premiere project: one multicam per take, with every recording of each camera', angles === 'A: A-1.MP4|B: B-1.MP4+B-2.MP4+B-3.MP4', angles);
     // five cameras are more than Premiere takes as angles: they lie in layers, all ready to be switched on
     const letters = ['A', 'B', 'C', 'D', 'E'];
     const five = E.buildMulticam({ result: { ...result, clips: letters.map((l, i) => cam(l, 1, day + i * 2, 300)) }, timelines: { ...synced.timelines, projectName: 'FIVE', tracks: letters.map((l) => track(l, true)) } }, { autoCut: true });
     const layered = [...walk(parseXml(exportMulticamXmeml(five, { ...result, clips: letters.map((l, i) => cam(l, 1, day + i * 2, 300)) }, { ...synced.timelines, tracks: letters.map((l) => track(l, true)) })))];
+    const project5 = projectOf(five, letters.map((l, i) => cam(l, 1, day + i * 2, 300)), letters.map((l) => track(l, true))), played5 = playProject(project5, five);
+    check('Premiere project: five cameras are five angles', played5.ok && project5.timelines.get(`${five.takes[0].name} - Multicam`).video.length === 5, played5.text);
     const shown5 = playBack(layered, five), cutOf5 = layered.find((n) => n.name === 'sequence' && n.children.length && / - Auto cut$/.test(kid(n, 'name').text));
     check('Premiere: five cameras lie in layers', shown5.ok && !layered.some((n) => n.name === 'multiclip') && kid(kid(cutOf5, 'media'), 'video').children.filter((c) => c.name === 'track').length === 5, shown5.text);
     const events = [...walk(parseXml(exportMulticamFcpxml(mc)))].filter((n) => n.name === 'event').map((n) => n.attrs.name).join('|');
@@ -440,7 +474,7 @@ function playBack(nodes, mc) {
       check('take names: the same name twice gets the time on each', heard.length > 1 && new Set(heard).size === heard.length && heard.every((n) => /^A & B \(\d\d\.\d\d(\.\d\d)?\)$/.test(n)), heard.join('|'));
       check('take names: a take without one keeps its number', named.takes.every((t, i) => t.recorders.length || t.name === `Take ${i + 1}`));
       check('take names: folders are numbered in shooting order', named.takes.every((t, i) => t.folder === `0${i + 1} ${t.name}`), named.takes.map((t) => t.folder).join('|'));
-      const o = E.exportAll(synced, path.join(dir, 'out'), { report: false, multicam: { premiere: true, resolve: true, finalcut: true } });
+      const o = E.exportAll(synced, path.join(dir, 'out'), { report: false, multicam: { premiere: true, resolve: true, finalcut: true }, projects: { premiereYear: 2026 } });
       const texts = o.files.map((f) => fs.readFileSync(f, 'utf8'));
       const bins = [...walk(parseXml(texts[0]))].filter((n) => n.name === 'bin').map((n) => n.children.find((c) => c.name === 'name').text);
       const plainText = (s) => s.replace(/&amp;/g, '&');

@@ -10,6 +10,7 @@ const { buildTimelines } = require('./timeline');
 const { exportXmeml } = require('./export-xmeml');
 const { exportFcpxml } = require('./export-fcpxml');
 const { exportMulticamXmeml } = require('./export-multicam-xmeml');
+const { exportPremiereProject, CAN_WRITE } = require('./export-premiere-project');
 const { exportMulticamFcpxml } = require('./export-multicam-fcpxml');
 const { multicamOn } = require('./features');
 const { buildMulticam, isMulticam, levelsFor } = require('./multicam');
@@ -25,7 +26,7 @@ const projects = require('./projects');
 const { writeWhole } = require('./jobs');
 const { isShoot } = require('./shootfolder');
 const { ownFolder, writeSync, readSync, syncedAt } = require('./syncfile');
-const { makeProjectFolders } = require('./projectfiles');
+const { makeProjectFolders, blankProject, packProject, yearFor } = require('./projectfiles');
 const { finalCutTakes } = require('./fcpx-proxy');
 
 /** Syncs and returns { result, report, timelines }. */
@@ -144,13 +145,20 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   // multicam timelines, in files of their own so the everyday ones stay as they are
   const multicam = (multicamOn() && formats.multicam) || {};
   let multicamSkipped = false, multicamTakes = null;
+  const finished = [];   // Premiere projects with the cuts already in them
   if (multicam.premiere || multicam.resolve || multicam.finalcut) {
     for (const v of variants) {
       const mc = buildMulticam(v, multicam);
       if (!isMulticam(mc)) { multicamSkipped = true; continue; }
       if (!multicamTakes) multicamTakes = { takes: mc.takes.filter((t) => !t.gathered).length, short: Math.max(0, ...mc.takes.map((t) => t.gathered || 0)) };
       const file = (label) => path.join(tlDir, `${safeName(v.timelines.projectName)}${shared ? ' synced' : ''} ${label}`);
-      if (multicam.premiere) plan.push([file('multicam.xml'), () => exportMulticamXmeml(mc, v.result, v.timelines)]);
+      const year = multicam.premiere ? yearFor(formats.projects && formats.projects.premiereYear) : null;
+      if (CAN_WRITE.includes(year)) {
+        // the finished project: in place of the blank one just made, or beside a project that may hold an edit
+        const target = freeProject(path.join(folders.premiere ? path.dirname(folders.premiere) : tlDir, safeName(v.timelines.projectName)), folders.premiereYear ? folders.premiere : null);
+        plan.push([target, () => packProject(exportPremiereProject(mc, v.result, v.timelines, { blank: blankProject(target, year), target }))]);
+        finished.push(target);
+      } else if (multicam.premiere) plan.push([file('multicam.xml'), () => exportMulticamXmeml(mc, v.result, v.timelines)]);
       if (multicam.finalcut) plan.push([file('multicam.fcpxml'), () => exportMulticamFcpxml(mc, {
         libraryPath: formats.fcpLibrary !== false && process.platform === 'darwin' ? path.join(libDir, `${safeName(timelines.projectName)}.fcpbundle`) : null,
       })]);
@@ -171,7 +179,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   const kept = [];
   const made = plan.map(([file, make]) => [file, make()]);   // nothing is moved aside until everything is ready
   for (const [file] of made) {
-    if (!fs.existsSync(file)) continue;
+    if (!fs.existsSync(file) || finished.includes(file)) continue;
     const to = path.join(older, path.relative([ownDir, outDir].find((d) => file.startsWith(d + path.sep)) || folders.home, file));
     try { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(file, to); kept.push(to); } catch (_) { /* overwritten instead */ }
   }
@@ -188,7 +196,15 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     written.push(file);
   }
   return { files: written, dir: outDir, proxiesLeftOut, multicamSkipped, multicamTakes, older: kept.length ? older : null, olderDir: older, xmlDir: tlDir, ms: Date.now() - t0,
-    projects: { home: folders.home, premiere: folders.premiere, premiereYear: folders.premiereYear, earlierPremiere: folders.earlierPremiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
+    projects: { home: folders.home, premiere: finished[0] || folders.premiere, finished, premiereYear: folders.premiereYear, earlierPremiere: folders.earlierPremiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
+}
+
+/** name.prproj, or "name 2.prproj" and so on where that is taken: a Premiere project may already hold an edit. mine is one that may be written over. */
+function freeProject(name, mine) {
+  for (let n = 1; ; n++) {
+    const file = `${name}${n > 1 ? ` ${n}` : ''}.prproj`;
+    if (file === mine || !fs.existsSync(file)) return file;
+  }
 }
 
 /** Makes the subtitle files for an export that was just made (what exportAll returned). See subtitles.js. */

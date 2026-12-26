@@ -481,14 +481,14 @@ async function runExport() {
   box.innerHTML = `<div>Saved ${res.files.length} file${res.files.length === 1 ? '' : 's'} · <a data-open="${esc(dir)}">Open the folder</a></div>` +
     res.files.map((f) => `<div><a data-file="${esc(f)}">${esc(shown(f))}</a></div>`).join('') +
     (res.projects && (res.projects.made.length || res.projects.kept.length) ? `<div class="muted">${[
-      res.projects.premiere ? `Premiere project: <a data-file="${esc(res.projects.premiere)}">${esc(shown(res.projects.premiere))}</a>${res.projects.kept.includes(res.projects.premiere) ? ' (already there, left as it was)' : res.projects.premiereYear ? `, for Premiere ${res.projects.premiereYear}` : ''}. Open it and import the .xml.` : '',
+      res.projects.premiere ? `Premiere project: <a data-file="${esc(res.projects.premiere)}">${esc(shown(res.projects.premiere))}</a>${res.projects.kept.includes(res.projects.premiere) ? ' (already there, left as it was)' : res.projects.premiereYear ? `, for Premiere ${res.projects.premiereYear}` : ''}. ${res.projects.finished.length ? 'Open it: the synced takes and the cuts are already in it.' : 'Open it and import the .xml.'}` : '',
       res.projects.earlierPremiere ? `An earlier project is still in <a data-file="${esc(res.projects.earlierPremiere)}">${esc(shown(res.projects.earlierPremiere))}</a>, untouched.` : '',
       res.projects.resolve ? 'Resolve folder made, with how to open it.' : '',
       res.projects.finalcut ? 'Final Cut folder made: open the .fcpxml on your Mac and the library is made there.' : '',
     ].filter(Boolean).join(' ')}</div>` : '') +
     (multicam && !res.multicamSkipped ? `<div class="muted">${[
       res.multicamTakes ? `Multicam: ${res.multicamTakes.takes} take${res.multicamTakes.takes === 1 ? '' : 's'}${res.multicamTakes.short ? `, and ${res.multicamTakes.short} short recordings together in Short clips` : ''}.` : '',
-      multicam.premiere ? 'In Premiere, import the file ending multicam.xml.' : '',
+      multicam.premiere && !res.projects.finished.length ? 'In Premiere, import the file ending multicam.xml.' : '',
       multicam.finalcut ? 'In Final Cut, open the one ending multicam.fcpxml.' : '',
       multicam.resolve ? 'In Resolve, import multicam for Resolve.fcpxml, or cuts for Resolve.xml if the multicam clips do not come in well.' : '',
     ].filter(Boolean).join(' ')}</div>` : '') +

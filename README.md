@@ -241,6 +241,7 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | `src/engine/export-xmeml.js`, `export-fcpxml.js` | Write the editor files |
 | `src/engine/multicam.js`, `autocut.js`, `levels.js` | Multicam takes, and choosing the cuts from the pauses. Switched off in `features.js` |
 | `src/engine/takenames.js` | What each take was called on the PiPrompter |
+| `src/engine/export-premiere-project.js` | Writes the multicam timelines as a finished Premiere 2027 project: one multicam per take with an angle per camera, and the cut made of it. Older Premieres get the XML below |
 | `src/engine/export-multicam-xmeml.js`, `export-multicam-fcpxml.js` | Write the multicam timelines. For Premiere the cuts are multicam clips, written as PiPrompter does; more than four cameras lie in layers |
 | `src/engine/report.js` | The sync report |
 | `src/engine/edits.js` | Clips taken out on the Timeline tab, lav-only timelines |
