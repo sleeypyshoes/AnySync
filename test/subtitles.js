@@ -1,0 +1,92 @@
+'use strict';
+// Subtitles for the synced timelines, with a stand-in for PiPrompter's listening program.
+//   node test/subtitles.js
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const heard = require('../src/engine/heard');
+const { makeSubtitles, pickSound, cues, srt } = require('../src/engine/subtitles');
+
+const root = path.join(__dirname, 'out', 'subtitles'), studio = path.join(root, 'studio'), shoot = path.join(root, 'shoot');
+let failed = 0;
+const check = (name, ok, detail) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok || detail == null ? '' : `  (${JSON.stringify(detail)})`}`); if (!ok) failed++; };
+const file = (...p) => { const f = path.join(shoot, ...p); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, p.join('/')); return f; };
+const failure = (p) => p.then(() => '', (e) => e.message);
+
+// it says what it was asked, and hears one stretch of speech in anything but a broken file
+const EARS = `const fs = require('fs'), file = process.argv[4], say = (o) => console.log(JSON.stringify(o));
+fs.appendFileSync(process.env.ASKED, process.argv.slice(2, 4).join(' ') + ' ' + file + '\\n');
+if (file.includes('broken')) say({ error: 'it has no sound' });
+else if (file.includes('slow')) { say({ seconds: 60 }); say({ at: 10 }); setTimeout(() => {}, 60000); }
+else { say({ seconds: 20 }); say({ words: [['well', 1, 1.4, 1], ["i'm", 1.4, 2, 0.5], ['here', 5, 5.5, 1]] }); say({ at: 10 }); say({ words: [['bye', 15, 16, 1]] }); say({ done: true }); }`;
+
+(async () => {
+  fs.rmSync(root, { recursive: true, force: true });
+  const ears = path.join(root, 'ears.js'), asked = path.join(root, 'asked.txt');
+  fs.mkdirSync(path.join(studio, 'apps'), { recursive: true });
+  fs.writeFileSync(ears, EARS);
+  process.env.ASKED = asked;
+  const install = (provides) => fs.writeFileSync(path.join(studio, 'apps', 'piprompter.json'), JSON.stringify({ id: 'piprompter', launch: [process.execPath, ears], provides }));
+  const times = () => (fs.existsSync(asked) ? fs.readFileSync(asked, 'utf8').trim().split('\n') : []);
+
+  const lav = file('Audio', 'Lav', 'l1.wav'), cam = file('Footage', 'A', 'a1.mp4'), late = file('Footage', 'A', 'a2.mp4');
+  const clip = (f, kind, duration = 20) => ({ path: f, kind, duration, hasAudio: true, audioChannels: 2 });
+  const item = (deviceId, c, startF, durF, inSec = 0) => ({ clip: c, deviceId, startF, durF, inSec });
+  const L = clip(lav, 'audio'), A = clip(cam, 'video'), A2 = clip(late, 'video');
+  const tight = { key: 'tight', items: [item('cam', A, 0, 500), item('cam', A2, 500, 250), item('lav', L, 0, 250, 0), item('lav', L, 250, 200, 14)] };
+
+  // ---- whose sound is used
+  const from = (p) => p.map((x) => `${path.basename(x.clip.path)}@${x.at} ${x.from}-${x.to}`).join(', ');
+  check('a recorder first, and a camera only where no recorder ran', from(pickSound(tight, 25)) === 'l1.wav@0 0-10, l1.wav@10 14-22, a1.mp4@18 18-20, a2.mp4@20 0-10', from(pickSound(tight, 25)));
+  check('the track that was asked for comes first', from(pickSound(tight, 25, 'cam')) === 'a1.mp4@0 0-20, a2.mp4@20 0-10');
+  const versions = ['1 Original', '2 Cleaned'].map((v, i) => item(`v${i}`, clip(path.join(shoot, `x - Sound ${v}.wav`), 'audio'), 0, 500));
+  check('the cleaned sound, not the original as well', from(pickSound({ items: versions }, 25)) === 'x - Sound 2 Cleaned.wav@0 0-20');
+
+  // ---- the subtitles
+  const list = cues(pickSound(tight, 25), () => [{ heard: true, words: [['well', 1, 1.4], ["i'm", 1.4, 2], ['here', 5, 5.5]] }, { heard: true, words: [['bye', 15, 16]] }]);
+  check('in time with the timeline, across a cut in the recording', JSON.stringify(list.map((c) => [c.start, c.end, c.text])) === JSON.stringify([[1, 2.25, "Well I'm"], [5, 5.75, 'here'], [11, 12.25, 'Bye'], [21, 22.25, "Well I'm"], [25, 25.75, 'here']]), list);
+  const long = cues([{ clip: L, at: 0, from: 0, to: 100 }], () => [{ words: Array.from({ length: 40 }, (_, i) => ['word', i * 0.4, i * 0.4 + 0.4]) }]);
+  check('no subtitle is longer than two lines, or runs into the next', long.length === 3 && long.every((c, i) => c.text.length <= 84 && (!i || c.start >= long[i - 1].end)), long);
+  check('written as .srt', srt([{ start: 3661.5, end: 3662, text: 'Hello' }]) === '1\r\n01:01:01,500 --> 01:01:02,000\r\nHello\r\n\r\n');
+
+  // ---- the whole job
+  const timelines = { rate: { fps: 25 }, sequences: [tight, { key: 'full', items: tight.items }, { key: 'slowmo', items: [item('cam', clip(file('slow.mp4'), 'video'), 0, 100)] }] };
+  const out = path.join(root, 'XML'), files = { tight: path.join(out, 'x - Tight.srt'), full: path.join(out, 'x - Full day.srt') };
+  const make = (tl = timelines, more = {}, on) => makeSubtitles(tl, { studio, files, older: path.join(root, 'older'), ...more }, on);
+  check('without PiPrompter it says what is missing', /need PiPrompter/.test(await failure(make().promise)));
+  install(['an older shape']);
+  check('an older PiPrompter is never started: it would open its window', /too old/.test(await failure(make().promise)) && !times().length);
+  install({ 'hear.file': 1 });
+  const events = [];
+  const done = await make(timelines, {}, (e) => events.push(e)).promise;
+  check('two files, and every sound listened to once', done.files.length === 2 && times().length === 3 && times()[0] === `-m autocue.hear ${lav}`, times());
+  check('it says how far it is', events.some((e) => e.type === 'progress' && e.fraction > 0 && e.fraction < 1 && e.file) && events[events.length - 1].type === 'done');
+  check('the words are in the file', /00:00:11,000 --> 00:00:12,250\r\nBye/.test(fs.readFileSync(files.tight, 'utf8')) && done.count === 5 && done.heard);
+  await make().promise;
+  check('nothing is listened to twice, and the file before is kept', times().length === 3 && fs.existsSync(path.join(root, 'older', 'x - Tight.srt')));
+  const s = fs.statSync(lav, { bigint: true });
+  const name = crypto.createHash('sha256').update(`l1.wav\n${s.size}\n${s.mtimeNs}`).digest('hex').slice(0, 32) + '.json';
+  check('the words are kept where Studio looks for them', JSON.parse(fs.readFileSync(path.join(studio, 'heard', name), 'utf8')).words[1][0][0] === 'bye');
+
+  const broken = clip(file('Audio', 'broken.wav'), 'audio');
+  const some = await make({ rate: { fps: 25 }, sequences: [{ key: 'tight', items: [item('lav', L, 0, 250), item('b', broken, 250, 250)] }] }).promise;
+  check('one bad file does not stop the rest, and is named', some.count === 2 && some.missed.length === 1 && some.missed[0].name === 'broken.wav', some);
+  check('only bad files: it says why', /broken.wav: it has no sound/.test(await failure(make({ rate: { fps: 25 }, sequences: [{ key: 'tight', items: [item('b', broken, 0, 250)] }] }).promise)));
+
+  let job = null;
+  const slow = clip(file('Audio', 'slow.wav'), 'audio', 60);
+  job = make({ rate: { fps: 25 }, sequences: [{ key: 'tight', items: [item('s', slow, 0, 1500)] }] }, {}, (e) => { if (e.type === 'progress' && e.fraction > 0) job.cancel(); });
+  check('it can be stopped, and half a file is not kept', await failure(job.promise) === 'cancelled' && !fs.existsSync(heard.keptAt(slow.path, studio)));
+
+  // ---- a shoot from the PiPrompter: the script's own words
+  fs.writeFileSync(path.join(shoot, 'shoot.json'), JSON.stringify({ format: 'shoot', version: 1 }));
+  const sound = file('Audio', 'x - Sound 2 Cleaned.wav');
+  file('Misc', 'Session', 'sound files.json'); fs.writeFileSync(path.join(shoot, 'Misc', 'Session', 'sound files.json'), JSON.stringify({ 'run.wav': { clean: 'x - Sound 2 Cleaned.wav' } }));
+  fs.writeFileSync(path.join(shoot, 'Misc', 'Session', 'lines_1.jsonl'), ['not json', JSON.stringify({ master: 'C:\\pi\\clean_run.wav', masterAt: 9 }), JSON.stringify({ master: '/pi/run.wav', masterAt: 4, audioLead: 0.5, words: [['GORILLAGEAR', 0, 800], ['Studio.', 800, 1500]] }), JSON.stringify({ master: 'other.wav', masterAt: 1, words: [['no', 0, 1]] })].join('\n'));
+  const before = times().length;
+  const mine = await make({ rate: { fps: 25 }, sequences: [{ key: 'tight', items: [item('lav', L, 0, 500), item('pi', clip(sound, 'audio'), 0, 250)] }] }).promise;
+  const text = fs.readFileSync(files.tight, 'utf8');
+  check('the script\'s words come before anything a computer made out', /00:00:04,500 --> 00:00:06,250\r\nGORILLAGEAR Studio\./.test(text) && !/Well/.test(text) && times().length === before && mine.count === 2, text);
+  console.log(failed ? `${failed} failed` : 'all checks passed');
+  process.exit(failed ? 1 : 0);
+})();
