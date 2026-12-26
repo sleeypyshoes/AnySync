@@ -1,6 +1,6 @@
-AnySync 0.18.0
+AnySync 0.19.0
 
-- Choose what listens for the subtitles, beside the Subtitles tick in Export. Quick and accurate work on your own computer, are free and send nothing anywhere. Accurate gets far more words right, with capitals and full stops, after one 460 MB download.
-- Online uses AssemblyAI with your own key. It uploads the sound and they charge for it, so it is only used if you pick it.
-- An AI you've connected to GORILLAGEAR Studio can now read the subtitles through and put the words right. Your first version is kept. This needs the next Studio.
-- Choosing an engine needs PiPrompter 0.24 or newer on the same computer. All of them hear English only.
+- Part of GORILLAGEAR Studio: from Studio 0.9.0 AnySync opens inside Studio's own window, as the Sync section, with no window or icon of its own. For now that works on the computer itself, not from a phone or tablet.
+- A copy that came with Studio is updated by Studio, together with everything else. A copy you installed by itself still updates itself.
+- When Studio's window is closed or Studio is updated, AnySync closes too, but never in the middle of a sync or an export.
+- On its own, AnySync works as it did in 0.18.0.

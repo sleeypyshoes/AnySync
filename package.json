@@ -1,14 +1,14 @@
 {
   "name": "anysync",
   "productName": "AnySync",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "Free, open-source multicam sync for Premiere Pro, DaVinci Resolve and Final Cut Pro",
   "main": "src/main/main.js",
   "license": "MIT",
   "author": "AnySync contributors",
   "scripts": {
     "start": "electron .",
-    "test": "node test/run-tests.js && node test/no-recorder.js && node test/short-shoot.js && node test/glasses.js && node test/shoot-folder.js && node test/practice-shoot.js && node test/no-window.js && node test/studio-home.js && node test/subtitles.js",
+    "test": "node test/run-tests.js && node test/no-recorder.js && node test/short-shoot.js && node test/glasses.js && node test/shoot-folder.js && node test/practice-shoot.js && node test/no-window.js && node test/studio-home.js && node test/page.js && node test/subtitles.js",
     "dist:win": "electron-builder --win --x64",
     "dist:mac": "electron-builder --mac",
     "dist:linux": "electron-builder --linux",

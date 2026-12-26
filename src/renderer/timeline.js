@@ -28,6 +28,7 @@
 
   // ---------- helpers
   function fileUrl(p) {
+    if (window.anysync.mediaUrl) return window.anysync.mediaUrl(p);
     let s = String(p).replace(/\\/g, '/');
     if (!s.startsWith('/')) s = '/' + s;                 // C:/x -> /C:/x
     return 'file://' + s.split('/').map((seg, i) => (i === 1 && /^[A-Za-z]:$/.test(seg) ? seg : encodeURIComponent(seg))).join('/');
