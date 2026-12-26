@@ -304,14 +304,15 @@ ipcMain.handle('export', async (_e, outDir, formats) => {
 
 // ---------- subtitles for the timelines just exported
 let lastExport = null, subtitleJob = null;
-ipcMain.handle('subtitles-start', (_e, first) => {
+ipcMain.handle('subtitles-start', (_e, first, listener) => {
   if (!lastSynced || !lastExport) throw new Error('Export first.');
   if (subtitleJob) subtitleJob.cancel();
-  const job = engine.subtitles(current(), lastExport, { first }, (ev) => { if (subtitleJob === job) send('subtitles-event', ev); });
+  const job = engine.subtitles(current(), lastExport, { first, engine: listener }, (ev) => { if (subtitleJob === job) send('subtitles-event', ev); });
   subtitleJob = job;
   job.promise.catch((e) => { if (subtitleJob === job) send('subtitles-event', { type: 'error', message: e.message }); }).finally(() => { if (subtitleJob === job) subtitleJob = null; });
   return true;
 });
+ipcMain.handle('speech-engines', () => engine.speechEngines());
 ipcMain.handle('subtitles-cancel', () => { if (subtitleJob) subtitleJob.cancel(); return true; });
 ipcMain.handle('subtitles-pause', (_e, paused) => (subtitleJob ? (paused ? subtitleJob.pause() : subtitleJob.resume()) : false));
 

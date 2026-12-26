@@ -15,8 +15,12 @@ const failure = (p) => p.then(() => '', (e) => e.message);
 
 // it says what it was asked, and hears one stretch of speech in anything but a broken file
 const EARS = `const fs = require('fs'), file = process.argv[4], say = (o) => console.log(JSON.stringify(o));
-fs.appendFileSync(process.env.ASKED, process.argv.slice(2, 4).join(' ') + ' ' + file + '\\n');
-if (file.includes('broken')) say({ error: 'it has no sound' });
+fs.appendFileSync(process.env.ASKED, process.argv.slice(2).join(' ') + '\\n');
+if (process.argv[4] === '--engines') say({ engines: [{ id: 'quick', ready: true }, { id: 'accurate', ready: fs.existsSync(process.env.ASKED + '.got'), mb: 460 }, { id: 'online', ready: true }] });
+else if (process.argv[4] === '--get') { say({ part: 0.5 }); fs.writeFileSync(process.env.ASKED + '.got', ''); say({ done: true }); }
+else if (process.argv[5] === 'online') { say({ seconds: 20 }); process.stdin.resume(); process.stdin.on('end', () => { fs.writeFileSync(process.env.ASKED + '.tidied', ''); process.exit(1); }); }
+else if (process.argv[5] === 'accurate') { say({ words: [['Well,', 1, 1.4, 1], ["I'm", 1.4, 2, 1], ['here.', 2, 2.5, 1]] }); say({ words: [['Bye.', 14, 15, 1]] }); say({ done: true }); }
+else if (file.includes('broken')) say({ error: 'it has no sound' });
 else if (file.includes('slow')) { say({ seconds: 60 }); say({ at: 10 }); setTimeout(() => {}, 60000); }
 else { say({ seconds: 20 }); say({ words: [['well', 1, 1.4, 1], ["i'm", 1.4, 2, 0.5], ['here', 5, 5.5, 1]] }); say({ at: 10 }); say({ words: [['bye', 15, 16, 1]] }); say({ done: true }); }`;
 
@@ -43,7 +47,7 @@ else { say({ seconds: 20 }); say({ words: [['well', 1, 1.4, 1], ["i'm", 1.4, 2, 
   check('the cleaned sound, not the original as well', from(pickSound({ items: versions }, 25)) === 'x - Sound 2 Cleaned.wav@0 0-20');
 
   // ---- the subtitles
-  const list = cues(pickSound(tight, 25), () => [{ heard: true, words: [['well', 1, 1.4], ["i'm", 1.4, 2], ['here', 5, 5.5]] }, { heard: true, words: [['bye', 15, 16]] }]);
+  const list = cues(pickSound(tight, 25), () => [{ heard: true, bare: true, words: [['well', 1, 1.4], ["i'm", 1.4, 2], ['here', 5, 5.5]] }, { heard: true, bare: true, words: [['bye', 15, 16]] }]);
   check('in time with the timeline, across a cut in the recording', JSON.stringify(list.map((c) => [c.start, c.end, c.text])) === JSON.stringify([[1, 2.25, "Well I'm"], [5, 5.75, 'here'], [11, 12.25, 'Bye'], [21, 22.25, "Well I'm"], [25, 25.75, 'here']]), list);
   const long = cues([{ clip: L, at: 0, from: 0, to: 100 }], () => [{ words: Array.from({ length: 40 }, (_, i) => ['word', i * 0.4, i * 0.4 + 0.4]) }]);
   check('no subtitle is longer than two lines, or runs into the next', long.length === 3 && long.every((c, i) => c.text.length <= 84 && (!i || c.start >= long[i - 1].end)), long);
@@ -77,6 +81,23 @@ else { say({ seconds: 20 }); say({ words: [['well', 1, 1.4, 1], ["i'm", 1.4, 2, 
   const slow = clip(file('Audio', 'slow.wav'), 'audio', 60);
   job = make({ rate: { fps: 25 }, sequences: [{ key: 'tight', items: [item('s', slow, 0, 1500)] }] }, {}, (e) => { if (e.type === 'progress' && e.fraction > 0) job.cancel(); });
   check('it can be stopped, and half a file is not kept', await failure(job.promise) === 'cancelled' && !fs.existsSync(heard.keptAt(slow.path, studio)));
+
+  // ---- the other engines
+  check('an older PiPrompter has the quick one only', (await heard.engines(studio)).map((e) => e.id).join() === 'quick');
+  check('and is not asked for another', /too old/.test(await failure(make(timelines, { engine: 'accurate' }).promise)));
+  install({ 'hear.file': 2 });
+  check('it says which there are', (await heard.engines(studio)).map((e) => `${e.id} ${e.ready}`).join() === 'quick true,accurate false,online true');
+  const got = [], one = { rate: { fps: 25 }, sequences: [{ key: 'tight', name: 'x - Tight', items: [item('lav', L, 0, 250)] }] };
+  const better = await make(one, { engine: 'accurate', name: 'x' }, (e) => got.push(e.type)).promise;
+  check('the accurate one is downloaded first, and listens again to what the quick one heard', got.includes('getting') && better.engine === 'accurate' && /Well, I'm here\./.test(fs.readFileSync(files.tight, 'utf8')));
+  const count = times().length;
+  await make(one).promise;
+  check('the quick one never replaces that', times().length === count && /Well, I'm here\./.test(fs.readFileSync(files.tight, 'utf8')));
+  const told = fs.readdirSync(path.join(studio, 'subtitles')).map((n) => JSON.parse(fs.readFileSync(path.join(studio, 'subtitles', n), 'utf8')));
+  const mineNow = told.find((t) => t.file === files.tight);
+  check('Studio is told of the files, and of the words to look at', mineNow && mineNow.timeline === 'x - Tight' && told.some((t) => t.unsure.some((u) => u[1] === "i'm")), told);
+  const online = make(one, { engine: 'online' }, (e) => { if (e.type === 'progress') setTimeout(online.cancel, 700); });
+  check('the online one is stopped politely, so it can take the sound off the service', await failure(online.promise) === 'cancelled' && fs.existsSync(asked + '.tidied'));
 
   // ---- a shoot from the PiPrompter: the script's own words
   fs.writeFileSync(path.join(shoot, 'shoot.json'), JSON.stringify({ format: 'shoot', version: 1 }));

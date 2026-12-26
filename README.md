@@ -147,11 +147,21 @@ producers' notes line up with the edit.
 Tick "Subtitles" in Export (More options) and AnySync writes two `.srt` files beside the timelines, one that matches Tight and
 one that matches Full day. Import the one for the timeline you cut with and put it at the very start, before you cut.
 
-The words come from the presenter's script where the PiPrompter followed it. Any other sound is listened to on this computer by
-the PiPrompter's speech recogniser, so that needs a PiPrompter that can (`hear.file` in its `suite-app.json`). It hears English
-only, has no full stops, and gets some words wrong. It listens to the best sound at each moment: a recorder where one was
-running, or a camera, or the track you choose. What it hears is kept in the shared Studio folder (`heard`), so no file is
-listened to twice, and GORILLAGEAR Studio can use the same words on a cut timeline in Premiere.
+The words come from the presenter's script where the PiPrompter followed it. Any other sound is listened to with the
+PiPrompter on this computer (0.23 or newer; 0.24 for the choice). Pick what listens beside the tick. All of them hear English only.
+
+| Engine | Where | What you get |
+|---|---|---|
+| Quick | This computer | No full stops, and a good few words wrong |
+| Accurate | This computer, after one 460 MB download. It needs about 1.5 GB of free memory | Few mistakes, with capitals and punctuation |
+| Online | AssemblyAI, over the internet, with your own key set in the PiPrompter. **It uploads the sound and they charge for it** | Few mistakes, with capitals and punctuation |
+
+It listens to the best sound at each moment: a recorder where one was running, or a camera, or the track you choose. What it
+hears is kept in the shared Studio folder (`heard`), so no file is listened to twice unless you pick another engine, and
+GORILLAGEAR Studio can use the same words on a cut timeline in Premiere.
+
+AnySync also leaves Studio a note of each subtitle file (`subtitles` in the same folder), so an AI you have connected to Studio
+can read the words through and put them right. You can do the same by hand in Premiere or any text editor.
 
 ## Run it from source
 

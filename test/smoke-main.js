@@ -17,9 +17,9 @@ app.commandLine.appendSwitch('disable-gpu');
 const studio = process.env.GORILLAGEAR_STUDIO_DIR = path.join(out, 'studio');
 fs.rmSync(studio, { recursive: true, force: true });
 fs.mkdirSync(path.join(studio, 'apps'), { recursive: true });
-fs.writeFileSync(path.join(studio, 'ears.js'), "for (let t = 0; t < 600; t += 2) console.log(JSON.stringify({ words: [['word', t, t + 1, 1]] })); console.log(JSON.stringify({ done: true }));");
+fs.writeFileSync(path.join(studio, 'ears.js'), "if (process.argv.includes('--engines')) { console.log(JSON.stringify({ engines: [{ id: 'quick', ready: true }, { id: 'accurate', ready: false, mb: 460 }, { id: 'online', ready: false }] })); process.exit(); } if (process.argv.includes('--get')) { console.log(JSON.stringify({ done: true })); process.exit(); } for (let t = 0; t < 600; t += 2) console.log(JSON.stringify({ words: [['word', t, t + 1, 1]] })); console.log(JSON.stringify({ done: true }));");
 const node = (process.env.PATH || process.env.Path || '').split(path.delimiter).map((d) => path.join(d, process.platform === 'win32' ? 'node.exe' : 'node')).find((f) => fs.existsSync(f));
-fs.writeFileSync(path.join(studio, 'apps', 'piprompter.json'), JSON.stringify({ id: 'piprompter', launch: [node, path.join(studio, 'ears.js')], provides: { 'hear.file': 1 } }));
+fs.writeFileSync(path.join(studio, 'apps', 'piprompter.json'), JSON.stringify({ id: 'piprompter', launch: [node, path.join(studio, 'ears.js')], provides: { 'hear.file': 2 } }));
 require('../src/main/main.js');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -227,12 +227,15 @@ app.whenReady().then(async () => {
     await js(`const u = document.querySelector('#fmtSubs'); u.checked = true; u.dispatchEvent(new Event('change', { bubbles: true }))`); await sleep(200);
     await js(`document.querySelector('.export-dialog').scrollTop = 0`);
     await shot('5b-export-more');
+    const engines = await js(`[...document.querySelectorAll('#fmtSubsEngine option')].map((o) => o.value + (o.disabled ? ' off' : '')).join(', ') + ' | ' + document.querySelector('#fmtSubsEngine').value`);
+    if (engines !== 'quick, accurate, online off | quick') errors.push('what can listen for the subtitles is wrong: ' + engines);
+    await js(`const g = document.querySelector('#fmtSubsEngine'); g.value = 'accurate'; g.dispatchEvent(new Event('change', { bubbles: true }))`); await sleep(200);
     await js(`document.querySelector('#subsOpts').scrollIntoView({ block: 'center' })`); await sleep(200); await shot('5c-export-subtitles');
     console.log('export editors on at first:', chips0, '| summary:', await js(`document.querySelector('#exMoreSum').textContent`));
     if (chips0 !== 'premiere') errors.push('Premiere should be the default editor');
     await js(`document.querySelector('#btnExportGo').click()`); await sleep(500); await waitIdle(); await sleep(1000); await shot('5-export');
     const prefs = await js(`localStorage.getItem('anysync.exportPrefs')`);
-    if (!/"resolve":true/.test(prefs) || !/"sound":"both"/.test(prefs)) errors.push('export choices were not remembered');
+    if (!/"resolve":true/.test(prefs) || !/"subsEngine":"accurate"/.test(prefs) || !/"sound":"both"/.test(prefs)) errors.push('export choices were not remembered');
     const exportText = await js(`document.querySelector('#exportResult').textContent.replace(/\\s+/g, ' ')`);
     console.log('export result:', exportText.slice(0, 400));
     if (!fs.existsSync(path.join(out, 'Premiere', 'shoot.prproj')) || !fs.existsSync(path.join(out, 'XML', 'shoot.xml'))) errors.push('project folders on export failed');
@@ -246,7 +249,8 @@ app.whenReady().then(async () => {
     const subs = await js(`document.querySelector('#subsText').textContent + ' | ' + document.querySelector('#subsDetail').textContent`);
     console.log('subtitles:', subs);
     if (!/Subtitles ready: \d+/.test(subs) || !/Read them through/.test(subs)) errors.push('subtitles failed');
-    for (const f of ['Tight', 'Full day']) if (!/^1\r\n00:.* --> .*\r\nWord\r\n/.test(fs.readFileSync(path.join(out, 'XML', `shoot - ${f}.srt`), 'utf8'))) errors.push(`the ${f} subtitles are wrong`);
+    // the accurate engine writes its own capitals, so its words are left as they are
+    for (const f of ['Tight', 'Full day']) if (!/^1\r\n00:.* --> .*\r\nword\r\n/.test(fs.readFileSync(path.join(out, 'XML', `shoot - ${f}.srt`), 'utf8'))) errors.push(`the ${f} subtitles are wrong`);
     // deliver to a (fake) Dropbox folder found through the Dropbox app's settings file
     await js(`document.querySelector('#btnExportClose').click(); document.querySelector('#btnDeliver').click()`); await sleep(1500);
     await shot('7-deliver');

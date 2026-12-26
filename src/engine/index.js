@@ -19,6 +19,7 @@ const { deliver, planDelivery } = require('./deliver');
 const { findCloudFolders } = require('./cloud');
 const { renderReview } = require('./review');
 const { makeSubtitles } = require('./subtitles');
+const heard = require('./heard');
 const { applyEdits, recorders } = require('./edits');
 const projects = require('./projects');
 const { writeWhole } = require('./jobs');
@@ -194,7 +195,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
 function subtitles(edited, exported, options, onEvent) {
   const base = safeName(edited.timelines.projectName) + (isShoot(exported.dir) ? ' synced' : '');
   const file = (label) => path.join(exported.xmlDir, `${base} - ${label}.srt`);
-  return makeSubtitles(edited.timelines, { ...options, files: { tight: file('Tight'), full: file('Full day') }, older: exported.olderDir }, onEvent);
+  return makeSubtitles(edited.timelines, { ...options, name: edited.timelines.projectName, files: { tight: file('Tight'), full: file('Full day') }, older: exported.olderDir }, onEvent);
 }
 
-module.exports = { isShoot, writeSync, readSync, syncedAt, buildMulticam, multicamLevels: levelsFor, applyEdits, recorders, projects, mainFolder, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, subtitles, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };
+module.exports = { isShoot, writeSync, readSync, syncedAt, buildMulticam, multicamLevels: levelsFor, applyEdits, recorders, projects, mainFolder, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, subtitles, speechEngines: heard.engines, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };

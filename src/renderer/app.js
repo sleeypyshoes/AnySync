@@ -345,7 +345,7 @@ function renderLavList() {
     : '<div class="warn small-text">There are no separate sound recorders in this shoot, so a lav-only timeline would have no sound.</div>';
 }
 // Export choices are remembered, so most days it's open and press Export.
-const EXPORT_DEFAULTS = { editors: { premiere: true, resolve: false, finalcut: false }, multicam: true, autoCut: false, projectFolders: true, template: null, sound: 'all', report: true, subtitles: false, review: false, reviewSeq: 'tight', reviewSize: '720' };
+const EXPORT_DEFAULTS = { editors: { premiere: true, resolve: false, finalcut: false }, multicam: true, autoCut: false, projectFolders: true, template: null, sound: 'all', report: true, subtitles: false, subsEngine: null, review: false, reviewSeq: 'tight', reviewSize: '720' };
 function loadExportPrefs() {
   let p = null;
   try { p = JSON.parse(localStorage.getItem('anysync.exportPrefs') || 'null'); } catch (_) { p = null; }
@@ -386,6 +386,7 @@ function showExportForm() {
   $('#exProjects').checked = !!exportPrefs.projectFolders;
   $('#fmtReport').checked = !!exportPrefs.report;
   $('#fmtSubs').checked = !!exportPrefs.subtitles;
+  showEngines();
   const from = $('#fmtSubsFrom').value;
   $('#fmtSubsFrom').innerHTML = '<option value="">Listen to the best sound</option>' + state.devices.filter((d) => d.clips.some((c) => c.hasAudio)).map((d) => `<option value="${esc(d.id)}">Listen to ${esc(d.name)} first</option>`).join('');
   if ([...$('#fmtSubsFrom').options].some((o) => o.value === from)) $('#fmtSubsFrom').value = from;
@@ -396,12 +397,26 @@ function showExportForm() {
   $('#pjClearTemplate').classList.toggle('hidden', !exportPrefs.template);
   updateExportSummary();
 }
+// ---------- what listens for the subtitles
+const engineAbout = (id) => ({
+  accurate: 'Listens on this computer and sends nothing anywhere. Few mistakes, with capitals and full stops. English only.',
+  online: 'Uploads the sound to AssemblyAI over the internet, and they charge your account for each hour of it. English only.',
+}[id] || 'Listens on this computer and sends nothing anywhere. A good few words will need putting right. English only.');
+function showEngines() {
+  const list = state.engines || [], of = (id) => list.find((e) => e.id === id), better = of('accurate'), online = of('online');
+  $('#fmtSubsEngine').innerHTML = '<option value="quick">Quick, on this computer</option>' +
+    (better ? `<option value="accurate">Accurate, on this computer${better.ready ? '' : ` (downloads ${Number(better.mb) || 460} MB, once)`}</option>` : '') +
+    (online ? `<option value="online"${online.ready ? '' : ' disabled'}>Online, paid: AssemblyAI${online.ready ? '' : " (add a key in PiPrompter's settings)"}</option>` : '');
+  const wanted = exportPrefs.subsEngine || (better && better.ready ? 'accurate' : 'quick');
+  $('#fmtSubsEngine').value = [...$('#fmtSubsEngine').options].some((o) => o.value === wanted && !o.disabled) ? wanted : 'quick';
+}
 function updateExportSummary() {
   const bits = [{ all: 'all sound', lavs: 'lav tracks only', both: 'both sound versions' }[soundChoice()]];
   if ($('#exProjects').checked) bits.push('project folders');
   if ($('#fmtReport').checked) bits.push('sync report');
   if ($('#fmtSubs').checked) bits.push('subtitles');
   if ($('#fmtReview').checked) bits.push('review video');
+  $('#subsAbout').textContent = engineAbout($('#fmtSubsEngine').value);
   $('#subsOpts').classList.toggle('hidden', !$('#fmtSubs').checked);
   $('#exMoreSum').textContent = '· ' + bits.join(', ');
   $('#reviewOpts').classList.toggle('hidden', !$('#fmtReview').checked);
@@ -422,6 +437,8 @@ async function openExportPanel() {
   showExportForm();
   $('#exportDir').textContent = (await exportDir()) || 'Choose a folder';
   $('#exportPanel').classList.remove('hidden');
+  const list = await guard(() => api.speechEngines());
+  if (list) { state.engines = list; showEngines(); updateExportSummary(); }
 }
 async function changeExportDir() {
   const dir = await api.pickOutDir(await exportDir());
@@ -453,7 +470,7 @@ async function runExport() {
   state.lastOutDir = dir;
   const sep = dir.includes('\\') ? '\\' : '/';
   if (exportPrefs.review) startReview(dir.replace(/[\\/]+$/, '') + sep + 'Review videos', $('#fmtReviewSeq').value, $('#fmtReviewSize').value);
-  if (exportPrefs.subtitles) startSubtitles($('#fmtSubsFrom').value || null);
+  if (exportPrefs.subtitles) startSubtitles($('#fmtSubsFrom').value || null, $('#fmtSubsEngine').value);
   const box = $('#exportResult');
   // a path as it is inside the export folder, or inside the shoot when it is beside that folder
   const shown = (f) => { const base = [dir, res.projects.home].find((d) => d && f.startsWith(d.replace(/[\\/]+$/, '') + sep)); return base ? f.slice(base.length).replace(/^[\\/]/, '') : f; };
@@ -884,14 +901,15 @@ function renderReviewBar() {
 }
 
 // ---------- subtitles
-async function startSubtitles(first) {
+async function startSubtitles(first, engine) {
   state.subs = { running: true, fraction: 0 };
   renderSubsBar();
-  if (!(await guard(() => api.startSubtitles(first)))) { state.subs = null; renderSubsBar(); }
+  if (!(await guard(() => api.startSubtitles(first, engine)))) { state.subs = null; renderSubsBar(); }
 }
 api.onSubtitlesEvent((ev) => {
   const s = state.subs || (state.subs = { running: true, fraction: 0 });
-  if (ev.type === 'progress') Object.assign(s, { fraction: ev.fraction, file: ev.file, eta: ev.etaSeconds, paused: ev.paused });
+  if (ev.type === 'getting') Object.assign(s, { getting: true, fraction: ev.fraction });
+  else if (ev.type === 'progress') Object.assign(s, { getting: false, fraction: ev.fraction, file: ev.file, eta: ev.etaSeconds, paused: ev.paused });
   else if (ev.type === 'paused') s.paused = true;
   else if (ev.type === 'resumed') s.paused = false;
   else if (ev.type === 'done') Object.assign(s, { running: false, paused: false, summary: ev.summary });
@@ -903,6 +921,7 @@ function renderSubsBar() {
   if (!s) return paintJob('subs', null);
   $('#btnSubsOpen').classList.toggle('hidden', s.running || !s.summary);
   if (s.running) {
+    if (s.getting) return paintJob('subs', { running: true, paused: s.paused, fraction: s.fraction, title: `${s.paused ? 'Paused: getting' : 'Getting'} the accurate engine, only this once · ${pct(s.fraction)}` });
     return paintJob('subs', { running: true, paused: s.paused, busy: !s.file, fraction: s.fraction, title: `${s.paused ? 'Subtitles paused' : 'Listening for the subtitles'} · ${pct(s.fraction)}`,
       detail: bits([s.file, s.paused ? '' : timeLeft(s.eta)]) });
   }
@@ -1275,6 +1294,7 @@ $('#exportPanel').addEventListener('click', (e) => {
   chip.setAttribute('aria-pressed', String(chip.classList.contains('on')));
   readExportForm(); updateExportSummary();
 });
+$('#fmtSubsEngine').addEventListener('change', (e) => { exportPrefs.subsEngine = e.target.value; });
 $('#exportPanel').addEventListener('change', (e) => {
   if (e.target.dataset && e.target.dataset.lav) { state.lavPick = state.lavPick || {}; state.lavPick[e.target.dataset.lav] = e.target.checked; }
   readExportForm(); updateExportSummary();

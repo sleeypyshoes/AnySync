@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld('anysync', {
   cancelReview: call('review-cancel'),
   onReviewEvent: (fn) => ipcRenderer.on('review-event', (_e, ev) => fn(ev)),
   startSubtitles: call('subtitles-start'),
+  speechEngines: call('speech-engines'),
   cancelSubtitles: call('subtitles-cancel'),
   pauseSubtitles: call('subtitles-pause'),
   onSubtitlesEvent: (fn) => ipcRenderer.on('subtitles-event', (_e, ev) => fn(ev)),
