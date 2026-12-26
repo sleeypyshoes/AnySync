@@ -6,13 +6,13 @@
 // Mac: Apple only lets signed apps replace themselves, so until AnySync is signed a
 // Mac copy just says a new version is out and opens the download page.
 // The portable zip and copies run from source never update themselves.
-const { app, shell } = require('electron');
+const { app, shell, page } = require('./host');
 
 const RELEASES_PAGE = 'https://github.com/sleeypyshoes/AnySync/releases/latest';
 const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
 
 let updater = null;
-let state = { status: 'idle', current: null };
+let state = page ? { status: 'off', current: app.getVersion(), reason: 'Studio updates it' } : { status: 'idle', current: null };
 let send = () => {};
 let busy = () => false;
 

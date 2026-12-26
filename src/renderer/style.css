@@ -391,3 +391,15 @@ input[type=range], input[type=checkbox], input[type=radio] { accent-color: var(-
 .theme i { display: block; height: 26px; border-radius: 8px; margin-bottom: 8px; background: linear-gradient(90deg, var(--gg-panel) 55%, var(--gg-accent) 55%); border: 1px solid var(--gg-line); }
 .theme[aria-pressed=true] { box-shadow: 0 0 0 2px var(--gg-accent-text); font-weight: 600; }
 .signature { text-align: center; color: var(--muted); font-size: 12px; margin-top: 26px; }
+
+/* ---------- in GORILLAGEAR Studio's window (bridge.js): Studio has the name, the way home and full screen */
+.in-studio .brand, .in-studio #btnHome, .in-studio #btnFull, .in-studio #updateBar { display: none; }
+.in-studio header { flex-wrap: wrap; } .in-studio .project-name { margin-left: 0; }
+.chooser { z-index: 40; } .chooser .dialog { width: 860px; display: flex; flex-direction: column; height: min(640px, 88vh); overflow: hidden; }
+.ch-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 16px; margin-top: 10px; }
+.ch-places, .ch-list { overflow: auto; } .ch-main { display: flex; flex-direction: column; min-height: 0; }
+.ch-at { display: flex; align-items: center; gap: 10px; padding-bottom: 10px; } .ch-at .path { min-width: 0; overflow-wrap: anywhere; }
+.ch-list { flex: 1; background: var(--bg); border-radius: 12px; padding: 6px; } .ch-list p { padding: 10px 12px; }
+.ch-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.ch-row:hover { background: var(--panel2); } .ch-row svg { flex: none; color: var(--muted); } .ch-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 700px) { .ch-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .ch-places { display: flex; gap: 6px; } .ch-places .ch-row { width: auto; flex: none; } }

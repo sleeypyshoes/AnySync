@@ -14,13 +14,14 @@ const appFile = () => path.join(studioDir(), 'apps', 'anysync.json');
 const runningFile = () => path.join(studioDir(), 'running', 'anysync.json');
 const settingsFile = () => path.join(studioDir(), 'settings.json');
 
-/** Says AnySync is installed and open. Only for an installed copy: one run from source must not hide it. */
-function started(launch) {
+/** Says AnySync is installed and open, and with a port, where its page is. Only for an installed copy: one run from source must not hide it. */
+function started(launch, port) {
   quietly(() => {
     const before = readJson(appFile());
+    if (!launch) launch = (before && before.launch) || [process.execPath, path.join(__dirname, '..', 'cli.js')];
     writeWhole(appFile(), JSON.stringify({ ...manifest, installed_at: (before && before.installed_at) || new Date().toISOString(), launch }, null, 2));
   });
-  quietly(() => writeWhole(runningFile(), JSON.stringify({ pid: process.pid })));
+  quietly(() => writeWhole(runningFile(), JSON.stringify({ pid: process.pid, ...(port ? { port } : {}) })));
 }
 function stopped() {
   const r = readJson(runningFile());
