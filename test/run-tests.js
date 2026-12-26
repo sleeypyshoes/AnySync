@@ -814,10 +814,12 @@ function check(name, ok, detail) {
   check('Tight timeline starts at 00:00:00:00 so notes match the review video', tight.startTod === 0);
 
   // A phone's FFmpeg has no x264 or x265, only the phone's own encoder
-  const onPhone = JSON.parse(execFileSync(process.execPath, ['-e', `Object.defineProperty(process, 'platform', { value: 'android' });
-    const { pickEncoder } = require('./src/engine/proxy'), { h264 } = require('./src/engine/encoder');
-    Promise.all([pickEncoder('h264', true), pickEncoder('hevc', false)]).then((e) => console.log(JSON.stringify([...e, ...h264('veryfast', 27, 4)])));`], { cwd: path.join(__dirname, '..'), encoding: 'utf8' }));
-  check("on a phone, the phone's own encoder is used", onPhone.join(' ') === 'h264_mediacodec hevc_mediacodec -c:v h264_mediacodec -b:v 4M', onPhone.join(' '));
+  for (const [system, its] of [['android', '_mediacodec'], ['ios', '_videotoolbox']]) {
+    const onPhone = JSON.parse(execFileSync(process.execPath, ['-e', `Object.defineProperty(process, 'platform', { value: '${system}' });
+      const { pickEncoder } = require('./src/engine/proxy'), { h264 } = require('./src/engine/encoder');
+      Promise.all([pickEncoder('h264', true), pickEncoder('hevc', false)]).then((e) => console.log(JSON.stringify([...e, ...h264('veryfast', 27, 4)])));`], { cwd: path.join(__dirname, '..'), encoding: 'utf8' }));
+    check(`on ${system}, the phone's own encoder is used`, onPhone.join(' ') === `h264${its} hevc${its} -c:v h264${its} -b:v 4M`, onPhone.join(' '));
+  }
   check('elsewhere no phone encoder is tried', !/mediacodec/.test(await require('../src/engine/proxy').pickEncoder('h264', true)));
 
   console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');

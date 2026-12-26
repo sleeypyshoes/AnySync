@@ -48,7 +48,7 @@ function tryEncoder(name) {
 /** The encoder to use for a codec: the first graphics-card encoder that works, else software. */
 async function pickEncoder(codec, useHardware) {
   const c = CODECS[codec] || CODECS.h264;
-  if (PHONE) return c.hw.find((name) => name.endsWith('_mediacodec'));   // all there is on a phone
+  if (PHONE) return c.hw.find((name) => name.endsWith(PHONE));   // all there is on a phone
   if (useHardware) {
     for (const name of c.hw) {
       if (name.endsWith('_videotoolbox') && process.platform !== 'darwin') continue;
