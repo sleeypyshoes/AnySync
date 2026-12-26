@@ -26,7 +26,10 @@ function playBack(nodes, mc) {
   const items = (seq, type) => kid(kid(seq, 'media'), type).children.filter((c) => c.name === 'track').map((t) => t.children.filter((c) => c.name === 'clipitem'));
   const angles = new Map(nodes.filter((n) => n.name === 'multiclip').flatMap((m) => m.children.filter((c) => c.name === 'angle').map((a) => kid(a, 'clip')))
     .filter((c) => c.children.length).map((c) => [c.attrs.id, kid(kid(kid(c, 'media'), 'video'), 'track').children]));
-  const fpsOf = (n) => { const r = kid(n, 'rate'); return num(r, 'timebase') * (kid(r, 'ntsc').text === 'TRUE' ? 1000 / 1001 : 1); };
+  // Premiere counts a clip in the timeline's frames whatever rate it is said to be in, and takes a
+  // clip's length in a multicam from its master clip (read from a project it saved, 26 Dec 2026)
+  const fps = mc.rate.fps;
+  const masters = new Map(nodes.filter((n) => n.name === 'clip' && kid(n, 'ismasterclip')).map((n) => [n.attrs.id, num(n, 'duration')]));
   const seen = { frames: 0, black: 0, wrong: 0, late: 0 };
   for (const t of mc.takes) {
     const seq = nodes.find((n) => n.name === 'sequence' && n.children.length && kid(n, 'name').text === `${t.name} - Auto cut`);
@@ -36,13 +39,13 @@ function playBack(nodes, mc) {
       seen.frames++;
       const top = tracks.map((l) => l.find((n) => kid(n, 'enabled').text === 'TRUE' && num(n, 'start') <= at && at < num(n, 'end'))).find(Boolean);
       if (!top) { seen.black++; continue; }
-      let film = top, into = num(top, 'in') / fpsOf(top) + (at - num(top, 'start')) / mc.rate.fps;
+      let film = top, into = num(top, 'in') / fps + (at - num(top, 'start')) / mc.rate.fps;
       if (kid(top, 'multiclip')) {
         const live = kid(top, 'multiclip').children.filter((c) => c.name === 'angle' && kid(c, 'activevideoangle').text === 'TRUE');
         const clips = live.length === 1 ? angles.get(kid(live[0], 'clip').attrs.id) : [];
         film = clips.length === 1 ? clips[0] : null;
         if (film) into -= num(film, 'mediadelay') / mc.rate.fps;
-        if (!film || into < -1e-6 || into >= num(film, 'duration') / fpsOf(film)) { seen.black++; continue; }
+        if (!film || into < -1e-6 || into >= masters.get(kid(film, 'masterclipid').text) / fps) { seen.black++; continue; }
       }
       if (kid(film, 'name').text !== s.clip.clip.name) { seen.wrong++; continue; }
       if (Math.abs(into - (s.clip.inF + f - s.clip.startF) / mc.rate.fps) > 0.03) seen.late++;
@@ -329,7 +332,8 @@ function playBack(nodes, mc) {
     const { exportMulticamXmeml } = require('../src/engine/export-multicam-xmeml');
     const { exportMulticamFcpxml } = require('../src/engine/export-multicam-fcpxml');
     const like = result.clips.find((c) => c.kind === 'video' && c.hasAudio), likeSound = result.clips.find((c) => c.kind !== 'video');
-    const cam = (id, n, start, duration) => ({ ...like, deviceId: id, path: `/shoot/${id}/${n}.MP4`, name: `${id}-${n}.MP4`, start, duration, frames: Math.round(duration * like.fps), status: 'confirmed', proxyPath: null });
+    // camera B films at twice the frame rate, as people do for slow motion
+    const cam = (id, n, start, duration, fps = like.fps * (id === 'B' ? 2 : 1)) => ({ ...like, fps, deviceId: id, path: `/shoot/${id}/${n}.MP4`, name: `${id}-${n}.MP4`, start, duration, frames: Math.round(duration * fps), status: 'confirmed', proxyPath: null });
     const day = 36000;
     const clips = [
       cam('A', 1, day, 1200), cam('B', 1, day, 500), cam('B', 2, day + 520, 300), cam('B', 3, day + 900, 300),
@@ -361,6 +365,7 @@ function playBack(nodes, mc) {
     const kid = (n, name) => n.children.find((c) => c.name === name);
     const nodes = [...walk(xml)], stopped = playBack(nodes, mc);
     check('Premiere: nothing goes black when a camera stops and starts again', stopped.ok, stopped.text);
+    check('Premiere: a camera at another frame rate is counted in the timeline\'s frames', nodes.filter((n) => n.name === 'clipitem' && /^B-1\.MP4$/.test(kid(n, 'name').text)).every((n) => Number(kid(n, 'duration').text) === Math.round(500 * mc.rate.fps)));
     const clipsOf = (id) => nodes.find((n) => n.name === 'multiclip' && n.attrs.id === id && kid(kid(n, 'angle'), 'clip').children.length).children.filter((c) => c.name === 'angle').map((x) => kid(kid(x, 'clip'), 'name').text).join('+');
     const first = nodes.find((n) => n.name === 'sequence' && n.children.length && kid(n, 'name').text === 'Take 1 - Auto cut');
     const used = [...new Set([...walk(first)].filter((n) => n.name === 'multiclip').map((n) => clipsOf(n.attrs.id)))].join('|');
