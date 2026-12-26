@@ -47,4 +47,10 @@ async function home(show) {
   } catch (_) { return false; }
 }
 
-module.exports = { started, stopped, sharedTheme, home };
+/** Whether this copy came with GORILLAGEAR Studio, which then updates all its parts together. */
+function holds() {
+  const hub = readJson(path.join(studioDir(), 'apps', 'hub.json'));
+  return !!(hub && Array.isArray(hub.holds) && hub.holds.includes('anysync'));
+}
+
+module.exports = { started, stopped, sharedTheme, home, holds };

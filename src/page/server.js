@@ -51,12 +51,12 @@ const OWN = {
   'page-chosen': (id, p) => { const q = questions.get(id); if (q && q.client === asking.getStore()) q.answer(p); return true; },
 };
 
-function read(req) {
+function read(req, list = true) {
   return new Promise((resolve, reject) => {
     const parts = [];
     let size = 0;
     req.on('data', (d) => { size += d.length; if (size > MOST) { reject(new Error('Too much at once.')); req.destroy(); } else parts.push(d); });
-    req.on('end', () => { try { const v = JSON.parse(Buffer.concat(parts).toString('utf8') || '[]'); if (!Array.isArray(v)) throw new Error(); resolve(v); } catch (_) { reject(new Error('That wasn\'t understood.')); } });
+    req.on('end', () => { try { const v = JSON.parse(Buffer.concat(parts).toString('utf8') || '[]'); if (list && !Array.isArray(v)) throw new Error(); resolve(v); } catch (_) { reject(new Error('That wasn\'t understood.')); } });
     req.on('error', reject);
   });
 }
@@ -104,10 +104,14 @@ async function serve(req, res) {
     json(res, 200, { app: 'anysync', id: 'anysync', kind: 'app', suite: 1, version: info.version, api: 1, pid: process.pid, busy: info.busy(), here_only: true, ts: Date.now() });
     return;
   }
+  if (req.method === 'GET' && url.pathname === '/api/quit' && !req.headers.origin) { json(res, 200, { busy: info.busy()[0] || '' }); return; }
   if (req.method === 'POST') {
     if (!fromPage(req) && url.pathname !== '/api/quit' || !/^application\/json\b/.test(req.headers['content-type'] || '')) { json(res, 403, { error: 'That came from another page, so it was refused.' }); return; }
-    if (url.pathname === '/api/quit') {        // Studio is closing. Work that is going on isn't stopped for it
-      if (req.headers.origin || info.busy().length) { json(res, 409, { error: 'AnySync is busy.' }); return; }
+    if (url.pathname === '/api/quit') {        // Studio is closing, or being updated. Work that is going on isn't stopped for it
+      if (req.headers.origin) { json(res, 403, { error: 'Only Studio can do that.' }); return; }
+      const { gently } = (await read(req, false).catch(() => null)) || {};     // gently: nor while a page of it is still open
+      const busy = info.busy()[0] || (gently && clients.size ? 'in use' : '');
+      if (busy) { json(res, 409, { error: 'AnySync is busy.', busy }); return; }
       json(res, 200, {});
       setTimeout(info.quit, 100);
       return;

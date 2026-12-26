@@ -48,6 +48,7 @@ function init({ onState, isBusy }) {
   state.current = require('../../package.json').version;
   state.selfUpdate = canSelfUpdate();
   if (!app.isPackaged) { set({ status: 'off', reason: 'running from source' }); return; }
+  if (require('./studio').holds()) { set({ status: 'off', reason: 'Studio updates it' }); return; }
   try {
     ({ autoUpdater: updater } = require('electron-updater'));
   } catch (e) { set({ status: 'off', reason: 'updater missing' }); return; }
