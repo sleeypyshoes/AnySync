@@ -25,6 +25,9 @@
 //   - an angle's place in the multicam is its <mediadelay>; in points there are not read
 //   - linked clips are found by track number and position on the track, not by id, and the
 //     position counts everything on the track. So links are written once tracks are complete.
+//   - it counts every clip in the timeline's frames, whatever rate the clip says it is in, and
+//     takes a clip's length in a multicam from its master clip. Written in its own frames, a
+//     50 fps camera in a 25 fps timeline came in twice as long, showing the wrong moment.
 //   - a track cannot be muted, so sounds that should not play are switched off clip by clip
 const { esc } = require('./xml');
 const { xmemlMedia, deviceBins, bin, rateXml, tcString } = require('./xmeml-media');
@@ -36,7 +39,7 @@ const audioSource = (ch) => `<sourcetrack><mediatype>audio</mediatype><trackinde
 function exportMulticamXmeml(mc, result, tl, opts = {}) {
   const rate = mc.rate;
   const media = xmemlMedia(rate, { fullMasters: true });
-  const { clipRate, fileFrames, fileXml, masterId } = media;
+  const { clipFrames, fileXml, masterId } = media;
   let nextSequence = 1, nextMulticlip = 1;
 
   const footage = deviceBins(media, tl, result, true);
@@ -76,11 +79,10 @@ function exportMulticamXmeml(mc, result, tl, opts = {}) {
 
   /** A piece of a media file: frames startF to endF of the timeline, inF into the clip. */
   function filePiece(p, startF, endF, shiftF, extra, enabled) {
-    const c = p.clip, r = clipRate(c);
-    const native = (f) => Math.round((f / rate.fps) * r.fps);
-    const inF = Math.min(fileFrames(c) - 1, native(p.inF + startF - p.startF));
-    const outF = Math.min(fileFrames(c), Math.max(inF + 1, native(p.inF + endF - p.startF)));
-    return `<masterclipid>${masterId(c)}</masterclipid><name>${esc(c.name)}</name><enabled>${bool(enabled)}</enabled><duration>${fileFrames(c)}</duration>${rateXml(r)}` +
+    const c = p.clip;
+    const inF = Math.min(clipFrames(c) - 1, p.inF + startF - p.startF);
+    const outF = Math.min(clipFrames(c), Math.max(inF + 1, p.inF + endF - p.startF));
+    return `<masterclipid>${masterId(c)}</masterclipid><name>${esc(c.name)}</name><enabled>${bool(enabled)}</enabled><duration>${clipFrames(c)}</duration>${rateXml(rate)}` +
       `<start>${startF - shiftF}</start><end>${endF - shiftF}</end><in>${inF}</in><out>${outF}</out>${fileXml(c)}${extra}`;
   }
 
@@ -146,7 +148,7 @@ function exportMulticamXmeml(mc, result, tl, opts = {}) {
       if (!m) {
         const began = angles.map((p) => p.startF - p.inF);
         const zero = Math.min(...began);
-        const long = angles.map((p) => Math.max(1, Math.round(p.clip.duration * rate.fps)));
+        const long = angles.map((p) => clipFrames(p.clip));
         m = { id: `multiclip-${nextMulticlip++}`, name: `${take.name} multicam${made.length ? ` ${made.length + 1}` : ''} (used by ${cutName})`, angles, long, zero, delays: began.map((f) => f - zero),
           lengthF: Math.max(...began.map((f, i) => f + long[i])) - zero, written: false };
         made.push(m);

@@ -8,7 +8,7 @@ const { xmemlMedia, deviceBins, bin, rateXml, tcString } = require('./xmeml-medi
 function exportXmeml(tl, result) {
   const seqRate = tl.rate;
   const media = xmemlMedia(seqRate);
-  const { clipRate, fileFrames, fileXml, masterId } = media;
+  const { clipFrames, fileXml, masterId } = media;
 
   // ---- bins: Footage/<camera>, Audio/<recorder>
   const footage = deviceBins(media, tl, result, true);
@@ -26,9 +26,8 @@ function exportXmeml(tl, result) {
     const sorted = [...seq.items].sort((a, b) => a.startF - b.startF);
     for (const it of sorted) {
       const c = it.clip;
-      const r = clipRate(c);
-      const inF = Math.round(it.inSec * r.fps);
-      const outF = Math.min(fileFrames(c), inF + Math.max(1, Math.round((it.durF / seqRate.fps) * r.fps)));
+      const inF = Math.round(it.inSec * seqRate.fps);
+      const outF = Math.min(clipFrames(c), inF + Math.max(1, it.durF));
       const parts = [];
       const vIdx = videoTracks.findIndex((t) => t.deviceId === it.deviceId);
       if (c.kind === 'video' && vIdx >= 0) parts.push({ type: 'video', track: vIdx, list: vLists[vIdx] });
@@ -44,7 +43,7 @@ function exportXmeml(tl, result) {
       const comment = it.note ? `<comments><mastercomment1>${esc(it.note)}</mastercomment1></comments>` : '';
       for (const p of parts) {
         const src = p.type === 'audio' ? `<sourcetrack><mediatype>audio</mediatype><trackindex>${p.ch}</trackindex></sourcetrack>` : '';
-        p.list.push(`<clipitem id="${p.id}"><masterclipid>${masterId(c)}</masterclipid><name>${esc(c.name)}</name><enabled>TRUE</enabled><duration>${fileFrames(c)}</duration>${rateXml(r)}<start>${it.startF}</start><end>${it.startF + it.durF}</end><in>${inF}</in><out>${outF}</out>${fileXml(c)}${src}${links}${label}${comment}</clipitem>`);
+        p.list.push(`<clipitem id="${p.id}"><masterclipid>${masterId(c)}</masterclipid><name>${esc(c.name)}</name><enabled>TRUE</enabled><duration>${clipFrames(c)}</duration>${rateXml(seqRate)}<start>${it.startF}</start><end>${it.startF + it.durF}</end><in>${inF}</in><out>${outF}</out>${fileXml(c)}${src}${links}${label}${comment}</clipitem>`);
       }
       if (it.flag === 'estimated') markers.push(`<marker><comment>${esc(it.note || '')}</comment><name>${esc((it.uncertain ? 'Check sync: ' : 'Estimated: ') + c.name)}</name><in>${it.startF}</in><out>-1</out></marker>`);
     }

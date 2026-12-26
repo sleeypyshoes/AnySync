@@ -24,6 +24,8 @@ function xmemlMedia(seqRate, { fullMasters = false } = {}) {
   const newId = () => `clipitem-${nextClipItem++}`;
 
   const clipRate = (c) => (c.kind === 'video' && c.fps ? rateInfo(c.fps) : seqRate);
+  /** A clip's length in the timeline's frames, which is what its clip items count in (see below). */
+  const clipFrames = (c) => Math.max(1, Math.round(c.duration * seqRate.fps));
   const fileFrames = (c) => Math.max(1, c.kind === 'video' && c.frames ? c.frames : Math.round(c.duration * clipRate(c).fps));
 
   function fileXml(c) {
@@ -50,9 +52,8 @@ function xmemlMedia(seqRate, { fullMasters = false } = {}) {
 
   function masterClipXml(c) {
     const id = masterId(c);
-    const r = clipRate(c);
-    const whole = fullMasters ? `<start>0</start><end>${fileFrames(c)}</end><in>0</in><out>${fileFrames(c)}</out>` : '';
-    const head = (n) => `<clipitem id="${n}"><masterclipid>${id}</masterclipid><name>${esc(c.name)}</name>${fullMasters ? `<duration>${fileFrames(c)}</duration>` : ''}${rateXml(r)}${whole}`;
+    const whole = fullMasters ? `<start>0</start><end>${clipFrames(c)}</end><in>0</in><out>${clipFrames(c)}</out>` : '';
+    const head = (n) => `<clipitem id="${n}"><masterclipid>${id}</masterclipid><name>${esc(c.name)}</name>${fullMasters ? `<duration>${clipFrames(c)}</duration>` : ''}${rateXml(seqRate)}${whole}`;
     let video = '';
     let audio = '';
     let first = true;
@@ -65,11 +66,11 @@ function xmemlMedia(seqRate, { fullMasters = false } = {}) {
       }
       audio = `<audio>${tracks.join('')}</audio>`;
     }
-    if (fullMasters) return `<clip id="${id}"><masterclipid>${id}</masterclipid><ismasterclip>TRUE</ismasterclip><name>${esc(c.name)}</name><duration>${fileFrames(c)}</duration>${rateXml(r)}<media>${video}${audio}</media></clip>`;
-    return `<clip id="${id}" explodedTracks="true"><masterclipid>${id}</masterclipid><ismasterclip>TRUE</ismasterclip><duration>${fileFrames(c)}</duration>${rateXml(r)}<name>${esc(c.name)}</name><media>${video}${audio}</media></clip>`;
+    if (fullMasters) return `<clip id="${id}"><masterclipid>${id}</masterclipid><ismasterclip>TRUE</ismasterclip><name>${esc(c.name)}</name><duration>${clipFrames(c)}</duration>${rateXml(seqRate)}<media>${video}${audio}</media></clip>`;
+    return `<clip id="${id}" explodedTracks="true"><masterclipid>${id}</masterclipid><ismasterclip>TRUE</ismasterclip><duration>${clipFrames(c)}</duration>${rateXml(seqRate)}<name>${esc(c.name)}</name><media>${video}${audio}</media></clip>`;
   }
 
-  return { clipRate, fileFrames, fileXml, masterId, masterClipXml, newId };
+  return { clipFrames, fileXml, masterId, masterClipXml, newId };
 }
 
 const bin = (name, inner) => `<bin><name>${esc(name)}</name><children>${inner}</children></bin>`;
