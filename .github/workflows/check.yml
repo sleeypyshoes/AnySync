@@ -88,6 +88,7 @@ jobs:
           mkdir unpacked && tar xzf dist/AnySync-*-pi.tar.gz -C unpacked
           sh unpacked/AnySync-*-pi/install.sh
           ANYSYNC_CLI="$HOME/.local/share/anysync/app/src/cli.js" node test/no-window.js
+          ANYSYNC_MAIN="$HOME/.local/share/anysync/app/src/main/main.js" node test/page.js
           node test/short-shoot.js
       - uses: actions/upload-artifact@v4
         with:

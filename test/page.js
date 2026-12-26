@@ -1,6 +1,7 @@
 'use strict';
 // AnySync as a page for GORILLAGEAR Studio's window: on plain Node, answering only this machine and its own page.
 //   node test/page.js
+//   ANYSYNC_MAIN=<path>  another copy's src/main/main.js, such as the one packed for a Raspberry Pi
 const fs = require('fs');
 const http = require('http');
 const os = require('os');
@@ -25,7 +26,7 @@ const ask = (port, method, url, { body, ...headers } = {}) => new Promise((resol
 
 (async () => {
   fs.mkdirSync(path.join(dir, 'Shoots', 'Bike review'), { recursive: true });
-  const proc = spawn(process.execPath, [path.join(__dirname, '..', 'src', 'main', 'main.js'), '--no-window'], {
+  const proc = spawn(process.execPath, [process.env.ANYSYNC_MAIN || path.join(__dirname, '..', 'src', 'main', 'main.js'), '--no-window'], {
     stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, HOME: dir, USERPROFILE: dir, APPDATA: dir, ANYSYNC_SETTINGS: path.join(dir, 'settings'), GORILLAGEAR_STUDIO_DIR: path.join(dir, 'studio') } });
   let ended = false;
   proc.on('exit', () => { ended = true; });
