@@ -61,7 +61,7 @@ const yearFor = (asked) => blankYear(asked || installedPremiere() || sharedPremi
 function blankProject(target, year) {
   const full = path.resolve(target);
   const win = /^[A-Za-z]:[\\/]/.test(full) || full.startsWith('\\\\');
-  return fs.readFileSync(blankFor(year), 'utf8')
+  return fs.readFileSync(blankFor(year), 'utf8').replace(/\r\n/g, '\n')   // git on Windows may change the line ends
     .replace('{{PROJECT_PATH}}', () => xmlEsc(win ? `\\\\?\\${full.replace(/\//g, '\\')}` : full))
     .replace('{{PARENT_PATH}}', () => xmlEsc(path.dirname(path.dirname(full))));
 }
