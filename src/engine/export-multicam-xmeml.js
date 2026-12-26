@@ -10,8 +10,7 @@
 //
 // The multicam clips are written the way PiPrompter writes them (conform/xml.py there), which
 // Premiere brings in well. An angle is ONE clip, with no sound, counted in the timeline's own
-// frames even when the camera ran at another rate. An earlier version put several clips and
-// their sound in an angle, and Premiere showed many of its cuts black. So when a camera stops
+// frames even when the camera ran at another rate. So when a camera stops
 // and starts, the cuts after it come from another multicam clip.
 //
 // Adobe gives four as the most angles this kind of file can bring in. With more cameras than
@@ -25,9 +24,10 @@
 //   - an angle's place in the multicam is its <mediadelay>; in points there are not read
 //   - linked clips are found by track number and position on the track, not by id, and the
 //     position counts everything on the track. So links are written once tracks are complete.
-//   - it counts every clip in the timeline's frames, whatever rate the clip says it is in, and
-//     takes a clip's length in a multicam from its master clip. Written in its own frames, a
-//     50 fps camera in a 25 fps timeline came in twice as long, showing the wrong moment.
+//   - it counts every clip in the timeline's frames, whatever rate the clip says it is in.
+//     Written in its own frames, a cut of a 50 fps camera in a 25 fps timeline showed the wrong
+//     moment, and nothing at all past the middle of its film
+//   - of several clips in one angle it keeps only the first, so all later cuts are black
 //   - a track cannot be muted, so sounds that should not play are switched off clip by clip
 const { esc } = require('./xml');
 const { xmemlMedia, deviceBins, bin, rateXml, tcString } = require('./xmeml-media');

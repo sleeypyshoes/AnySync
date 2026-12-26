@@ -26,10 +26,9 @@ function playBack(nodes, mc) {
   const items = (seq, type) => kid(kid(seq, 'media'), type).children.filter((c) => c.name === 'track').map((t) => t.children.filter((c) => c.name === 'clipitem'));
   const angles = new Map(nodes.filter((n) => n.name === 'multiclip').flatMap((m) => m.children.filter((c) => c.name === 'angle').map((a) => kid(a, 'clip')))
     .filter((c) => c.children.length).map((c) => [c.attrs.id, kid(kid(kid(c, 'media'), 'video'), 'track').children]));
-  // Premiere counts a clip in the timeline's frames whatever rate it is said to be in, and takes a
-  // clip's length in a multicam from its master clip (read from a project it saved, 26 Dec 2026)
+  // Premiere counts a clip in the timeline's frames whatever rate it is said to be in
+  // (read from a project it saved, 26 Dec 2026)
   const fps = mc.rate.fps;
-  const masters = new Map(nodes.filter((n) => n.name === 'clip' && kid(n, 'ismasterclip')).map((n) => [n.attrs.id, num(n, 'duration')]));
   const seen = { frames: 0, black: 0, wrong: 0, late: 0 };
   for (const t of mc.takes) {
     const seq = nodes.find((n) => n.name === 'sequence' && n.children.length && kid(n, 'name').text === `${t.name} - Auto cut`);
@@ -45,7 +44,7 @@ function playBack(nodes, mc) {
         const clips = live.length === 1 ? angles.get(kid(live[0], 'clip').attrs.id) : [];
         film = clips.length === 1 ? clips[0] : null;
         if (film) into -= num(film, 'mediadelay') / mc.rate.fps;
-        if (!film || into < -1e-6 || into >= masters.get(kid(film, 'masterclipid').text) / fps) { seen.black++; continue; }
+        if (!film || into < -1e-6 || into >= num(film, 'duration') / fps) { seen.black++; continue; }
       }
       if (kid(film, 'name').text !== s.clip.clip.name) { seen.wrong++; continue; }
       if (Math.abs(into - (s.clip.inF + f - s.clip.startF) / mc.rate.fps) > 0.03) seen.late++;
