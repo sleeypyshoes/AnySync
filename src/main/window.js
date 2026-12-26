@@ -1,6 +1,6 @@
 'use strict';
 // Where the window was, what it was started with, and full screen.
-const { app, screen } = require('electron');
+const { app, screen } = require('./host');
 const fs = require('fs');
 const path = require('path');
 

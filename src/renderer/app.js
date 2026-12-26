@@ -241,8 +241,9 @@ function noteSkipped(list) {
   const known = new Set(state.skipped.map((s) => s.path));
   state.skipped.push(...list.filter((s) => !known.has(s.path)));
 }
-/** Sorts what was dropped into folders and loose files (as paths on disk). */
+/** Sorts what was dropped into folders and loose files (as paths on disk). A page in Studio's window has to look for them. */
 function splitDrop(dt) {
+  if (api.findDropped) return api.findDropped(dt);
   const dirs = [], files = [];
   const items = dt.items ? [...dt.items].filter((it) => it.kind === 'file') : [];
   [...(dt.files || [])].forEach((f, i) => {
@@ -254,7 +255,10 @@ function splitDrop(dt) {
   return { dirs, files };
 }
 /** A dropped folder is scanned like Scan folder; loose files join the column they were dropped on. */
-async function addDropped({ dirs, files }, type) {
+async function addDropped(dropped, type) {
+  if (dropped.then) busy('Finding what you dropped', '');
+  const { dirs, files, lost } = await guard(() => dropped) || { dirs: [], files: [] };
+  if (lost) { idle(); toast(lost > 1 || files.length + dirs.length ? 'Some of that could not be found on this computer. Press Scan folder and choose it there.' : 'That could not be found on this computer. Press Scan folder and choose it there.'); }
   if (!dirs.length && !files.length) return;
   const fresh = !clipCount();
   let added = 0, skipped = 0, note = null, kept = null;

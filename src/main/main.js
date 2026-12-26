@@ -1,5 +1,6 @@
 'use strict';
-const { app, BrowserWindow, dialog, ipcMain: realIpc, shell } = require('electron');
+const host = require('./host');
+const { app, BrowserWindow, ipcMain: realIpc, shell } = host;
 // --sync <folder>: sync and export with no window, then leave (src/cli.js)
 if (app.isPackaged && process.argv.includes('--sync')) {
   const dataDir = app.getPath('userData');
@@ -15,14 +16,16 @@ const { multicamOn } = require('../engine/features');
 const updates = require('./updates');
 const studio = require('./studio');
 const { startOptions, lastPlace, look } = require('./window');
+const pages = require('../page/server');
 const practice = require('./practice');   // before anything is read from the settings folder
-const ipcMain = practice.guarded(realIpc);
+const ipcMain = practice.guarded(host.page ? pages.over(realIpc) : realIpc);
+const dialog = host.page ? { showOpenDialog: (_win, options) => pages.choose(options) } : host.dialog;
 if (practice.asked && !practice.on) { app.exit(1); return; }
 
 // one copy at a time: starting AnySync again brings this window forward
 const start = startOptions(process.argv);
 // the options are sent along ready-made: the argv that second-instance gets can be in another order
-if (!app.requestSingleInstanceLock(start)) { app.exit(0); return; }
+if (!app.requestSingleInstanceLock({ ...start, page: host.page })) { app.exit(0); return; }
 let openNext = start.folder;   // the folder to open once the page is ready
 
 let win = null;
@@ -57,6 +60,12 @@ function createWindow() {
 
 app.on('second-instance', (_e, _argv, _cwd, sent) => {
   const o = sent || {};
+  if (host.page) {      // GORILLAGEAR Studio shows this one: its window comes forward, or one of our own if it has gone
+    if (o.folder) { openNext = o.folder; send('open-folder', o.folder); }
+    if (!o.page) studio.home(true).then((shown) => { if (!shown && !win) createWindow(); });
+    return;
+  }
+  if (o.page) { servePage(); return; }       // Studio wants the page of an AnySync that is open already
   if (!win) { openNext = o.folder || null; if (app.isReady()) createWindow(); return; }
   if (win.isMinimized()) win.restore();
   win.show(); win.focus();
@@ -64,7 +73,7 @@ app.on('second-instance', (_e, _argv, _cwd, sent) => {
   if (o.folder) send('open-folder', o.folder);
 });
 // an installed copy tells the other studio apps it is here; one run from source keeps quiet
-const inStudio = !practice.on && (!!process.env.GORILLAGEAR_STUDIO_DIR || (process.platform === 'win32' ? updates.canSelfUpdate() : app.isPackaged));
+const inStudio = !practice.on && !process.argv.includes('--quiet') && (!!process.env.GORILLAGEAR_STUDIO_DIR || (process.platform === 'win32' ? updates.canSelfUpdate() : app.isPackaged || !host.inElectron));
 app.on('will-quit', () => { if (inStudio) studio.stopped(); practice.close(); });
 ipcMain.handle('open-practice', (_e, name) => practice.open(name));
 ipcMain.handle('start-folder', () => { const f = openNext; openNext = null; return f; });
@@ -73,17 +82,43 @@ ipcMain.handle('is-full-screen', () => !!(win && win.isFullScreen()));
 ipcMain.handle('studio-home', (_e, show) => (inStudio ? studio.home(!!show) : false));
 ipcMain.handle('shared-theme', () => (inStudio ? studio.sharedTheme() : null));
 
+const working = () => !!(syncing || proxyJob || deliverJob || reviewJob || subtitleJob);
+const launch = () => (host.inElectron ? [process.env.APPIMAGE || process.execPath] : null);   // on plain Node the installer said already
+/** The same page, for Studio's window to show (src/page). */
+let serving = null;
+function servePage() {
+  if (!serving) {
+    serving = (async () => {
+      const kept = host.inElectron && !practice.on ? await require('../page/kept').read() : {};
+      const port = await pages.start({
+        version: app.getVersion(), port: practice.on ? 0 : undefined, busy: () => (working() ? ['working'] : []), quit: () => app.quit(),
+        page: () => ({ kept, practice: practice.on, practiceLook: practice.look || '', multicamOn: multicamOn() }),
+      });
+      if (inStudio) studio.started(launch(), port);
+      practice.ready(port);
+      return port;
+    })();
+    serving.catch((e) => { logProblem('serving the page', e); if (host.page) app.exit(1); });
+  }
+  return serving;
+}
+
 app.whenReady().then(() => {
+  if (host.page) {
+    if (app.dock) app.dock.hide();
+    servePage();
+    return;
+  }
   createWindow();
-  if (inStudio) studio.started([process.env.APPIMAGE || process.execPath]);
+  if (inStudio) studio.started(launch());
   if (!practice.on) updates.init({ onState: (st) => send('update-state', st), isBusy: () => !!(proxyJob || deliverJob || reviewJob || subtitleJob) });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 app.on('before-quit', () => { if (proxyJob) proxyJob.cancel(); if (deliverJob) deliverJob.cancel(); if (reviewJob) reviewJob.cancel(); });
 // The practice ends with its window, on a Mac too, and at once: it has nothing to save, and its folder can't go until it has ended
-app.on('window-all-closed', () => { if (practice.on) app.exit(0); else if (process.platform !== 'darwin') app.quit(); });
+app.on('window-all-closed', () => { if (host.page) return; if (practice.on) app.exit(0); else if (process.platform !== 'darwin') app.quit(); });
 
-const send = (channel, payload) => { try { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); } catch (_) { /* window is closing */ } };
+const send = (channel, payload) => { pages.send(channel, payload); try { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); } catch (_) { /* window is closing */ } };
 
 // A problem in a background job must never take the whole app down: note it in the
 // log, tell the user in the window and carry on.
@@ -96,6 +131,7 @@ process.on('uncaughtException', (err) => logProblem('uncaught exception', err));
 process.on('unhandledRejection', (err) => logProblem('unhandled rejection', err));
 ipcMain.handle('open-log', () => shell.showItemInFolder(path.join(app.getPath('userData'), 'anysync.log')));
 
+ipcMain.handle('leave-practice', () => { if (practice.on) setTimeout(() => app.exit(0), 100); });
 ipcMain.handle('version', () => app.getVersion());
 ipcMain.handle('update-state', () => updates.getState());
 ipcMain.handle('update-check', () => updates.checkNow());
@@ -268,7 +304,9 @@ ipcMain.handle('edits-set', (_e, removed) => {
   return summary();
 });
 
+let syncing = 0;
 ipcMain.handle('sync', (_e, input) => new Promise((resolve, reject) => {
+  syncing++;
   const worker = new Worker(path.join(__dirname, 'worker.js'), {
     workerData: { project: input, options: { cacheDir: path.join(app.getPath('userData'), 'fingerprints') } },
   });
@@ -286,7 +324,7 @@ ipcMain.handle('sync', (_e, input) => new Promise((resolve, reject) => {
     } else if (m.type === 'error') reject(new Error(m.message));
   });
   worker.on('error', reject);
-}));
+}).finally(() => { syncing--; }));
 
 ipcMain.handle('export', async (_e, outDir, formats) => {
   if (!lastSynced) throw new Error('Sync first, then export.');

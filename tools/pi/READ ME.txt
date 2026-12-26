@@ -1,6 +1,7 @@
 AnySync for Raspberry Pi (64-bit, Pi 4 or 5)
 
-This version has no window. It syncs a shoot folder and makes the editor timelines.
+This version has no window of its own. It syncs a shoot folder and makes the editor timelines.
+With GORILLAGEAR Studio on the Pi, it also opens there as Sync, on the Pi's own screen.
 
 1. Unpack:   tar xzf AnySync-*-pi.tar.gz
 2. Install:  AnySync-*-pi/install.sh

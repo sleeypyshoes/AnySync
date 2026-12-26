@@ -1,7 +1,7 @@
 'use strict';
 // Show me how: AnySync started a second time, on a made-up shoot. It has a settings folder of its own in the computer's
 // temporary files, so the person's own shoots, settings and proxies are out of its reach, and all of it goes when it is closed.
-const { app } = require('electron');
+const { app, page, inElectron } = require('./host');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -55,13 +55,25 @@ function tidyOld() {
 function open(look) {
   if (!running) tidyOld();
   const dir = running ? running.dir : fs.mkdtempSync(path.join(os.tmpdir(), START));
-  const args = [...(app.isPackaged ? [] : [app.getAppPath()]), ...process.argv.filter((a) => a === '--no-sandbox'), FLAG + dir, ...(/^\w+$/.test(look || '') ? [LOOK + look] : [])];
+  const args = [...(!inElectron ? [path.join(app.getAppPath(), 'src', 'main', 'main.js')] : app.isPackaged ? [] : [app.getAppPath()]), ...(page ? ['--no-window'] : []), ...process.argv.filter((a) => a === '--no-sandbox'), FLAG + dir, ...(/^\w+$/.test(look || '') ? [LOOK + look] : [])];
+  if (page && running) return address(dir);      // it is open already
   const proc = spawn(process.execPath, args, { stdio: 'ignore' });
   if (running) { proc.on('error', () => {}); return; }   // it is open already: this brings it forward and leaves
   running = { dir, proc };
   const over = () => { if (running && running.proc === proc) running = null; tidy(dir); };
   proc.on('error', over);
   proc.on('exit', over);
+  return page ? address(dir) : undefined;
+}
+
+// In Studio's window the practice is a page too, on a port of its own, which it leaves a note of
+const note = (dir) => path.join(dir, 'page.json');
+function ready(port) { if (folder) fs.writeFileSync(note(folder), JSON.stringify({ port })); }
+async function address(dir) {
+  for (let i = 0; i < 150; i++) {
+    try { return { port: JSON.parse(fs.readFileSync(note(dir), 'utf8')).port }; } catch (_) { await new Promise((r) => setTimeout(r, 100)); }
+  }
+  throw new Error('The practice did not start. Try again.');
 }
 function close() {
   if (!running) return;
@@ -70,4 +82,4 @@ function close() {
   try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch (_) { /* the system clears its temporary files */ }
 }
 
-module.exports = { on: !!folder, asked, look: folder ? value(LOOK) : null, guarded, open, close };
+module.exports = { on: !!folder, asked, look: folder ? value(LOOK) : null, guarded, open, close, ready };

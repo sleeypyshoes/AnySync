@@ -14,6 +14,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { tools } = require('./tools');
+const { h264 } = require('./encoder');
 const { lesserVersions } = require('./soundversions');
 const { workRoot, removeQuietly, cleanLeftovers, moveFile, Gate, Meter, stillOutput, stillWatcher } = require('./jobs');
 
@@ -249,7 +250,7 @@ function renderReview(timelines, options, onEventRaw = () => {}) {
       else filters.push(`anullsrc=r=48000:cl=stereo,atrim=end_sample=${samples}[aout]`);
 
       args.push('-filter_complex', filters.join(';'), '-map', '[v]', '-map', '[aout]',
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-g', String(Math.round(fps) * 2), '-frames:v', String(p.durF),
+        ...h264('veryfast', 27, 4), '-g', String(Math.round(fps) * 2), '-frames:v', String(p.durF),
         '-c:a', 'pcm_s16le', '-ar', '48000', out);
       if (withStill) args.push('-map', '[still]', ...so.args);
       live.set(idx, 0);

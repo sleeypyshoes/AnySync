@@ -84,7 +84,8 @@ async function main(argv, { dataDir, cacheDir } = {}) {
 
 module.exports = { main, readArgs };
 
-if (require.main === module) {
+if (require.main === module && process.argv.includes('--no-window')) require('./main/main.js');   // the page, for Studio's window
+else if (require.main === module) {
   const cache = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache');
   main(process.argv.slice(2), { cacheDir: path.join(cache, 'anysync', 'fingerprints') }).then((code) => process.exit(code));
 }
