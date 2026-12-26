@@ -25,7 +25,7 @@ function folderKey(folder) {
 }
 
 /**
- * Reads shoot.json. Returns { name, devices: [{ name, key }], note }: note says, for the
+ * Reads shoot.json. Returns { name, devices: [{ id, name, key }], note }: note says, for the
  * person, why a file that is there was not used. Without one the folder names do the job.
  */
 function readShoot(root) {
@@ -44,13 +44,13 @@ function readShoot(root) {
     return { ...none, note: 'The shoot.json in that folder was made by a newer version, so tracks are named after their folders. Please update AnySync.' };
   }
   const devices = (Array.isArray(data.devices) ? data.devices : [])
-    .map((d) => ({ name: text(d && d.name), key: folderKey(d && d.folder) }))
+    .map((d) => ({ id: text(d && d.id), name: text(d && d.name), key: folderKey(d && d.folder) }))
     .filter((d) => d.name && d.key);
   return { name: text(data.name) || null, devices, note: null };
 }
 
 /**
- * The device a file belongs to: { key, name, listed }. Files with the same key are from the
+ * The device a file belongs to: { key, name, listed }, and its id in shoot.json when listed. Files with the same key are from the
  * same folder; listed means shoot.json says that folder is one device.
  */
 function deviceFor(root, file, shoot) {
@@ -69,7 +69,7 @@ function deviceFor(root, file, shoot) {
     if (d.key.length === 1 && HOLDERS.test(d.key[0]) && meaningful.length > 1) continue;
     if (!best || d.key.length > best.key.length) best = d;
   }
-  if (best) return { key: best.key.join('/'), name: best.name, listed: true };
+  if (best) return { key: best.key.join('/'), name: best.name, listed: true, id: best.id };
   const depth = meaningful.length > 1 && HOLDERS.test(meaningful[0]) ? 2 : 1;
   const used = meaningful.length ? meaningful.slice(0, depth) : parts.slice(0, 1);
   return { key: used.join('/'), name: used[used.length - 1], listed: false };

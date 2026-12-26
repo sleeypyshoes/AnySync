@@ -8,9 +8,11 @@ const { chooseShots, findPauses } = require('./autocut');
 const { loadLevels } = require('./levels');
 const { mapLimit } = require('./scan');
 const { takeNames } = require('./takenames');
+const { findTurns } = require('./turns');
 const { lesserVersions } = require('./soundversions');
 
 const SPARE_SECONDS = 10;   // recorder sound kept either side of a take, so a cut can be stretched
+const TURN_SECONDS = 2;     // kept off a slider's camera either side of the moment it turns round
 const SHORT_CLIPS = 'Short clips';
 // Short: under a quarter of the longest take, and under ten minutes. In a shoot with no take
 // of five minutes everything is short, so there only the scraps are gathered: under a tenth.
@@ -60,6 +62,8 @@ function buildMulticam(synced, options = {}) {
   const groups = own.map((t, i) => ({ ...names[i], parts: [t.st], spare: SPARE_SECONDS }));
   if (gathered.length) groups.push({ name: SHORT_CLIPS, folder: SHORT_CLIPS, fullName: `${tl.projectName} - ${SHORT_CLIPS}`, gathered: gathered.length, parts: gathered, spare: 0 });
 
+  const turns = options.autoCut ? findTurns(confirmed.filter((c) => c.kind === 'video')) : new Map();
+
   /** One stretch laid out in frames from baseF on, with up to spare seconds of recorder sound either side. */
   function layOut(st, baseF, spare) {
     const touching = confirmed.filter((c) => c.start < st.end && endOf(c) > st.start);
@@ -84,7 +88,9 @@ function buildMulticam(synced, options = {}) {
       }
       return { deviceId: t.deviceId, name: t.name, clips };
     };
-    return { startF, endF, lastF, touching, devices: tl.tracks.map(place) };
+    const turning = (deviceId) => (turns.get(deviceId) || [])
+      .map((t) => ({ startF: Math.max(startF, F(t - TURN_SECONDS)), endF: Math.min(endF, F(t + TURN_SECONDS)) })).filter((z) => z.endF > z.startF);
+    return { startF, endF, lastF, touching, turning, devices: tl.tracks.map(place) };
   }
 
   const takes = groups.map(({ parts, spare, ...names }) => {
@@ -117,7 +123,8 @@ function buildMulticam(synced, options = {}) {
       playing.filter((p) => levels.has(p.clip.path)).map((p) => ({ levels: levels.get(p.clip.path), at: p.startF / fps, from: p.inF / fps, to: (p.inF + p.endF - p.startF) / fps })), endF / fps);
     const first = laid[0].touching.find((c) => c.kind === 'video' && c.start === parts[0].start);
     const shots = chooseShots({
-      cameras: cameras.map((d) => d.clips), startF, endF, main: mainIndex, pauses, fps, seed: `${first.clockStart}|${first.name}`,
+      cameras: cameras.map((d) => d.clips), avoid: cameras.map((d) => laid.flatMap((l) => l.turning(d.deviceId))),
+      startF, endF, main: mainIndex, pauses, fps, seed: `${first.clockStart}|${first.name}`,
     }).map((s) => ({ ...s, clip: cameras[s.camera].clips.find((p) => p.startF <= s.startF && s.startF < p.endF) }));
 
     return {

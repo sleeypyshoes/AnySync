@@ -438,6 +438,83 @@ function playBack(nodes, mc) {
     const found = findPauses([{ levels: talk, at: 2, from: 0, to: 30 }], 32);
     check('auto cut: finds a one second pause where it is', found.length === 1 && Math.abs(found[0].start - 12) < 0.05 && Math.abs(found[0].end - 13) < 0.05, JSON.stringify(found));
   }
+  // ---- a camera on a slider is not used while the slider turns round
+  {
+    const { chooseShots } = require('../src/engine/autocut');
+    const fps = 25, endF = 7500;
+    const pauses = Array.from({ length: 60 }, (_, i) => ({ start: 4 + i * 5, end: 5 + i * 5 }));
+    const full = [{ startF: 0, endF }];
+    /** Frames shown of a camera that is better not used, while another one was clear. */
+    const seenTurning = (shots, cameras, avoid) => {
+      const inside = (list, f) => (list || []).some((z) => z.startF <= f && f < z.endF);
+      let seen = 0;
+      for (const s of shots) for (let f = s.startF; f < s.endF; f++) if (inside(avoid[s.camera], f) && cameras.some((c, i) => i !== s.camera && inside(c, f) && !inside(avoid[i], f))) seen++;
+      return seen;
+    };
+    const whole = (shots) => shots[0].startF === 0 && shots[shots.length - 1].endF === endF && shots.every((s, i) => !i || s.startF === shots[i - 1].endF);
+    const every20 = Array.from({ length: 14 }, (_, i) => ({ startF: 450 + i * 500, endF: 550 + i * 500 }));
+    const plain = chooseShots({ cameras: [full, full], startF: 0, endF, pauses, fps, seed: 'x' });
+    for (const [name, avoid] of [['the main camera', [every20]], ['the other camera', [[], every20]]]) {
+      const shots = chooseShots({ cameras: [full, full], avoid, startF: 0, endF, pauses, fps, seed: 'x' });
+      const before = seenTurning(plain, [full, full], avoid), after = seenTurning(shots, [full, full], avoid);
+      check(`slider: ${name} is not used while it turns`, before > 0 && after === 0 && whole(shots) && new Set(shots.map((s) => s.camera)).size === 2, `${before} frames of it before, ${after} now`);
+    }
+    const alone = chooseShots({ cameras: [full], avoid: [every20], startF: 0, endF, pauses, fps, seed: 'x' });
+    check('slider: with no other camera rolling its picture stays', alone.length === 1 && whole(alone));
+    check('slider: both turning at once changes nothing', JSON.stringify(chooseShots({ cameras: [full, full], avoid: [full, full], startF: 0, endF, pauses, fps, seed: 'x' }).map((s) => s.endF).pop()) === String(endF));
+    // any mix of cameras that stop, and turns that overlap: no black, and never turning for longer than a joined scrap
+    let n = 7, bad = 0, black = 0;
+    const r = (a, b) => { n = (n * 48271) % 2147483647; return a + (n % (b - a)); };
+    for (let k = 0; k < 400; k++) {
+      const cameras = [0, 1, 2].slice(0, r(2, 4)).map(() => { const list = []; for (let f = r(0, 900); f < endF;) { const e = Math.min(endF, f + r(20, 4000)); list.push({ startF: f, endF: e }); f = e + r(1, 900); } return list; });
+      const avoid = cameras.map(() => Array.from({ length: r(0, 9) }, () => { const f = r(0, endF); return { startF: f, endF: f + 100 }; }));
+      const shots = chooseShots({ cameras, avoid, startF: 0, endF, pauses, fps, seed: String(k) });
+      const shown = new Uint8Array(endF);
+      for (const s of shots) {
+        const clip = cameras[s.camera].find((c) => c.startF <= s.startF && s.endF <= c.endF);
+        if (!clip) black++;
+        shown.fill(1, s.startF, s.endF);
+        if (seenTurning([s], cameras, avoid) > 2 * 0.6 * fps) bad++;
+      }
+      for (const c of cameras.flat()) for (let f = c.startF; f < c.endF; f++) if (!shown[f]) black++;
+    }
+    check('slider: 400 made-up shoots, none black and none left on a turning camera', bad === 0 && black === 0, `${bad} turning, ${black} black`);
+
+    // the turns come from Multicam's take logs in the shoot folder, on a clock of their own
+    const { findTurns } = require('../src/engine/turns');
+    const dir = path.join(outDir, 'slider-shoot');
+    const put = (rel, data) => { const f = path.join(dir, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof data === 'string' ? data : JSON.stringify(data)); return f; };
+    const day = 1798000000, ahead = 7203.4;     // Multicam's clock is two hours and a bit out
+    const like = result.clips.find((c) => c.kind === 'video' && c.hasAudio);
+    const film = (folder, id, k, start, duration) => ({ ...like, deviceId: id, path: path.join(dir, 'Footage', folder, `C000${k}.MP4`), name: `C000${k}.MP4`, start: day + start, duration, frames: Math.round(duration * like.fps), status: 'confirmed', proxyPath: null });
+    const clips = [film('Wide', 'w', 1, 0, 300), film('Slide', 's', 1, 0.6, 300), film('Wide', 'w', 2, 900, 200), film('Slide', 's', 2, 900.4, 200.5)];
+    const log = (from, to, turns, more = {}) => ({ format: 'take', version: 1, started: { ts: (day + from + ahead) * 1000 }, ended: { ts: (day + to + ahead) * 1000 }, cameras: [],
+      events: [{ kind: 'switch', ts: (day + from + 5 + ahead) * 1000, camera_id: 'cam-2' }, ...turns.map((t) => ({ kind: 'turn', at: 'x', ts: (day + t + ahead) * 1000, camera_id: 'cam-2', camera_name: 'Slider camera', source: 'kit' }))], ...more });
+    const setUp = (logs, devices = [{ id: 'cam-1', name: 'Wide', folder: 'Footage/Wide' }, { id: 'cam-2', name: 'Any name', folder: 'Footage/Slide' }]) => {
+      fs.rmSync(dir, { recursive: true, force: true });
+      put('shoot.json', { format: 'shoot', version: 1, devices });
+      logs.forEach((l, i) => put(`Misc/Session/takes/${i}.json`, l));
+    };
+    const turnsOf = (list = clips) => [...findTurns(list)].map(([id, t]) => `${id}: ${t.map((x) => (x - day).toFixed(0)).join(' ')}`).join('|');
+    const two = [log(0.2, 300.5, [40, 80, 120]), log(900.1, 1100.8, [950])];
+    setUp(two);
+    check('slider: turns are found on the timeline though the clocks differ', turnsOf() === 's: 40 80 120 950', turnsOf());
+    setUp(two, [{ id: 'camera-b', name: 'Slider Camera', folder: 'Footage/Slide' }]);
+    check('slider: a camera is known by its name when shoot.json has no id for it', turnsOf() === 's: 40 80 120 950', turnsOf());
+    setUp(two, []);
+    check('slider: a camera that can\'t be told is left alone', turnsOf() === '');
+    setUp([log(0.2, 300.5, [40], { version: 2 }), '{"broken', log(0.2, 150, [40])]);
+    check('slider: a newer log, a broken one and one that fits no recording are left alone', turnsOf() === '');
+    setUp([log(0, 100, [40])]);
+    check('slider: a log that fits two recordings is left alone', turnsOf([film('Slide', 's', 1, 0, 100), film('Slide', 's', 2, 500, 100)]) === '');
+    setUp(two);
+    const cutOf = (autoCut) => E.buildMulticam({ result: { ...result, clips }, timelines: { ...synced.timelines, projectName: 'SLIDER', tracks: [{ deviceId: 's', name: 'Slide', hasVideo: true }, { deviceId: 'w', name: 'Wide', hasVideo: true }] } }, { autoCut, main: 's' });
+    const mc = cutOf(true);
+    const on = [40, 80, 120, 950].map((t) => { const k = mc.takes[t > 900 ? 1 : 0], f = Math.round((t - (t > 900 ? 900 : 0)) * mc.rate.fps) + k.startF; return [-1.5, 0, 1.5].map((x) => { const s = k.shots.find((q) => q.startF <= f + x * mc.rate.fps && f + x * mc.rate.fps < q.endF); return k.cameras[s.camera].name; }).join(' '); });
+    check('slider: the automatic cut is on the other camera at every turn', mc.takes.length === 2 && on.every((x) => x === 'Wide Wide Wide'), on.join('|'));
+    check('slider: a take left whole is not cut for it', cutOf(false).takes.every((t) => t.shots.length <= 2));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
   // ---- take names from the PiPrompter
   {
     const { takeNames } = require('../src/engine/takenames');

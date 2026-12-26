@@ -3,7 +3,8 @@
 //
 // It only ever changes camera; nothing that was said is taken out. It changes in the
 // pauses between sentences, holds the main camera longer than the others, and never
-// picks a camera that was not rolling. The same shoot always gives the same cut.
+// picks a camera that was not rolling. It keeps off a camera while its slider turns round,
+// unless no other camera has a picture. The same shoot always gives the same cut.
 const { LEVELS_PER_SECOND } = require('./levels');
 
 const RULES = {
@@ -12,6 +13,7 @@ const RULES = {
   pause: 0.7,                                  // a pause this long is taken as the end of a sentence
   shortPause: 0.35,                            // enough once a shot has run twice as long as wanted
   skip: 0.15,                                  // how often a chance to change is passed over
+  leaveEarly: 4,                               // how long before a slider turns a pause is good enough to leave it
   scrap: 0.6,                                  // shots shorter than this are joined to a neighbour
 };
 
@@ -70,16 +72,37 @@ function findPauses(sources, seconds) {
 /**
  * Decides which camera is on when. Everything is in timeline frames.
  *   cameras   one list per camera of the stretches it has a picture for: [{ startF, endF }], in order
+ *   avoid     the same kind of list, of when each camera is better not used
  *   startF, endF   the stretch to cut
  *   main      index of the main camera
  *   pauses    from findPauses (seconds, on the same timeline); with none, a camera is only
  *             left when it stops, which gives the uncut version
  * Returns [{ camera, startF, endF }]. A shot never runs across the end of a camera's clip.
  */
-function chooseShots({ cameras, startF, endF, main = 0, pauses = [], fps, seed = '' }) {
+function chooseShots({ cameras, avoid = [], startF, endF, main = 0, pauses = [], fps, seed = '' }) {
   const rand = seeded(seed);
   const pictureEnd = (cam, f) => { const p = cameras[cam].find((x) => x.startF <= f && f < x.endF); return p ? Math.min(p.endF, endF) : null; };
   const all = cameras.map((_, i) => i);
+  const zones = all.map((i) => [...(avoid[i] || [])].sort((a, b) => a.startF - b.startF));
+  /** Until when a camera has a picture worth using; null if it has none at f. */
+  const clearEnd = (cam, f) => {
+    const end = pictureEnd(cam, f);
+    if (end == null || zones[cam].some((z) => z.startF <= f && f < z.endF)) return null;
+    return Math.min(end, ...zones[cam].filter((z) => z.startF > f).map((z) => z.startF));
+  };
+  /** When a camera has to be left, from f on: the first moment it is better not used and another one is clear. */
+  const leaveBy = (cam, f) => {
+    for (const z of zones[cam]) {
+      if (z.endF <= f) continue;
+      const from = Math.max(f, z.startF);
+      const others = all.filter((i) => i !== cam);
+      const moments = [from, ...others.flatMap((i) => [...cameras[i].map((p) => p.startF), ...zones[i].map((x) => x.endF)])]
+        .filter((t) => t >= from && t < z.endF).sort((a, b) => a - b);
+      const at = moments.find((t) => others.some((i) => clearEnd(i, t) != null));
+      if (at != null) return at;
+    }
+    return Infinity;
+  };
   const order = [main, ...all.filter((i) => i !== main)];
   const minF = Math.round(RULES.shortest * fps);
   const wanted = (cam) => {
@@ -89,17 +112,21 @@ function chooseShots({ cameras, startF, endF, main = 0, pauses = [], fps, seed =
   let lastOther = main;
   /** The camera to change to: back to the main one, or the next of the others in turn. */
   function nextCamera(cam, f) {
-    const good = (i) => i !== cam && pictureEnd(i, f) != null && (pictureEnd(i, f) - f >= minF || pictureEnd(i, f) === endF);
+    const good = (i) => i !== cam && clearEnd(i, f) != null && (clearEnd(i, f) - f >= minF || clearEnd(i, f) === endF);
     if (cam !== main && good(main)) return main;
     const turn = all.map((_, k) => (lastOther + 1 + k) % all.length).filter((i) => i !== main && good(i));
     return turn.length ? turn[0] : null;
   }
 
+  /** Any camera that is clear at f, the one that stays clear longest. */
+  const clearest = (cam, f) => all.filter((i) => i !== cam && clearEnd(i, f) != null).sort((a, b) => clearEnd(b, f) - clearEnd(a, f))[0];
+
   const shots = [];
   let pos = startF, cam = null, next = 0;
   while (pos < endF) {
     if (cam == null || pictureEnd(cam, pos) == null) {
-      cam = order.find((i) => pictureEnd(i, pos) != null);
+      cam = order.find((i) => clearEnd(i, pos) != null);
+      if (cam == null) cam = order.find((i) => pictureEnd(i, pos) != null);
       if (cam == null) {   // nobody is rolling (rounding can leave a frame between two clips)
         const starts = cameras.flat().map((p) => p.startF).filter((s) => s > pos && s < endF);
         if (!starts.length) break;
@@ -109,7 +136,8 @@ function chooseShots({ cameras, startF, endF, main = 0, pauses = [], fps, seed =
       }
     }
     if (cam !== main) lastOther = cam;
-    const limit = pictureEnd(cam, pos);
+    const leave = leaveBy(cam, pos);
+    const limit = Math.min(pictureEnd(cam, pos), leave);
     const want = wanted(cam);
     let cut = null, to = null;
     for (; next < pauses.length; next++) {
@@ -127,6 +155,13 @@ function chooseShots({ cameras, startF, endF, main = 0, pauses = [], fps, seed =
       if (other == null) continue;
       cut = f; to = other; next++;
       break;
+    }
+    if (cut == null && limit === leave) {   // in the last pause before it, or else right then
+      const pause = pauses.map((p) => Math.round((p.start + 0.05) * fps))
+        .filter((f) => f - pos >= minF && f < leave && leave - f <= RULES.leaveEarly * fps && nextCamera(cam, f) != null).pop();
+      cut = pause == null ? leave : pause;
+      to = nextCamera(cam, cut);
+      if (to == null) to = clearest(cam, cut);
     }
     shots.push({ camera: cam, startF: pos, endF: cut == null ? limit : cut });
     pos = cut == null ? limit : cut;
