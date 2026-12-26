@@ -249,7 +249,8 @@ app.whenReady().then(async () => {
     const subs = await js(`document.querySelector('#subsText').textContent + ' | ' + document.querySelector('#subsDetail').textContent`);
     console.log('subtitles:', subs);
     if (!/Subtitles ready: \d+/.test(subs) || !/Read them through/.test(subs)) errors.push('subtitles failed');
-    for (const f of ['Tight', 'Full day']) if (!/^1\r\n00:.* --> .*\r\nWord\r\n/.test(fs.readFileSync(path.join(out, 'XML', `shoot - ${f}.srt`), 'utf8'))) errors.push(`the ${f} subtitles are wrong`);
+    // the accurate engine writes its own capitals, so its words are left as they are
+    for (const f of ['Tight', 'Full day']) if (!/^1\r\n00:.* --> .*\r\nword\r\n/.test(fs.readFileSync(path.join(out, 'XML', `shoot - ${f}.srt`), 'utf8'))) errors.push(`the ${f} subtitles are wrong`);
     // deliver to a (fake) Dropbox folder found through the Dropbox app's settings file
     await js(`document.querySelector('#btnExportClose').click(); document.querySelector('#btnDeliver').click()`); await sleep(1500);
     await shot('7-deliver');
