@@ -21,6 +21,7 @@ jobs:
       - run: npx electron --no-sandbox test/smoke-main.js test/fixtures/shoot test/out/smoke
       - run: npx electron --no-sandbox test/window-main.js
       - run: npx electron --no-sandbox test/show-me-main.js
+      - run: npx electron --no-sandbox test/kept-main.js
       - uses: actions/upload-artifact@v4
         if: always()
         with:

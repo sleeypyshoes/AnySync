@@ -4,13 +4,18 @@
 const path = require('path');
 const { BrowserWindow } = require('electron');
 
-async function read() {
-  let win = null;
+/** Never holds the page up: with no answer in `most` milliseconds it goes without them. */
+async function read(most = 5000) {
+  let win = null, timer;
   try {
-    win = new BrowserWindow({ show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
-    await win.loadFile(path.join(__dirname, 'kept.html'));
-    return await win.webContents.executeJavaScript("Object.fromEntries(Object.entries(localStorage).filter(([k]) => k.startsWith('anysync.')))");
-  } catch (_) { return {}; } finally { if (win && !win.isDestroyed()) win.destroy(); }
+    // no sandbox, as in AnySync's own window: in the Microsoft Store's Studio a sandboxed page never starts, and says nothing about it
+    win = new BrowserWindow({ show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: false } });
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve({}), most); });
+    const kept = win.loadFile(path.join(__dirname, 'kept.html'))
+      .then(() => win.webContents.executeJavaScript("Object.fromEntries(Object.entries(localStorage).filter(([k]) => k.startsWith('anysync.')))"))
+      .catch(() => ({}));
+    return await Promise.race([kept, late]);
+  } catch (_) { return {}; } finally { clearTimeout(timer); if (win && !win.isDestroyed()) win.destroy(); }
 }
 
 module.exports = { read };
