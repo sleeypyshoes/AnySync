@@ -1,20 +1,22 @@
 'use strict';
-// Multicam timelines as Final Cut Pro 7 XML, for Premiere Pro. Each take has a bin of its
+// The camera switching as Final Cut Pro 7 XML, for Premiere Pro. Each take has a bin of its
 // own, named after it, with two timelines:
 //
 //   Everything in sync   whole clips, every camera and every sound on its own track
-//   Auto cut             one picture track of multicam clips. Each cut's sound is a piece
-//   (or Multicam)        of "Everything in sync", linked to its picture, so it follows when
-//                        a cut is stretched, and a sound switched off there is off in every cut
+//   Auto cut             the same clips in the same places. The main camera runs whole along
+//   (or Multicam)        the bottom. Every other camera lies above it on a track of its own,
+//                        cut at each change, with only the chosen pieces switched on
 //
-// plainCuts writes the cuts as pieces of the camera and sound files instead, for editors
-// that do not read these multicam clips (DaVinci Resolve).
+// So a shot is changed by switching a piece on or off, a piece can be stretched without
+// opening a gap, and a frame is only ever black when no camera was rolling. The sound is not
+// cut or linked to the pictures, so nothing done to them moves it.
 //
-// The layout follows, tag for tag, a file that was imported into Premiere Pro 2026 and cut
-// with. What Premiere needs, found by testing:
-//   - a multicam clip is described in full once; later cuts repeat its id and angle ids
-//   - an angle holds the camera's picture and its sound channels, and no angle is live for
-//     sound. Its place in the multicam is its <mediadelay>; in points there are not read
+// These used to be multicam clips. Premiere showed many of those cuts black, and its own XML
+// can't carry multicam clips either, so both timelines now hold nothing but camera files.
+//
+// plainCuts writes one picture track with only the chosen pieces, for DaVinci Resolve.
+//
+// What Premiere needs, found by testing:
 //   - linked clips are found by track number and position on the track, not by id, and the
 //     position counts everything on the track. So links are written once tracks are complete.
 //   - a track cannot be muted, so sounds that should not play are switched off clip by clip
@@ -28,7 +30,7 @@ function exportMulticamXmeml(mc, result, tl, opts = {}) {
   const rate = mc.rate;
   const media = xmemlMedia(rate, { fullMasters: true });
   const { clipRate, fileFrames, fileXml, masterId } = media;
-  let nextSequence = 1, nextMulticlip = 1;
+  let nextSequence = 1;
 
   const footage = deviceBins(media, tl, result, true);
   const audio = deviceBins(media, tl, result, false);
@@ -38,8 +40,8 @@ function exportMulticamXmeml(mc, result, tl, opts = {}) {
     const tracks = { video: [], audio: [] };
     const groups = [];
     return {
-      track(type, name, attrs = '') { const t = { type, name, attrs, items: [] }; tracks[type].push(t); return t; },
-      /** members: [{ track, startF, endF, body, attrs }] */
+      track(type, name) { const t = { type, name, items: [] }; tracks[type].push(t); return t; },
+      /** members: [{ track, startF, endF, body }] */
       add(members) {
         for (const m of members) { m.id = media.newId(); m.track.items.push(m); }
         groups.push(members);
@@ -52,8 +54,8 @@ function exportMulticamXmeml(mc, result, tl, opts = {}) {
             `<clipindex>${m.position}</clipindex>${groupIndex ? '<groupindex>1</groupindex>' : ''}</link>`);
           for (const m of members) links.set(m, xml.join(''));
         }
-        const trackXml = (t) => `<track MZ.TrackName="${esc(t.name)}"${t.attrs}>` +
-          t.items.map((m) => `<clipitem id="${m.id}"${m.attrs || ''}>${m.body}${links.get(m) || ''}</clipitem>`).join('') + '</track>';
+        const trackXml = (t) => `<track MZ.TrackName="${esc(t.name)}">` +
+          t.items.map((m) => `<clipitem id="${m.id}">${m.body}${links.get(m) || ''}</clipitem>`).join('') + '</track>';
         const all = (type) => tracks[type].map(trackXml).join('') || '<track/>';
         return `<sequence id="${id}"><name>${esc(name)}</name><duration>${lengthF}</duration>${rateXml(rate)}` +
           `<timecode>${rateXml(rate)}<string>${tcString(0, rate.timebase)}</string><frame>0</frame><displayformat>NDF</displayformat></timecode>` +
@@ -75,6 +77,9 @@ function exportMulticamXmeml(mc, result, tl, opts = {}) {
       `<start>${startF - shiftF}</start><end>${endF - shiftF}</end><in>${inF}</in><out>${outF}</out>${fileXml(c)}${extra}`;
   }
 
+  const cutName = mc.autoCut ? 'Auto cut' : 'Multicam';
+  /** The devices with sound that plays, holding only the clips it plays from. */
+  const heardIn = (take) => [...take.recorders, ...take.cameras].map((d) => ({ ...d, clips: d.clips.filter((p) => p.sound.some((s) => s.on)) })).filter((d) => d.clips.length);
   const channelsOf = (p) => (p.clip.hasAudio ? Array.from({ length: Math.min(p.clip.audioChannels || 1, 8) }, (_, i) => i + 1) : []);
   const soundTracks = (t, devices) => {
     const map = new Map();
@@ -99,58 +104,52 @@ function exportMulticamXmeml(mc, result, tl, opts = {}) {
     return t.xml(id, `${take.name} - Everything in sync`, take.lengthF);
   }
 
-  /**
-   * A shot, cut from the take's one multicam clip: an angle per camera, holding all its clips
-   * in the take. The multicam runs from the start of "Everything in sync", frame for frame.
-   */
-  function multicamPiece(take, m, s, shiftF, name) {
-    const angle = (d, i) => {
-      const id = `${m.id}-angle-${i + 1}`;
-      const flags = `<activevideoangle>${bool(i === s.camera)}</activevideoangle><activeaudioangle>FALSE</activeaudioangle>`;
-      if (m.written) return `<angle>${flags}<clip id="${id}"/></angle>`;
-      const track = (clips, source) => `<track>${clips.map((p) => {
-        const c = p.clip, n = fileFrames(c);
-        return `<clipitem id="${media.newId()}"><masterclipid>${masterId(c)}</masterclipid><name>${esc(c.name)}</name><enabled>TRUE</enabled><duration>${n}</duration>${rateXml(clipRate(c))}` +
-          `<start>0</start><end>${n}</end><in>0</in><out>${n}</out><mediadelay>${p.startF}</mediadelay>${fileXml(c)}${source}</clipitem>`;
-      }).join('')}</track>`;
-      const sound = Array.from({ length: d.channels }, (_, ch) => track(d.clips.filter((p) => channelsOf(p).includes(ch + 1)), audioSource(ch + 1))).join('');
-      return `<angle>${flags}<clip id="${id}"><name>${esc(d.name)}</name><duration>${take.lengthF}</duration>${rateXml(rate)}` +
-        `<media><video>${track(d.clips, '')}</video>${sound ? `<audio>${sound}</audio>` : ''}</media></clip></angle>`;
-    };
-    const body = `<name>${esc(name)}</name><enabled>TRUE</enabled><duration>${take.lengthF}</duration>${rateXml(rate)}<start>${s.startF - shiftF}</start><end>${s.endF - shiftF}</end>` +
-      `<in>${s.startF}</in><out>${s.endF}</out><multiclip id="${m.id}"><name>${esc(`${take.name} multicam`)}</name><collapsed>FALSE</collapsed><synctype>1</synctype>${take.cameras.map(angle).join('')}</multiclip>`;
-    m.written = true;
-    return body;
+  /** The cameras in layers: the main one whole at the bottom, the others above it in pieces, one per shot. */
+  function layers(take, id) {
+    const t = timeline(false);
+    const shiftF = take.startF;
+    const main = take.cameras[take.main];
+    for (const d of [main, ...take.cameras.filter((x) => x !== main)]) {
+      const track = t.track('video', d.name);
+      const camera = take.cameras.indexOf(d);
+      for (const p of d.clips) {
+        const pieces = d === main ? [{ startF: take.startF, endF: take.endF, on: true }] : take.shots.map((s) => ({ ...s, on: s.camera === camera }));
+        for (const s of pieces) {
+          const a = Math.max(p.startF, s.startF), b = Math.min(p.endF, s.endF);
+          if (b > a) t.add([{ track, startF: a, endF: b, body: filePiece(p, a, b, shiftF, '', s.on) }]);
+        }
+      }
+    }
+    const heard = heardIn(take), sound = soundTracks(t, heard);
+    for (const d of heard) for (const p of d.clips) for (const s of p.sound.filter((x) => x.on)) {
+      const a = Math.max(s.startF, take.startF), b = Math.min(s.endF, take.endF);
+      if (b > a) t.add(channelsOf(p).map((ch) => ({ track: sound(d, ch), startF: a, endF: b, body: filePiece(p, a, b, shiftF, audioSource(ch), true) })));
+    }
+    t.number();
+    return t.xml(id, `${take.name} - ${cutName}`, take.endF - take.startF);
   }
 
-  function cuts(take, id, syncId) {
+  /** The chosen pieces alone, one after another on one track, each linked to its sound. */
+  function plainCuts(take, id) {
     const t = timeline(true);
     const shiftF = take.startF;
-    const picture = t.track('video', take.cameras.length > 1 && !opts.plainCuts ? 'Multicam' : 'Picture');
-    const heard = [...take.recorders, ...take.cameras].map((d) => ({ ...d, clips: d.clips.filter((p) => p.sound.some((s) => s.on)) })).filter((d) => d.clips.length);
-    const multicam = { id: `multiclip-${nextMulticlip++}`, written: false };
-    const plainSound = opts.plainCuts ? soundTracks(t, heard) : null;
-    const stereo = !opts.plainCuts && heard.length
-      ? [0, 1].map((i) => t.track('audio', 'Sound from Everything in sync', ` currentExplodedTrackIndex="${i}" totalExplodedTrackCount="2" premiereTrackType="Stereo"`)) : [];
-    take.shots.forEach((s, n) => {
-      const body = opts.plainCuts || take.cameras.length < 2 ? filePiece(s.clip, s.startF, s.endF, shiftF, '', true) : multicamPiece(take, multicam, s, shiftF, `Cut ${n + 1}`);
-      const members = [{ track: picture, startF: s.startF, endF: s.endF, body }];
-      stereo.forEach((track, i) => members.push({ track, startF: s.startF, endF: s.endF, attrs: ' premiereChannelType="stereo"',
-        body: `<name>Sound - Cut ${n + 1}</name><enabled>TRUE</enabled><duration>${take.lengthF}</duration>${rateXml(rate)}<start>${s.startF - shiftF}</start><end>${s.endF - shiftF}</end>` +
-          `<in>${s.startF}</in><out>${s.endF}</out><sequence id="${syncId}"/>${audioSource(i + 1)}` }));
-      if (plainSound) for (const d of heard) for (const p of d.clips) for (const part of p.sound.filter((x) => x.on)) {
+    const picture = t.track('video', 'Picture');
+    const heard = heardIn(take), sound = soundTracks(t, heard);
+    for (const s of take.shots) {
+      const members = [{ track: picture, startF: s.startF, endF: s.endF, body: filePiece(s.clip, s.startF, s.endF, shiftF, '', true) }];
+      for (const d of heard) for (const p of d.clips) for (const part of p.sound.filter((x) => x.on)) {
         const a = Math.max(part.startF, s.startF), b = Math.min(part.endF, s.endF);
-        if (b > a) for (const ch of channelsOf(p)) members.push({ track: plainSound(d, ch), startF: a, endF: b, body: filePiece(p, a, b, shiftF, audioSource(ch), true) });
+        if (b > a) for (const ch of channelsOf(p)) members.push({ track: sound(d, ch), startF: a, endF: b, body: filePiece(p, a, b, shiftF, audioSource(ch), true) });
       }
       t.add(members);
-    });
+    }
     t.number();
-    return t.xml(id, `${take.name} - ${mc.autoCut ? 'Auto cut' : 'Multicam'}`, take.endF - take.startF);
+    return t.xml(id, `${take.name} - ${cutName}`, take.endF - take.startF);
   }
 
   const sequences = mc.takes.map((take) => {
     const syncId = `sequence-${nextSequence++}`, cutId = `sequence-${nextSequence++}`;
-    return bin(take.folder, everythingInSync(take, syncId) + cuts(take, cutId, syncId));
+    return bin(take.folder, everythingInSync(take, syncId) + (opts.plainCuts ? plainCuts : layers)(take, cutId));
   }).join('');
   const body = (footage ? bin('Footage', footage) : '') + (audio ? bin('Audio', audio) : '') + bin('Sequences', sequences);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n<xmeml version="4"><project><name>${esc(mc.projectName)}</name><children>${body}</children></project></xmeml>\n`;
