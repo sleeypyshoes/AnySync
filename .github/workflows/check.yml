@@ -61,7 +61,12 @@ jobs:
       - run: npm ci
       - run: node test/make-fixtures.js
       - run: npx electron-builder --win nsis --x64 --publish never
-      - run: Start-Process -Wait -FilePath (Get-ChildItem dist\AnySync-Setup-*.exe).FullName -ArgumentList '/S'
+      - run: |
+          $setup = Start-Process -Wait -PassThru -FilePath (Get-ChildItem dist\AnySync-Setup-*.exe).FullName -ArgumentList '/S'
+          if ($setup.ExitCode -ne 0 -or -not (Get-ChildItem "$env:LOCALAPPDATA\Programs\*\AnySync.exe")) {
+            Get-ChildItem "$env:LOCALAPPDATA\Programs"
+            throw "Setup ended with $($setup.ExitCode), and AnySync isn't there"
+          }
       - run: npm install --no-save playwright-core@1
       - run: node test/installed.js
       - uses: actions/upload-artifact@v4
