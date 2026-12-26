@@ -129,7 +129,8 @@
         <label>Also save</label>
         <div><label class="check tight"><input type="checkbox" id="fmtReport"> Sync report (.csv and .txt)</label>
           <label class="check tight"><input type="checkbox" id="fmtSubs"> Subtitles (.srt)</label>
-          <div id="subsOpts" class="review-opts muted small-text hidden">Listens on this computer with PiPrompter and sends nothing anywhere. English only, and some words will need putting right.
+          <div id="subsOpts" class="review-opts muted small-text hidden"><span id="subsAbout"></span>
+            <select id="fmtSubsEngine" aria-label="What listens"></select>
             <select id="fmtSubsFrom" aria-label="Which sound to listen to"></select></div>
           <label class="check tight"><input type="checkbox" id="fmtReview"> Review video for producers and directors (.mp4)</label>
           <div id="reviewOpts" class="review-opts muted small-text">Every camera in a grid with clip names, and its own timecode from 00:00:00:00.

@@ -1,5 +1,6 @@
-AnySync 0.17.0
+AnySync 0.18.0
 
-- Subtitles: tick them in Export, More options, and you get an .srt for the Tight timeline and one for Full day. AnySync listens to the best sound there is at each moment, on your own computer, and sends nothing anywhere. Read them through, because some words will be wrong.
-- In a shoot made with the PiPrompter, the subtitles use the words of the script.
-- For other footage this needs PiPrompter 0.23 or newer on the same computer. It hears English only.
+- Choose what listens for the subtitles, beside the Subtitles tick in Export. Quick and accurate work on your own computer, are free and send nothing anywhere. Accurate gets far more words right, with capitals and full stops, after one 460 MB download.
+- Online uses AssemblyAI with your own key. It uploads the sound and they charge for it, so it is only used if you pick it.
+- An AI you've connected to GORILLAGEAR Studio can now read the subtitles through and put the words right. Your first version is kept. This needs the next Studio.
+- Choosing an engine needs PiPrompter 0.24 or newer on the same computer. All of them hear English only.
