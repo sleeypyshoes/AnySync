@@ -32,6 +32,7 @@ const SHORT_GAP_SECONDS = 1;                   // left between two short clips o
  *   recorders: [{ deviceId, name, channels, clips }],
  *       clips: [{ clip, startF, endF, inF, sound: [{ startF, endF, on }] }]
  *       sound says which parts of the clip's sound should play; one part unless it changes
+ *   main,                                        index of the main camera in cameras
  *   shots: [{ camera, startF, endF, clip }] }] }
  */
 function buildMulticam(synced, options = {}) {
@@ -123,7 +124,7 @@ function buildMulticam(synced, options = {}) {
       ...names,
       startTod: secondsOfDay(parts[0].start), startF, endF,
       lengthF: Math.max(endF, ...playing.map((p) => p.endF)),
-      cameras, recorders, shots,
+      cameras, recorders, shots, main: mainIndex,
     };
   });
   return { projectName: tl.projectName, rate: tl.rate, width: tl.width, height: tl.height, autoCut: !!options.autoCut, takes };

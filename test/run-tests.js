@@ -224,35 +224,37 @@ function check(name, ok, detail) {
           if (!linked.includes(pic) || linked.some((x) => !x || num(x, 'start') < num(pic, 'start') || num(x, 'end') > num(pic, 'end') || x.children.filter((c) => c.name === 'link').length !== linked.length)) wrong++;
         }
       }
-      check(`${label}: every picture is linked to its own sound`, groups > 14 && wrong === 0, `${groups} groups, ${wrong} wrong`);
+      check(`${label}: every link leads back to its own group`, groups > (label === 'Premiere' ? 6 : 14) && wrong === 0, `${groups} groups, ${wrong} wrong`);
       check(`${label}: every piece has valid in/out/start/end`, bad === 0, bad + ' bad');
     }
 
+    // play the Premiere file back: at every frame, the top piece that is switched on
     const px = [...walk(parseXml(fs.readFileSync(o.files[0], 'utf8')))];
-    const full = px.filter((n) => n.name === 'multiclip').map((n) => ({ id: n.attrs.id, full: n.children.filter((c) => c.name === 'angle').every((a) => kid(a, 'clip').children.length), live: n.children.filter((c) => c.name === 'angle' && kid(c, 'activevideoangle').text === 'TRUE').length }));
-    check('Premiere: each multicam clip is described in full once, at its first use', full.length > 0 && full.every((m, i) => m.full === (full.findIndex((x) => x.id === m.id) === i)));
-    check('Premiere: one live camera per cut', full.every((m) => m.live === 1));
-    // the picture and the sound of each cut are the same moment as in Everything in sync
-    let off = 0, cuts = 0;
-    mc.takes.forEach((t, i) => {
-      const seq = px.find((n) => n.name === 'sequence' && n.children.length && kid(n, 'name').text === `Take ${i + 1} - Auto cut`);
-      const m = kid(seq, 'media');
-      const pics = kid(kid(m, 'video'), 'track').children.filter((c) => c.name === 'clipitem');
-      const sounds = kid(kid(m, 'audio'), 'track').children.filter((c) => c.name === 'clipitem');
-      const delays = {};
-      pics.forEach((p, k) => {
-        cuts++;
-        const s = t.shots[k];
-        const mcl = kid(p, 'multiclip');
-        if (mcl) {
-          const live = mcl.children.filter((c) => c.name === 'angle').find((a) => kid(a, 'activevideoangle').text === 'TRUE');
-          for (const a of mcl.children.filter((c) => c.name === 'angle')) { const c = kid(a, 'clip'); if (c.children.length) delays[c.attrs.id] = num(kid(kid(kid(kid(c, 'media'), 'video'), 'track'), 'clipitem'), 'mediadelay'); }
-          if (num(p, 'in') - delays[kid(live, 'clip').attrs.id] !== s.startF - s.clip.startF) off++;
-        } else if (num(p, 'in') !== s.startF - s.clip.startF) off++;
-        if (num(sounds[k], 'in') !== s.startF || num(sounds[k], 'start') !== num(p, 'start')) off++;
-      });
-    });
-    check('Premiere: picture and sound of every cut show the same moment', cuts > 14 && off === 0, `${cuts} cuts, ${off} off`);
+    const tracksOf = (seq, type) => kid(kid(seq, 'media'), type).children.filter((c) => c.name === 'track').map((t) => t.children.filter((c) => c.name === 'clipitem'));
+    const isOn = (n) => kid(n, 'enabled').text === 'TRUE';
+    const secondsIn = (item, f) => { const r = kid(item, 'rate'); const fps = num(r, 'timebase') * (kid(r, 'ntsc').text === 'TRUE' ? 1000 / 1001 : 1); return num(item, 'in') / fps + (f - num(item, 'start')) / mc.rate.fps; };
+    let frames = 0, black = 0, wrongCamera = 0, late = 0, holes = 0, bent = 0;
+    for (const t of mc.takes) {
+      const seq = px.find((n) => n.name === 'sequence' && n.children.length && kid(n, 'name').text === `${t.name} - Auto cut`);
+      const video = tracksOf(seq, 'video');
+      for (const s of t.shots) for (let f = s.startF; f < s.endF; f++) {
+        frames++;
+        const at = f - t.startF;
+        const top = [...video].reverse().map((l) => l.find((n) => isOn(n) && num(n, 'start') <= at && at < num(n, 'end'))).find(Boolean);
+        if (!top) { black++; continue; }
+        if (kid(top, 'name').text !== s.clip.clip.name) { wrongCamera++; continue; }
+        if (Math.abs(secondsIn(top, at) - (s.clip.inF + f - s.clip.startF) / mc.rate.fps) > 0.03) late++;
+      }
+      // every camera is there, on or off, wherever it was rolling; the main one is not cut at all
+      const pieces = [t.cameras[t.main], ...t.cameras.filter((d, i) => i !== t.main)];
+      pieces.forEach((d, i) => { if (video[i].reduce((n, x) => n + num(x, 'end') - num(x, 'start'), 0) !== d.clips.reduce((n, p) => n + p.endF - p.startF, 0)) holes++; });
+      if (!video[0].every(isOn) || video[0].length !== t.cameras[t.main].clips.length) bent++;
+      if (tracksOf(seq, 'video').flat().some((n) => n.children.some((c) => c.name === 'link'))) bent++;
+    }
+    check('Premiere: no frame is black, and each shows the chosen camera at the right moment', frames > 1000 && black + wrongCamera + late === 0, `${frames} frames, ${black} black, ${wrongCamera} wrong, ${late} out of step`);
+    check('Premiere: every camera lies ready wherever it was rolling', holes === 0);
+    check('Premiere: the main camera runs whole at the bottom, and no picture drags the sound', bent === 0);
+    check('Premiere: only camera files, no multicam clips or nested timelines', !px.some((n) => n.name === 'multiclip') && px.filter((n) => n.name === 'sequence').length === 14);
 
     for (const f of [o.files[1], o.files[2]]) {
       const nodes = [...walk(parseXml(fs.readFileSync(f, 'utf8')))];
@@ -326,11 +328,12 @@ function check(name, ok, detail) {
 
     const xml = parseXml(exportMulticamXmeml(mc, result, { ...synced.timelines, tracks: [track('A', true), track('B', true), track('M', false)] }));
     const kid = (n, name) => n.children.find((c) => c.name === name);
-    const full = [...walk(xml)].filter((n) => n.name === 'multiclip' && kid(kid(n, 'angle'), 'clip').children.length);
-    check('Premiere: one multicam clip per take, however often a camera stopped', full.length === 3 && new Set([...walk(xml)].filter((n) => n.name === 'multiclip').map((n) => n.attrs.id)).size === 3, String(full.length));
-    const anglesOf = (m) => m.children.filter((c) => c.name === 'angle').map((x) => kid(kid(kid(kid(x, 'clip'), 'media'), 'video'), 'track').children.map((c) => `${kid(c, 'name').text}@${kid(c, 'mediadelay').text}`).join(','));
-    const want = mc.takes[0].cameras.map((d) => d.clips.map((p) => `${p.clip.name}@${p.startF}`).join(','));
-    check('Premiere: an angle holds all its camera\'s clips, each in its place', anglesOf(full[0]).join('|') === want.join('|') && want[1].split(',').length === 3, anglesOf(full[0]).join('|'));
+    const layer = (take, camera) => {
+      const seq = [...walk(xml)].find((n) => n.name === 'sequence' && n.children.length && kid(n, 'name').text === `${take} - Auto cut`);
+      return kid(kid(seq, 'media'), 'video').children.find((c) => c.name === 'track' && c.attrs['MZ.TrackName'] === camera).children.filter((c) => c.name === 'clipitem');
+    };
+    const stops = [...new Set(layer('Take 1', 'B').map((c) => kid(c, 'name').text))].join('|');
+    check('Premiere: a camera that stopped and started keeps one layer', stops === 'B-1.MP4|B-2.MP4|B-3.MP4', stops);
     const events = [...walk(parseXml(exportMulticamFcpxml(mc)))].filter((n) => n.name === 'event').map((n) => n.attrs.name).join('|');
     check('Final Cut: short clips have one event', events === 'DAY - Take 1|DAY - Take 2|DAY - Short clips', events);
   }
