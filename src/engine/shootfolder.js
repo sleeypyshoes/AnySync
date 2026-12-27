@@ -25,11 +25,11 @@ function folderKey(folder) {
 }
 
 /**
- * Reads shoot.json. Returns { name, devices: [{ name, key }], note }: note says, for the
+ * Reads shoot.json. Returns { name, devices: [{ name, key }], note, filmedFor: { project, part } | null }: note says, for the
  * person, why a file that is there was not used. Without one the folder names do the job.
  */
 function readShoot(root) {
-  const none = { name: null, devices: [], note: null };
+  const none = { name: null, devices: [], note: null, filmedFor: null };
   const file = path.join(root, 'shoot.json');
   let data;
   try {
@@ -46,7 +46,10 @@ function readShoot(root) {
   const devices = (Array.isArray(data.devices) ? data.devices : [])
     .map((d) => ({ name: text(d && d.name), key: folderKey(d && d.folder) }))
     .filter((d) => d.name && d.key);
-  return { name: text(data.name) || null, devices, note: null };
+  // The part of a Studio project it was filmed for, as PiPrompter writes it: their names, for the person to see
+  const f = data.for && typeof data.for === 'object' ? data.for : {};
+  const filmedFor = text(f.project_name) ? { project: text(f.project_name), part: text(f.part_name) || null } : null;
+  return { name: text(data.name) || null, devices, note: null, filmedFor };
 }
 
 /**
