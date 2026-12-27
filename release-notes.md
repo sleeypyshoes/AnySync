@@ -1,4 +1,6 @@
-AnySync 0.23.0
+AnySync 0.23.1
+
+**Fixed in 0.23.1:** the first time you opened AnySync inside Studio, your projects could be missing until you pressed Shoots.
 
 **Your Studio projects are in Shoots.** Inside GORILLAGEAR Studio, Shoots now lists the same projects as Studio, with the same names, parts and recordings. Open one recording to check or change its sync, or open the whole project to see every part in order on one timeline before it goes to your editor. A part you haven't filmed yet shows as a gap.
 

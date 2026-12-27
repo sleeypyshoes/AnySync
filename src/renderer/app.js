@@ -1723,8 +1723,8 @@ api.onOpenFolder(openFolder);
 if (!window.ONLY_SETTINGS) api.startFolder().then(async (dir) => {
   if (dir) { await openFolder(dir); return; }
   const list = await api.listProjects();
+  await pageReady;   // studio-projects.js comes after this file too
   if (window.Studio) await window.Studio.refresh();
-  await pageReady;
   if (clipCount() || state.whole || window.Studio && window.Studio.asked()) return;
   if (list && list.length || window.Studio && window.Studio.count()) openProjectsPanel();
   else if (list) ShowMe.offer();   // the first time
