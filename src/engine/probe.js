@@ -48,6 +48,13 @@ function timecodeToSeconds(tc, fps) {
   return frames / (fps || base);
 }
 
+/** The picture's size as it is shown. A phone or tablet held upright saves it on its side, with a note to turn it. */
+function shownSize(v) {
+  if (!v) return { width: 0, height: 0 };
+  const turned = (v.side_data_list || []).map((d) => Number(d.rotation)).find(Number.isFinite) || Number(tag(v, 'rotate')) || 0;
+  return Math.abs(turned) % 180 === 90 ? { width: v.height, height: v.width } : { width: v.width, height: v.height };
+}
+
 function tag(obj, ...names) {
   const tags = (obj && obj.tags) || {};
   const lower = {};
@@ -118,8 +125,7 @@ async function probeFile(file) {
     size: stat.size,
     duration,
     fps,
-    width: v ? v.width : 0,
-    height: v ? v.height : 0,
+    ...shownSize(v),
     frames: v ? Number(v.nb_frames) || Math.round(duration * fps) : 0,
     hasAudio: !!a,
     audioChannels: audioStreams.reduce((n, s) => n + (s.channels || 0), 0),
