@@ -190,6 +190,11 @@ It writes one line of JSON at a time, `{"step":"sync","progress":0.4}`, and ends
 pauses. `--editors premiere,resolve,finalcut` picks the editors, `--editors none` only
 syncs, and `--again` syncs afresh even when the shoot already holds an up-to-date sync.
 
+`--move "Wide=+3f"` moves a whole track three frames later and makes the timelines again;
+`--move "C0001.MP4=-0.5"` moves one clip half a second earlier. Give it more than once to move
+several. The move is kept with the shoot's sync, and moving it back the same amount undoes it.
+Syncing afresh, or after adding footage, starts without it.
+
 `--auto-cut` and `--no-multicam` are accepted but change nothing in this version: the timelines are
 synced, not cut. An option it doesn't know is ignored.
 

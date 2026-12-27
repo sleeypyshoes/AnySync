@@ -40,6 +40,9 @@ function took(ms) {
   return ms < 1000 ? `${Math.round(ms)} ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`;
 }
 
+/** "moved 0.120 s later by hand", or '' for a clip nobody moved. */
+const movedWords = (sec) => (Math.abs(sec || 0) < 0.0005 ? '' : `moved ${words(sec)} ${sec > 0 ? 'later' : 'earlier'} by hand`);
+
 /** The last resort, done in the editor the person already knows. */
 const BY_HAND = [
   'In Premiere, put the clip on a timeline with any clip it overlaps, and line the two up. One pair is enough for a camera whose clock is steady.',
@@ -79,7 +82,7 @@ function buildReport(result, fps) {
     }),
   }));
   const clips = result.clips.map((c) => ({
-    device: c.deviceName, deviceId: c.deviceId, name: c.name, kind: c.kind, status: c.status, method: c.method || '',
+    device: c.deviceName, deviceId: c.deviceId, name: c.name, kind: c.kind, status: c.status, method: [c.method, movedWords(c.movedBy)].filter(Boolean).join(', '),
     reason: [c.check, c.reason].filter(Boolean).join('. '), uncertain: !!c.uncertain, duration: c.duration,
     clockTime: c.clockStart != null ? clock(secondsOfDay(c.clockStart)) : '', clockSource: c.clockSource || '',
     timecode: c.timecode || '',

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// AnySync with no window:   --sync <shoot folder> [--editors premiere,resolve,finalcut] [--premiere-year 2027] [--again] [--time]
+// AnySync with no window:   --sync <shoot folder> [--editors premiere,resolve,finalcut] [--premiere-year 2027] [--again] [--move "Wide=+3f"] [--time]
 //
 // Writes one line of JSON at a time to standard output:
 //   {"step":"sync","progress":0.4}                     and "paused":"multicam" while that app is recording
@@ -17,9 +17,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const USAGE = 'Use: --sync <shoot folder> [--editors premiere,resolve,finalcut|none] [--premiere-year 2027] [--again] [--time]';
+const USAGE = 'Use: --sync <shoot folder> [--editors premiere,resolve,finalcut|none] [--premiere-year 2027] [--again] [--move "<track or file>=<seconds, or frames like 3f>"] [--time]';
 
-/** { folder, editors, multicam, autoCut, premiereYear, again, time }, or null when --sync isn't among the arguments. Throws on a mistake. */
+/** { folder, editors, multicam, autoCut, premiereYear, again, moves, time }, or null when --sync isn't among the arguments. Throws on a mistake. */
 function readArgs(argv) {
   const at = argv.indexOf('--sync');
   if (at < 0) return null;
@@ -41,6 +41,7 @@ function readArgs(argv) {
     out.premiereYear = Number(argv[year + 1]);
     if (!require('./engine/projectfiles').isYear(out.premiereYear)) throw new Error(`Which Premiere? Give the year in its name, like 2027. ${USAGE}`);
   }
+  out.moves = argv.flatMap((a, i) => (a === '--move' ? [require('./engine/moves').readMove(argv[i + 1])] : []));
   return out;
 }
 

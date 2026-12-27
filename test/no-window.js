@@ -90,6 +90,24 @@ const until = async (ok, ms = 20000) => { for (let t = 0; t < ms; t += 50) { if 
   const none = await sync(moved, ['--no-multicam', '--editors', 'premiere'], { ...cache, ...ON }).done;
   check('--no-multicam leaves them out', none.last.result === 'ready' && !multicam.some((f) => fs.existsSync(path.join(moved, f))));
 
+  // ---- moved by hand after the sync
+  const placedAt = () => Object.fromEntries(JSON.parse(fs.readFileSync(path.join(moved, 'Misc', 'AnySync', 'sync.json'), 'utf8')).result.clips.map((c) => [c.path, c.start]));
+  const by = (a, b) => Object.fromEntries(Object.keys(a).filter((k) => Math.abs(b[k] - a[k]) > 1e-6).map((k) => [k, Math.round((b[k] - a[k]) * 1000) / 1000]));
+  const xmlNow = () => fs.readFileSync(path.join(moved, 'XML', 'Panettone synced.xml'), 'utf8');
+  const at0 = placedAt(), xml0 = xmlNow();
+  const nudged = await sync(moved, ['--move', 'wide=+5f', '--editors', 'premiere'], cache).done;
+  const fps = E.readSync(moved, (await E.scanFolder(moved)).files).synced.timelines.rate.fps, five = Math.round(5000 / fps) / 1000;
+  check('a whole track is moved by frames, from the saved sync, and no other', nudged.last.result === 'ready' && JSON.stringify(by(at0, placedAt())) === JSON.stringify({ 'Footage/Wide/C20260824_0001.MP4': five, 'Footage/Wide/C20260824_0003.MP4': five }) && !fs.existsSync(cache.XDG_CACHE_HOME), JSON.stringify([nudged.last, by(at0, placedAt())]) + nudged.err);
+  check('the timelines are made again with the move, and the report says who moved it', xmlNow() !== xml0 && /moved 0\.\d+ s later by hand/.test(fs.readFileSync(path.join(moved, 'Misc', 'AnySync', 'Reports', 'Panettone sync report.csv'), 'utf8')));
+  await sync(moved, ['--editors', 'premiere'], cache).done;
+  check('the move stays when the timelines are made again', Object.keys(by(at0, placedAt())).length === 2);
+  await sync(moved, ['--move', 'Wide=-5f', '--move', 'C0001.MP4=-0.5', '--editors', 'premiere'], cache).done;
+  check('moved back it is where it was, and one clip can be moved by itself', JSON.stringify(by(at0, placedAt())) === '{"Footage/Close/C0001.MP4":-0.5}', JSON.stringify(by(at0, placedAt())));
+  await sync(moved, ['--move', 'C0001.MP4=0.5', '--editors', 'premiere'], cache).done;
+  const lost = await sync(moved, ['--move', 'Close=1', '--move', 'Drone=1', '--editors', 'premiere'], cache).done;
+  check('a name that isn\'t there is a plain answer, and nothing is moved', lost.code === 1 && /called Drone\. The tracks are .*Wide/.test(lost.last.notes[0]) && !Object.keys(by(at0, placedAt())).length && xmlNow() === xml0, JSON.stringify(lost.last));
+  for (const bad of ['Wide', 'Wide=', 'Wide=0', '=2', 'Wide=lots']) check(`--move "${bad}" is a plain answer`, (await sync(moved, ['--move', bad]).done).code === 2);
+
   const scan = await E.scanFolder(moved);
   const saved = E.readSync(moved, scan.files);
   const removed = [saved.synced.result.clips[0].path];

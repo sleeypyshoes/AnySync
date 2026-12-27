@@ -774,10 +774,17 @@ function buildResult(devices, all, reference, timings, warnings, anchorCount) {
       out.clips.push({ ...rest, deviceName: d.name, activity: feats ? feats.activity : null, rmsDb: feats ? feats.rmsDb : null });
     }
   }
-  const locked = out.devices.filter((d) => d.locked);
+  out.pairOffsets = pairOffsets(out.devices);
+  return out;
+}
+
+/** How far apart the clocks of every two devices are. */
+function pairOffsets(devices) {
+  const out = [];
+  const locked = devices.filter((d) => d.locked);
   for (const a of locked) for (const b of locked) {
     if (a.id < b.id || a === b || a.syncGroup !== b.syncGroup) continue;
-    out.pairOffsets.push({ a: b.id, b: a.id, clock: a.clockDifference - b.clockDifference,
+    out.push({ a: b.id, b: a.id, clock: a.clockDifference - b.clockDifference,
       timecode: a.timecodeDifference != null && b.timecodeDifference != null ? a.timecodeDifference - b.timecodeDifference : null });
   }
   return out;
@@ -795,4 +802,4 @@ function secondsOfDay(t) {
   return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000;
 }
 
-module.exports = { agreeingGroup, runSync, secondsOfDay, median, DEFAULTS };
+module.exports = { agreeingGroup, runSync, pairOffsets, secondsOfDay, median, DEFAULTS };
