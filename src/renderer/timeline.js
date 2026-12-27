@@ -106,7 +106,7 @@
   function drawEditBar() {
     if (!$('#tlRemove')) return;
     for (const id of ['#tlRemove', '#tlUndo', '#tlRedo']) $(id).classList.toggle('hidden', !!state.whole);
-    if (state.whole) { $('#tlRestore').classList.add('hidden'); $('#tlEditNote').textContent = 'The whole project, as it goes to your editor. To change a sync, open that recording in Shoots.'; return; }
+    if (state.whole) { $('#tlRestore').classList.add('hidden'); $('#tlEditNote').textContent = 'The whole project, as it goes to your editor. Export makes it for Premiere. To change a sync, open that recording in Shoots.'; return; }
     const n = (state.synced.removed || []).length;
     const out = removedSet();
     const selN = tl.sel.size;

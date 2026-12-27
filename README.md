@@ -119,7 +119,7 @@ order. Deleting a shoot never touches footage, proxies or exports. Every window
 closes with Escape or a click outside it. On the Timeline tab, select clips and press **Delete** to leave
 them out of exports, deliveries and review videos; **Ctrl+Z** puts them back.
 
-Inside GORILLAGEAR Studio, Shoots also has **Studio projects**: the same projects, parts and recordings as Studio's Projects page. *Open its sync* opens one recording as a shoot, and *Open the whole project* lays every part out in order on the Timeline tab, with a gap for a part that isn't filmed yet. That view is for looking and playing: a sync is changed in its own recording. Your own footage needs nothing in Studio first, and AnySync asks Studio each time, so nothing there is changed (`src/renderer/studio-projects.js`).
+Inside GORILLAGEAR Studio, Shoots also has **Studio projects**: the same projects, parts and recordings as Studio's Projects page. *Open its sync* opens one recording as a shoot, and *Open the whole project* lays every part out in order on the Timeline tab, with a gap for a part that isn't filmed yet. That view is for looking and playing: a sync is changed in its own recording. *Export* there makes one Premiere 2027 project of it, saved in the project's `Edit` folder: every part in a timeline of its own, cut from its own multicams, and one more with the parts in order (`src/engine/wholeproject.js`). It holds every take in full; Studio's Ready to edit is the one with the edited takes. Your own footage needs nothing in Studio first, and AnySync asks Studio each time, so nothing there is changed (`src/renderer/studio-projects.js`).
 
 ## Proxies
 

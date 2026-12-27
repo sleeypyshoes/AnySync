@@ -60,6 +60,28 @@ const Studio = (() => {
     if (gaps.length) toast(`Not in it yet: ${gaps.map((p) => p.name).join(', ')}.`, true);
   }
 
+  // ---------- the whole project, for Premiere
+  function openExport() {
+    $('#wholeResult').innerHTML = '';
+    $('#whAutoCut').checked = !!exportPrefs.cut;
+    $('#whAutoCut').closest('.mc-opts').classList.toggle('hidden', !api.multicamOn);
+    $('#wholePanel').classList.remove('hidden');
+  }
+  async function exportWhole() {
+    exportPrefs.cut = $('#whAutoCut').checked;
+    saveExportPrefs();
+    busy('Reading the recordings', '', null);
+    const made = await guard(() => api.exportStudioProject(state.whole.id, { autoCut: exportPrefs.cut }));
+    idle();
+    if (!made) return;
+    state.lastOutDir = made.dir;
+    $('#wholeResult').innerHTML = `<div>Saved <a data-file="${esc(made.file)}">${esc(made.file.split(/[\\/]/).pop())}</a> · <a data-open="${esc(made.dir)}">Open the folder</a></div>
+      <div class="muted">${made.parts} part${made.parts === 1 ? '' : 's'}, ${made.takes} take${made.takes === 1 ? '' : 's'}. Open it in Premiere: the parts are in Sequences.</div>${made.notes.map((n) => `<div class="muted">${esc(n)}</div>`).join('')}`;
+  }
+  $('#btnWholeGo').addEventListener('click', exportWhole);
+  $('#wholeResult').addEventListener('click', (e) => { const { file, open } = e.target.dataset; if (file) api.showInFolder(file); else if (open) api.openPath(open); });
+  $('#btnWholeClose').addEventListener('click', () => $('#wholePanel').classList.add('hidden'));
+
   /** One recording as a shoot of its own: on the timeline if it has been synced, or else ready to be. */
   async function openRecording(dir) {
     if (dir === state.root) $('#projectsPanel').classList.add('hidden');
@@ -75,6 +97,6 @@ const Studio = (() => {
   // Studio, or an AI in it, asks for a project to be shown
   document.addEventListener('studio-shows', (e) => { const m = /^project:(.+)$/.exec(e.detail || ''); if (m) { asked = true; openWhole(m[1]); } });
 
-  return { FOLDER, refresh, draw, asked: () => asked, count: () => current().length };
+  return { FOLDER, refresh, draw, openExport, asked: () => asked, count: () => current().length };
 })();
 window.Studio = Studio;

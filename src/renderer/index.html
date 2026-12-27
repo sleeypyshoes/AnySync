@@ -151,6 +151,22 @@
   </div>
 </div>
 
+<div id="wholePanel" class="overlay hidden">
+  <div class="dialog export-dialog">
+    <h2>Export the whole project</h2>
+    <p class="muted">One Premiere project, to open in Premiere 2027. Each part has its own timeline, made from a multicam with an angle for each camera. One more timeline has all the parts in order. Every take is there in full, so nothing said is taken out.</p>
+    <div class="mc-opts">
+      <label class="switch"><input type="checkbox" id="whAutoCut"><i></i><span><b>Auto cut</b><span class="muted small-text">Changes camera in the pauses, or follows your live mix in Multicam. Change any angle afterwards</span></span></label>
+    </div>
+    <p class="muted small-text">For your edited takes, or another editor, use Ready to edit in Studio.</p>
+    <div id="wholeResult" class="export-result"></div>
+    <div class="dialog-actions">
+      <button id="btnWholeClose" class="btn">Close</button>
+      <button id="btnWholeGo" class="btn primary big">Export</button>
+    </div>
+  </div>
+</div>
+
 <div id="proxyPanel" class="overlay hidden">
   <div class="dialog">
     <h2>Proxies</h2>

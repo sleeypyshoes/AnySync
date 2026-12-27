@@ -1,12 +1,11 @@
 'use strict';
-// Runs the sync off the main thread so the window stays responsive.
+// Runs the sync off the main thread so the window stays responsive, and the making of a whole Studio project.
 const { parentPort, workerData } = require('worker_threads');
 const engine = require('../engine');
+const { exportWholeProject } = require('../engine/wholeproject');
 
-engine.sync(workerData.project, {
-  ...workerData.options,
-  onProgress: (p) => parentPort.postMessage({ type: 'progress', progress: p }),
-}).then(
-  (synced) => parentPort.postMessage({ type: 'done', synced }),
+const options = { ...workerData.options, onProgress: (p) => parentPort.postMessage({ type: 'progress', progress: p }) };
+(workerData.whole ? exportWholeProject(workerData.whole, options) : engine.sync(workerData.project, options)).then(
+  (made) => parentPort.postMessage({ type: 'done', made }),
   (err) => parentPort.postMessage({ type: 'error', message: err && err.message ? err.message : String(err) }),
 );

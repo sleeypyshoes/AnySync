@@ -94,6 +94,19 @@ ipcMain.handle('studio-project', async (_e, id) => {
   }
   return { flat, proxies };
 });
+/** That project as a finished Premiere project. options: { autoCut } */
+ipcMain.handle('studio-project-export', async (_e, id, { autoCut }) => {
+  const whole = ((inStudio && await studio.projects()) || []).find((p) => p.id === id);
+  if (!whole) throw new Error('Studio couldn\'t show that project. Is it still open?');
+  return new Promise((resolve, reject) => {
+    syncing++;
+    const worker = new Worker(path.join(__dirname, 'worker.js'), {
+      workerData: { whole, options: { autoCut: multicamOn() && !!autoCut, cacheDir: path.join(app.getPath('userData'), 'fingerprints'), appVersion: app.getVersion() } },
+    });
+    worker.on('message', (m) => { if (m.type === 'progress') send('progress', m.progress); else if (m.type === 'done') resolve(m.made); else reject(new Error(m.message)); });
+    worker.on('error', reject);
+  }).finally(() => { syncing--; });
+});
 ipcMain.handle('shared-theme', () => (inStudio ? studio.sharedTheme() : null));
 ipcMain.handle('carry-settings', (_e, known) => (inStudio ? carried.together(known) : null));
 
@@ -329,9 +342,9 @@ ipcMain.handle('sync', (_e, input) => new Promise((resolve, reject) => {
   worker.on('message', (m) => {
     if (m.type === 'progress') send('progress', m.progress);
     else if (m.type === 'done') {
-      lastSynced = m.synced;
+      lastSynced = m.made;
       // clips taken out earlier stay out if they are still part of the shoot
-      const still = new Set(m.synced.result.clips.map((c) => c.path));
+      const still = new Set(m.made.result.clips.map((c) => c.path));
       edits = { removed: edits.removed.filter((p) => still.has(p)) };
       project.stale = false;
       saveSoon();

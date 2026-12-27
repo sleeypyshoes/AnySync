@@ -957,7 +957,7 @@ function render() {
   if (clipCount()) state.whole = null;   // a shoot was opened over it
   $('#btnSync').disabled = !clipCount();
   $('#btnSync').textContent = state.synced && !state.stale ? 'Sync again' : 'Sync';
-  $('#btnExport').disabled = !state.synced || state.stale;
+  $('#btnExport').disabled = !state.whole && (!state.synced || state.stale);
   $('#btnDeliver').disabled = !state.synced || state.stale;
   renderStatus();
   renderTracks();
@@ -1304,7 +1304,7 @@ function took(ms) {
 $('#btnScan').addEventListener('click', scanFolder);
 $('#btnAnchors').addEventListener('click', importAnchors);
 $('#btnSync').addEventListener('click', runSync);
-$('#btnExport').addEventListener('click', openExportPanel);
+$('#btnExport').addEventListener('click', () => (state.whole ? Studio.openExport() : openExportPanel()));
 $('#btnExportChange').addEventListener('click', changeExportDir);
 $('#btnExportClose').addEventListener('click', () => $('#exportPanel').classList.add('hidden'));
 $('#btnExportGo').addEventListener('click', runExport);
@@ -1723,8 +1723,8 @@ api.onOpenFolder(openFolder);
 if (!window.ONLY_SETTINGS) api.startFolder().then(async (dir) => {
   if (dir) { await openFolder(dir); return; }
   const list = await api.listProjects();
+  await pageReady;   // studio-projects.js is loaded after this file
   if (window.Studio) await window.Studio.refresh();
-  await pageReady;
   if (clipCount() || state.whole || window.Studio && window.Studio.asked()) return;
   if (list && list.length || window.Studio && window.Studio.count()) openProjectsPanel();
   else if (list) ShowMe.offer();   // the first time

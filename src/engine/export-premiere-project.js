@@ -106,9 +106,12 @@ const properties = (entries) => el(v('Node', 1), el(v('Properties', 1), Object.e
  *   result   the sync, for every clip
  *   blank    the blank project's XML, as writePremiereProject fills it in
  *   target   where the project will be saved
+ *   project  { name, parts: [{ name, takes }], footage: [{ result, tl }] }: several recordings as one project, each part
+ *            cut in a timeline of its own and one more with the parts in order. result and tl aren't used then, and mc
+ *            is { rate, width, height, autoCut, takes }, the same shape for all of them (wholeproject.js)
  * Returns the project's XML.
  */
-function exportPremiereProject(mc, result, tl, { blank, target }) {
+function exportPremiereProject(mc, result, tl, { blank, target, project = null }) {
   const objects = [];
   // numbers already used in the blank
   let nextObject = Math.max(...[...blank.matchAll(/ObjectID="(\d+)"/g)].map((m) => Number(m[1]))) + 1;
@@ -377,34 +380,69 @@ function exportPremiereProject(mc, result, tl, { blank, target }) {
     return t.done(take.lengthF, { multicam: true });
   }
 
-  function cuts(take, synced, angles) {
-    const t = timeline(`${take.name} - ${mc.autoCut ? 'Auto cut' : 'Whole take'}`);
-    const film = t.track('video', angles ? 'Multicam' : 'Picture');
+  /** The cuts of these takes, one take after another. laid: [{ take, synced, angles }] */
+  function cuts(name, laid) {
+    const t = timeline(name);
+    const film = t.track('video', laid.some((l) => l.angles) ? 'Multicam' : 'Picture');
     const sound = t.track('audio', 'Sound from Everything in sync');
-    take.shots.forEach((s, n) => {
-      const a = s.startF - take.startF, b = s.endF - take.startF, piece = { a: T(s.startF), b: T(s.endF) };
+    let at = 0, n = 0;
+    for (const { take, synced, angles } of laid) {
+      const shift = take.startF - at;
+      for (const s of take.shots) {
+        const a = s.startF - shift, b = s.endF - shift, piece = { a: T(s.startF), b: T(s.endF) };
+        n++;
+        t.link([
+          angles ? t.picture(film, a, b, clip('VideoClip', angles.video, ticksPerFrame, { ...piece, angle: s.camera }), angles.master, `Cut ${n}`, angles.size, true)
+            : filmPiece(t, film, s.clip, s.startF, s.endF, true, shift),
+          t.heard(sound, a, b, clip('AudioClip', synced.audio, SOUND, { ...piece, sound: [0, 1], layout: STEREO }), synced.master, `Sound - Cut ${n}`, STEREO, { linked: true }),
+        ]);
+      }
+      at += take.endF - take.startF;
+    }
+    return { ...t.done(at), lengthF: at };
+  }
+
+  /** Whole timelines one after another, each as a single clip to open. */
+  function inOrder(name, timelines) {
+    const t = timeline(name), film = t.track('video', 'Parts'), sound = t.track('audio', 'Sound');
+    let at = 0;
+    for (const x of timelines) {
+      const end = at + x.lengthF, piece = { a: 0n, b: T(x.lengthF) };
       t.link([
-        angles ? t.picture(film, a, b, clip('VideoClip', angles.video, ticksPerFrame, { ...piece, angle: s.camera }), angles.master, `Cut ${n + 1}`, angles.size, true)
-          : filmPiece(t, film, s.clip, s.startF, s.endF, true, take.startF),
-        t.heard(sound, a, b, clip('AudioClip', synced.audio, SOUND, { ...piece, sound: [0, 1], layout: STEREO }), synced.master, `Sound - Cut ${n + 1}`, STEREO, { linked: true }),
+        t.picture(film, at, end, clip('VideoClip', x.video, ticksPerFrame, piece), x.master, x.name, x.size, true),
+        t.heard(sound, at, end, clip('AudioClip', x.audio, SOUND, { ...piece, sound: [0, 1], layout: STEREO }), x.master, x.name, STEREO, { linked: true }),
       ]);
-    });
-    return t.done(take.endF - take.startF);
+      at = end;
+    }
+    return t.done(at);
   }
 
   // ---- the project ----
-  const devices = (wantVideo) => tl.tracks.filter((t) => !!t.hasVideo === wantVideo).map((t) => {
-    const clips = result.clips.filter((c) => c.deviceId === t.deviceId).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-    return clips.length ? bin(t.name, clips.map((c) => file(c).item)) : null;
-  }).filter(Boolean);
+  /** A bin for each camera or recorder. The same one filming several recordings of a project has one bin. */
+  const devices = (wantVideo) => {
+    const byName = new Map(), seen = new Set();
+    for (const { result: r, tl: { tracks } } of project ? project.footage : [{ result, tl }]) for (const t of tracks.filter((x) => !!x.hasVideo === wantVideo)) {
+      const key = project ? t.name : t.deviceId;
+      if (!byName.has(key)) byName.set(key, { name: t.name, clips: [] });
+      for (const c of r.clips) if (c.deviceId === t.deviceId && !seen.has(c.path)) { seen.add(c.path); byName.get(key).clips.push(c); }
+    }
+    return [...byName.values()].filter((d) => d.clips.length).map((d) => bin(d.name, d.clips.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })).map((c) => file(c).item)));
+  };
   const top = [];
   const footage = devices(true), audio = devices(false);
   if (footage.length) top.push(bin('Footage', footage));
   if (audio.length) top.push(bin('Audio', audio));
-  top.push(bin('Sequences', mc.takes.map((take) => {
-    const synced = everythingInSync(take), angles = take.cameras.length > 1 ? multicam(take) : null;
-    return bin(take.folder, [cuts(take, synced, angles), ...(angles ? [angles] : []), synced].map((x) => x.item));
-  })));
+  const layOut = (take) => ({ take, synced: everythingInSync(take), angles: take.cameras.length > 1 ? multicam(take) : null });
+  const itemsOf = (laid) => laid.flatMap(({ synced, angles }) => [...(angles ? [angles.item] : []), synced.item]);
+  if (project) {
+    const parts = project.parts.map((p) => { const laid = p.takes.map(layOut); return { laid, cut: cuts(p.name, laid) }; });
+    top.push(bin('Sequences', [inOrder(project.name, parts.map((p) => p.cut)).item, ...parts.map((p) => bin(p.cut.name, [p.cut.item, ...itemsOf(p.laid)]))]));
+  } else {
+    top.push(bin('Sequences', mc.takes.map((take) => {
+      const laid = [layOut(take)];
+      return bin(take.folder, [cuts(`${take.name} - ${mc.autoCut ? 'Auto cut' : 'Whole take'}`, laid).item, ...itemsOf(laid)]);
+    })));
+  }
 
   const items = write(el(v('ProjectItemContainer', 1), list('Items', 'Item', top)), 2);
   const fill = (xml, find, put) => { if (xml.split(find).length !== 2) throw new Error('The blank Premiere project is not as expected.'); return xml.split(find).join(put); };

@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('anysync', {
   studioHome: call('studio-home'),
   studioProjects: call('studio-projects'),
   studioProject: call('studio-project'),
+  exportStudioProject: call('studio-project-export'),
   carrySettings: call('carry-settings'),
   pickXml: call('pick-xml'),
   pickOutDir: call('pick-outdir'),
