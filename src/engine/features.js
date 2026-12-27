@@ -1,7 +1,7 @@
 'use strict';
-// Parts that are in the code but not ready for people. Off unless a developer asks for them.
+// Parts that can be switched off by a developer, for finding a fault.
 
-/** Multicam timelines and auto cut: ANYSYNC_MULTICAM=1 turns them on. In Premiere the cuts had black gaps. */
-const multicamOn = () => process.env.ANYSYNC_MULTICAM === '1';
+/** Multicam timelines and auto cut. On since 0.22.0, once the cuts were seen to work in Premiere; ANYSYNC_MULTICAM=0 turns them off. */
+const multicamOn = () => process.env.ANYSYNC_MULTICAM !== '0';
 
 module.exports = { multicamOn };

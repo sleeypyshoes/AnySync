@@ -8,8 +8,8 @@
 //                                                    with --time, also how long it took and the memory used
 // Leaves with 0 for ready and check, 1 for stopped, 2 for a command it doesn't understand.
 //
-// --auto-cut and --no-multicam are understood too, but change nothing while multicam is
-// switched off (engine/features.js).
+// --auto-cut also cuts the multicam timelines, changing camera in the pauses or as the live mix did.
+// --no-multicam leaves them out.
 //
 // Runs on plain Node, so a Raspberry Pi needs no Electron. The installed app takes the same
 // options (src/main/main.js).

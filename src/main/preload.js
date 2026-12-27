@@ -7,7 +7,7 @@ const practice = process.argv.find((a) => a.startsWith(PRACTICE));   // from mai
 const call = (channel) => (...args) => ipcRenderer.invoke(channel, ...args);
 
 contextBridge.exposeInMainWorld('anysync', {
-  multicamOn: process.env.ANYSYNC_MULTICAM === '1',   // as engine/features.js, which can't be loaded here
+  multicamOn: process.env.ANYSYNC_MULTICAM !== '0',   // as engine/features.js, which can't be loaded here
   practice: practice != null,
   practiceLook: practice ? practice.slice(PRACTICE.length) : '',
   openPractice: call('open-practice'),

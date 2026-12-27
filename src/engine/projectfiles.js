@@ -54,15 +54,24 @@ function sharedPremiere(dir = studioDir()) {
 const blankYear = (installed) => BLANK_YEARS.filter((y) => y <= installed).pop() || BLANK_YEARS[0];
 const xmlEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-/** Writes a blank Premiere Pro project at target (gzip XML, as Premiere saves them), for the Premiere on this computer, or else the one the person said they use. */
-function writePremiereProject(target, year = blankYear(installedPremiere() || sharedPremiere())) {
-  if (fs.existsSync(target)) return { path: target, kept: true };
+/** The blank to use here: for the Premiere asked for, or the one on this computer, or else the one the person said they use. */
+const yearFor = (asked) => blankYear(asked || installedPremiere() || sharedPremiere());
+
+/** The XML of a blank Premiere Pro project that will be saved at target. */
+function blankProject(target, year) {
   const full = path.resolve(target);
   const win = /^[A-Za-z]:[\\/]/.test(full) || full.startsWith('\\\\');
-  const xml = fs.readFileSync(blankFor(year), 'utf8')
-    .replace('{{PROJECT_PATH}}', xmlEsc(win ? `\\\\?\\${full.replace(/\//g, '\\')}` : full))
-    .replace('{{PARENT_PATH}}', xmlEsc(path.dirname(path.dirname(full))));
-  writeWhole(target, zlib.gzipSync(Buffer.from(xml, 'utf8')));
+  return fs.readFileSync(blankFor(year), 'utf8').replace(/\r\n/g, '\n')   // git on Windows may change the line ends
+    .replace('{{PROJECT_PATH}}', () => xmlEsc(win ? `\\\\?\\${full.replace(/\//g, '\\')}` : full))
+    .replace('{{PARENT_PATH}}', () => xmlEsc(path.dirname(path.dirname(full))));
+}
+/** Premiere saves its projects as gzipped XML. */
+const packProject = (xml) => zlib.gzipSync(Buffer.from(xml, 'utf8'));
+
+/** Writes a blank Premiere Pro project at target. */
+function writePremiereProject(target, year = yearFor()) {
+  if (fs.existsSync(target)) return { path: target, kept: true };
+  writeWhole(target, packProject(blankProject(target, year)));
   return { path: target, kept: false, year };
 }
 
@@ -146,7 +155,7 @@ function makeProjectFolders(outDir, name, opts = {}) {
   }
   fs.mkdirSync(out.xmlDir, { recursive: true });
   if (opts.premiere && !out.premiere) {
-    const r = writePremiereProject(path.join(premiereDir || path.join(home, 'Premiere'), `${name}.prproj`), opts.premiereYear ? blankYear(opts.premiereYear) : undefined);
+    const r = writePremiereProject(path.join(premiereDir || path.join(home, 'Premiere'), `${name}.prproj`), yearFor(opts.premiereYear));
     (r.kept ? out.kept : out.made).push(r.path);
     out.premiere = r.path;
     out.premiereYear = r.year || null;
@@ -185,4 +194,4 @@ function makeProjectFolders(outDir, name, opts = {}) {
   return out;
 }
 
-module.exports = { makeProjectFolders, writePremiereProject, installedPremiere, sharedPremiere, isYear, blankYear, findPrproj };
+module.exports = { makeProjectFolders, blankProject, packProject, yearFor, writePremiereProject, installedPremiere, sharedPremiere, isYear, blankYear, findPrproj };

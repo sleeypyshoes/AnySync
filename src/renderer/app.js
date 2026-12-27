@@ -351,8 +351,8 @@ function renderLavList() {
     ? `<div class="muted small-text">Keep these recorders:</div>` + recs.map((r) => `<label class="check tight"><input type="checkbox" data-lav="${esc(r.id)}" ${state.lavPick[r.id] === false ? '' : 'checked'}> 🎙 ${esc(r.name)}</label>`).join('')
     : '<div class="warn small-text">There are no separate sound recorders in this shoot, so a lav-only timeline would have no sound.</div>';
 }
-// Export choices are remembered, so most days it's open and press Export.
-const EXPORT_DEFAULTS = { editors: { premiere: true, resolve: false, finalcut: false }, multicam: true, autoCut: false, projectFolders: true, template: null, sound: 'all', report: true, subtitles: false, subsEngine: null, review: false, reviewSeq: 'tight', reviewSize: '720' };
+// Export choices are remembered, so most days it's open and press Export. ("autoCut" was kept as off by versions that hid it, so it is "cut" now.)
+const EXPORT_DEFAULTS = { editors: { premiere: true, resolve: false, finalcut: false }, multicam: true, cut: true, projectFolders: true, template: null, sound: 'all', report: true, subtitles: false, subsEngine: null, review: false, reviewSeq: 'tight', reviewSize: '720' };
 function loadExportPrefs() {
   let p = null;
   try { p = JSON.parse(localStorage.getItem('anysync.exportPrefs') || 'null'); } catch (_) { p = null; }
@@ -372,7 +372,7 @@ function readExportForm() {
   for (const b of $$('.ed-chip')) exportPrefs.editors[b.dataset.ed] = b.classList.contains('on');
   exportPrefs.sound = soundChoice();
   exportPrefs.multicam = $('#exMulticam').checked;
-  exportPrefs.autoCut = $('#exAutoCut').checked;
+  exportPrefs.cut = $('#exAutoCut').checked;
   state.mainCam = $('#exMainCam').value || null;
   exportPrefs.projectFolders = $('#exProjects').checked;
   exportPrefs.report = $('#fmtReport').checked;
@@ -387,7 +387,7 @@ function showExportForm() {
   for (const b of $$('.ed-chip')) { const on = !!exportPrefs.editors[b.dataset.ed]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
   $('#fmtSound').value = exportPrefs.sound;
   $('#exMulticam').checked = !!exportPrefs.multicam;
-  $('#exAutoCut').checked = !!exportPrefs.autoCut;
+  $('#exAutoCut').checked = !!exportPrefs.cut;
   $('#exMainCam').innerHTML = exportCameras().map((d) => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
   if (exportCameras().some((d) => d.id === state.mainCam)) $('#exMainCam').value = state.mainCam;
   $('#exProjects').checked = !!exportPrefs.projectFolders;
@@ -464,7 +464,7 @@ async function runExport() {
     ? { premiere: !!ed.premiere, resolve: !!ed.resolve, finalcut: !!ed.finalcut, template: exportPrefs.template || null }
     : { premiere: false, resolve: false, finalcut: false, template: null };
   const multicam = api.multicamOn && exportPrefs.multicam && exportCameras().length > 1
-    ? { premiere: !!ed.premiere, resolve: !!ed.resolve, finalcut: !!ed.finalcut, autoCut: !!exportPrefs.autoCut, main: state.mainCam || null } : null;
+    ? { premiere: !!ed.premiere, resolve: !!ed.resolve, finalcut: !!ed.finalcut, autoCut: !!exportPrefs.cut, main: state.mainCam || null } : null;
   const formats = { multicam, premiere: !!(ed.premiere || ed.resolve), finalcut: !!ed.finalcut, report: !!exportPrefs.report, sound, lavDevices, projects };
   if (!formats.premiere && !formats.finalcut && !formats.report && !exportPrefs.subtitles && !exportPrefs.review) { toast('Pick at least one editor to export for.'); return; }
   let dir = await exportDir();
@@ -484,14 +484,14 @@ async function runExport() {
   box.innerHTML = `<div>Saved ${res.files.length} file${res.files.length === 1 ? '' : 's'} · <a data-open="${esc(dir)}">Open the folder</a></div>` +
     res.files.map((f) => `<div><a data-file="${esc(f)}">${esc(shown(f))}</a></div>`).join('') +
     (res.projects && (res.projects.made.length || res.projects.kept.length) ? `<div class="muted">${[
-      res.projects.premiere ? `Premiere project: <a data-file="${esc(res.projects.premiere)}">${esc(shown(res.projects.premiere))}</a>${res.projects.kept.includes(res.projects.premiere) ? ' (already there, left as it was)' : res.projects.premiereYear ? `, for Premiere ${res.projects.premiereYear}` : ''}. Open it and import the .xml.` : '',
+      res.projects.premiere ? `Premiere project: <a data-file="${esc(res.projects.premiere)}">${esc(shown(res.projects.premiere))}</a>${res.projects.kept.includes(res.projects.premiere) ? ' (already there, left as it was)' : res.projects.premiereYear ? `, for Premiere ${res.projects.premiereYear}` : ''}. ${res.projects.finished.length ? 'Open it: the synced takes and the cuts are already in it.' : 'Open it and import the .xml.'}` : '',
       res.projects.earlierPremiere ? `An earlier project is still in <a data-file="${esc(res.projects.earlierPremiere)}">${esc(shown(res.projects.earlierPremiere))}</a>, untouched.` : '',
       res.projects.resolve ? 'Resolve folder made, with how to open it.' : '',
       res.projects.finalcut ? 'Final Cut folder made: open the .fcpxml on your Mac and the library is made there.' : '',
     ].filter(Boolean).join(' ')}</div>` : '') +
     (multicam && !res.multicamSkipped ? `<div class="muted">${[
       res.multicamTakes ? `Multicam: ${res.multicamTakes.takes} take${res.multicamTakes.takes === 1 ? '' : 's'}${res.multicamTakes.short ? `, and ${res.multicamTakes.short} short recordings together in Short clips` : ''}.` : '',
-      multicam.premiere ? 'In Premiere, import the file ending multicam.xml.' : '',
+      multicam.premiere && !res.projects.finished.length ? 'In Premiere, import the file ending multicam.xml.' : '',
       multicam.finalcut ? 'In Final Cut, open the one ending multicam.fcpxml.' : '',
       multicam.resolve ? 'In Resolve, import multicam for Resolve.fcpxml, or cuts for Resolve.xml if the multicam clips do not come in well.' : '',
     ].filter(Boolean).join(' ')}</div>` : '') +
