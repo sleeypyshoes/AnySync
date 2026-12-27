@@ -1,7 +1,7 @@
-AnySync 0.19.1
+AnySync 0.20.0
 
-**On a Raspberry Pi, AnySync now opens inside GORILLAGEAR Studio**, as Sync, on the Pi's own screen. The Pi download holds its page now, as well as the part that syncs by itself after filming. It still has no window of its own there.
+**AnySync's settings are in GORILLAGEAR Studio's Settings.** From Studio 0.18.0, what you set once is there under Sync and edit: small copies, the template folder and subtitles. What you choose for each export stays in Export. In its own window, AnySync is as it was.
 
-On an Android phone, AnySync uses the phone's own video encoder for small copies.
+**A shoot says which project and part it was filmed for**, when it was filmed for a part of a project in Studio.
 
-Nothing changes on Windows or a Mac. If you have Studio 0.9.0 or newer there, AnySync comes with it, and Studio updates it.
+Tested with made-up shoots, not on a Raspberry Pi.
