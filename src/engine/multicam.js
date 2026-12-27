@@ -4,11 +4,11 @@
 // longest take are not takes of their own: they go one after another in "Short clips". This
 // is the plain description every editor's writer works from; nothing here knows about XML.
 const { secondsOfDay } = require('./sync');
-const { chooseShots, findPauses } = require('./autocut');
+const { chooseShots, followLive, findPauses } = require('./autocut');
 const { loadLevels } = require('./levels');
 const { mapLimit } = require('./scan');
 const { takeNames } = require('./takenames');
-const { findTurns } = require('./turns');
+const { readTakeLogs } = require('./takelogs');
 const { lesserVersions } = require('./soundversions');
 
 const SPARE_SECONDS = 10;   // recorder sound kept either side of a take, so a cut can be stretched
@@ -21,7 +21,7 @@ const SHORT_GAP_SECONDS = 1;                   // left between two short clips o
 
 /**
  * Takes made of the clips confirmed by audio, on a timeline of whole frames per take.
- *   options.autoCut   switch between cameras by itself; without it each take is one long
+ *   options.autoCut   use the cuts of Multicam's live mix, and switch by itself where there was none; without it each take is one long
  *                     multicam clip on the main camera
  *   options.main      device id of the main camera (default: the first camera)
  *   options.levels    Map of path -> levels, from levelsFor()
@@ -62,7 +62,7 @@ function buildMulticam(synced, options = {}) {
   const groups = own.map((t, i) => ({ ...names[i], parts: [t.st], spare: SPARE_SECONDS }));
   if (gathered.length) groups.push({ name: SHORT_CLIPS, folder: SHORT_CLIPS, fullName: `${tl.projectName} - ${SHORT_CLIPS}`, gathered: gathered.length, parts: gathered, spare: 0 });
 
-  const turns = options.autoCut ? findTurns(confirmed.filter((c) => c.kind === 'video')) : new Map();
+  const { turns, live } = options.autoCut ? readTakeLogs(confirmed) : { turns: new Map(), live: [] };
 
   /** One stretch laid out in frames from baseF on, with up to spare seconds of recorder sound either side. */
   function layOut(st, baseF, spare) {
@@ -90,7 +90,8 @@ function buildMulticam(synced, options = {}) {
     };
     const turning = (deviceId) => (turns.get(deviceId) || [])
       .map((t) => ({ startF: Math.max(startF, F(t - TURN_SECONDS)), endF: Math.min(endF, F(t + TURN_SECONDS)) })).filter((z) => z.endF > z.startF);
-    return { startF, endF, lastF, touching, turning, devices: tl.tracks.map(place) };
+    const mixed = live.map((l) => ({ deviceId: l.deviceId, startF: Math.max(startF, F(l.start)), endF: Math.min(endF, F(l.end)) })).filter((l) => l.endF > l.startF);
+    return { startF, endF, lastF, touching, turning, mixed, devices: tl.tracks.map(place) };
   }
 
   const takes = groups.map(({ parts, spare, ...names }) => {
@@ -122,7 +123,8 @@ function buildMulticam(synced, options = {}) {
     const pauses = !options.autoCut || cameras.length < 2 ? [] : findPauses(
       playing.filter((p) => levels.has(p.clip.path)).map((p) => ({ levels: levels.get(p.clip.path), at: p.startF / fps, from: p.inF / fps, to: (p.inF + p.endF - p.startF) / fps })), endF / fps);
     const first = laid[0].touching.find((c) => c.kind === 'video' && c.start === parts[0].start);
-    const shots = chooseShots({
+    const mixed = laid.flatMap((l) => l.mixed).map((l) => ({ ...l, camera: cameras.findIndex((d) => d.deviceId === l.deviceId) })).filter((l) => l.camera >= 0);
+    const shots = followLive(mixed, {
       cameras: cameras.map((d) => d.clips), avoid: cameras.map((d) => laid.flatMap((l) => l.turning(d.deviceId))),
       startF, endF, main: mainIndex, pauses, fps, seed: `${first.clockStart}|${first.name}`,
     }).map((s) => ({ ...s, clip: cameras[s.camera].clips.find((p) => p.startF <= s.startF && s.startF < p.endF) }));

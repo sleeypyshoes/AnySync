@@ -26,7 +26,7 @@ function readProject(xml) {
     return { name: text(sub, 'Name'), start: seconds(item, 'ClipTrackItem', 'TrackItem', 'Start'), end: seconds(item, 'ClipTrackItem', 'TrackItem', 'End'), on: text(item, 'ClipTrackItem', 'IsMuted') !== 'true',
       in: seconds(c, 'InPoint'), out: seconds(c, 'OutPoint'), angle: text(c, 'IsMulticam') === 'true' ? Number(text(c, 'SelectedTrackIndex')) : null,
       channels: kid(clip, 'SecondaryContents') ? refs(kid(clip, 'SecondaryContents')).map((s) => Number(text(s, 'ChannelIndex'))) : null,
-      inside: seq ? text(seq, 'Name') : null, file: media ? text(media, 'FilePath') : null };
+      fit: text(clip, 'ScaleToFramePolicy') === '1', inside: seq ? text(seq, 'Name') : null, file: media ? text(media, 'FilePath') : null };
   };
   const timelines = new Map(top.children.filter((o) => o.name === 'Sequence').map((s) => {
     const groups = kid(s, 'TrackGroups').children.map((g) => to(kid(g, 'Second')));

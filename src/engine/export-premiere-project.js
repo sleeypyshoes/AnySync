@@ -184,10 +184,10 @@ function exportPremiereProject(mc, result, tl, { blank, target }) {
   };
 
   /** A clip of a file or a timeline: the whole of it in the project panel, or a piece on a track. */
-  const clip = (kind, source, step, { node, markers, a, b, angle, sound, layout }) => add(kind, [
+  const clip = (kind, source, step, { node, markers, a, b, angle, sound, layout, fit }) => add(kind, [
     el(v('Clip', 19), node, markers ? el(v('MarkerOwner', 1), markers('Markers')) : null, source('Source'), el('FrameRate', step), ...inOut(a, b), el('ClipID', randomUUID()),
       ...(angle == null ? [] : [el('IsMulticam', 'true'), el('SelectedTrackIndex', angle)])),
-    ...(kind === 'VideoClip' ? [el('PosterFrame', 0)] : [contents(source, sound), el('AudioChannelLayout', layoutText(layout))])]);
+    ...(kind === 'VideoClip' ? [el('PosterFrame', 0), fit ? el('ScaleToFramePolicy', 1) : null] : [contents(source, sound), el('AudioChannelLayout', layoutText(layout))])]);
 
   /** A project panel item: a master clip with the picture and sounds of something. */
   function master(name, { node, logging, chain, clips, sounds }) {
@@ -330,7 +330,8 @@ function exportPremiereProject(mc, result, tl, { blank, target }) {
   const within = (p, a, b) => ({ a: T(p.inF + a - p.startF), b: T(p.inF + b - p.startF) });
   const filmPiece = (t, track, p, a, b, linked, shiftF = 0) => {
     const f = file(p.clip), end = lastFrame(p, a, b, f.filmTicks);
-    return t.picture(track, a - shiftF, end - shiftF, clip('VideoClip', f.picture, ticksPerFrame, { markers: f.markers, ...within(p, a, end) }), f.master, f.name, f.size, linked);
+    const fit = f.size[0] !== mc.width || f.size[1] !== mc.height;   // "Scale to Frame Size", as a camera's picture stays its own size without
+    return t.picture(track, a - shiftF, end - shiftF, clip('VideoClip', f.picture, ticksPerFrame, { markers: f.markers, fit, ...within(p, a, end) }), f.master, f.name, f.size, linked);
   };
 
   /** A track for each sound a device can have at once: one, unless it records separate channels. */

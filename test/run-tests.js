@@ -410,6 +410,10 @@ function playBack(nodes, mc) {
     const whole = projectOf(mc, clips, [track('A', true), track('B', true), track('M', false)]), shown = playProject(whole, mc);
     check('Premiere project: nothing goes black when a camera stops and starts again', shown.ok && whole.twice + whole.loose === 0, shown.text);
     const angles = whole.timelines.get('Take 1 - Multicam').video.map((t) => `${t.name}: ${t.clips.map((c) => c.name).join('+')}`).join('|');
+    const small = clips.map((c) => (c.deviceId === 'B' ? { ...c, width: 1280, height: 720 } : { ...c, width: 1920, height: 1080 }));
+    const fitted = exportPremiereProject(E.buildMulticam({ result: { ...result, clips: small }, timelines: { ...synced.timelines, width: 1920, height: 1080, projectName: 'DAY', tracks: [track('A', true), track('B', true), track('M', false)] } }, { autoCut: true }), { ...result, clips: small }, { ...synced.timelines, tracks: [track('A', true), track('B', true), track('M', false)] }, { blank: blankProject(target, 2027), target });
+    const pieces = readProject(fitted).timelines, onB = [...pieces.values()].flatMap((x) => x.video.flatMap((v) => v.clips)).filter((c) => c.file);
+    check('Premiere project: a camera of another size is scaled to the frame, the others are left', onB.some((c) => c.fit) && onB.every((c) => c.fit === /\/B\//.test(c.file)));
     check('Premiere project: one multicam per take, with every recording of each camera', angles === 'A: A-1.MP4|B: B-1.MP4+B-2.MP4+B-3.MP4', angles);
     // five cameras are more than Premiere takes as angles: they lie in layers, all ready to be switched on
     const letters = ['A', 'B', 'C', 'D', 'E'];
@@ -481,7 +485,7 @@ function playBack(nodes, mc) {
     check('slider: 400 made-up shoots, none black and none left on a turning camera', bad === 0 && black === 0, `${bad} turning, ${black} black`);
 
     // the turns come from Multicam's take logs in the shoot folder, on a clock of their own
-    const { findTurns } = require('../src/engine/turns');
+    const { readTakeLogs } = require('../src/engine/takelogs');
     const dir = path.join(outDir, 'slider-shoot');
     const put = (rel, data) => { const f = path.join(dir, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof data === 'string' ? data : JSON.stringify(data)); return f; };
     const day = 1798000000, ahead = 7203.4;     // Multicam's clock is two hours and a bit out
@@ -489,13 +493,13 @@ function playBack(nodes, mc) {
     const film = (folder, id, k, start, duration) => ({ ...like, deviceId: id, path: path.join(dir, 'Footage', folder, `C000${k}.MP4`), name: `C000${k}.MP4`, start: day + start, duration, frames: Math.round(duration * like.fps), status: 'confirmed', proxyPath: null });
     const clips = [film('Wide', 'w', 1, 0, 300), film('Slide', 's', 1, 0.6, 300), film('Wide', 'w', 2, 900, 200), film('Slide', 's', 2, 900.4, 200.5)];
     const log = (from, to, turns, more = {}) => ({ format: 'take', version: 1, started: { ts: (day + from + ahead) * 1000 }, ended: { ts: (day + to + ahead) * 1000 }, cameras: [],
-      events: [{ kind: 'switch', ts: (day + from + 5 + ahead) * 1000, camera_id: 'cam-2' }, ...turns.map((t) => ({ kind: 'turn', at: 'x', ts: (day + t + ahead) * 1000, camera_id: 'cam-2', camera_name: 'Slider camera', source: 'kit' }))], ...more });
+      events: [{ kind: 'switch', ts: (day + from + 5 + ahead) * 1000, camera_id: 'cam-2', source: 'start' }, ...turns.map((t) => ({ kind: 'turn', at: 'x', ts: (day + t + ahead) * 1000, camera_id: 'cam-2', camera_name: 'Slider camera', source: 'kit' }))], ...more });
     const setUp = (logs, devices = [{ id: 'cam-1', name: 'Wide', folder: 'Footage/Wide' }, { id: 'cam-2', name: 'Any name', folder: 'Footage/Slide' }]) => {
       fs.rmSync(dir, { recursive: true, force: true });
       put('shoot.json', { format: 'shoot', version: 1, devices });
       logs.forEach((l, i) => put(`Misc/Session/takes/${i}.json`, l));
     };
-    const turnsOf = (list = clips) => [...findTurns(list)].map(([id, t]) => `${id}: ${t.map((x) => (x - day).toFixed(0)).join(' ')}`).join('|');
+    const turnsOf = (list = clips) => [...readTakeLogs(list).turns].map(([id, t]) => `${id}: ${t.map((x) => (x - day).toFixed(0)).join(' ')}`).join('|');
     const two = [log(0.2, 300.5, [40, 80, 120]), log(900.1, 1100.8, [950])];
     setUp(two);
     check('slider: turns are found on the timeline though the clocks differ', turnsOf() === 's: 40 80 120 950', turnsOf());
@@ -513,6 +517,31 @@ function playBack(nodes, mc) {
     const on = [40, 80, 120, 950].map((t) => { const k = mc.takes[t > 900 ? 1 : 0], f = Math.round((t - (t > 900 ? 900 : 0)) * mc.rate.fps) + k.startF; return [-1.5, 0, 1.5].map((x) => { const s = k.shots.find((q) => q.startF <= f + x * mc.rate.fps && f + x * mc.rate.fps < q.endF); return k.cameras[s.camera].name; }).join(' '); });
     check('slider: the automatic cut is on the other camera at every turn', mc.takes.length === 2 && on.every((x) => x === 'Wide Wide Wide'), on.join('|'));
     check('slider: a take left whole is not cut for it', cutOf(false).takes.every((t) => t.shots.length <= 2));
+
+    // ---- the cuts of the live mix are the cuts of the edit
+    const cut = (t, id, source = 'page') => ({ kind: 'switch', at: 'x', ts: (day + t + ahead) * 1000, camera_id: id, camera_name: id, source });
+    const mixOf = (events, more = {}) => ({ ...log(0.2, 300.5, []), events, ...more });
+    const shown = () => { const k = cutOf(true).takes[0]; return { k, text: k.shots.map((s) => `${k.cameras[s.camera].name[0]}${((s.startF - k.startF) / fpsOf).toFixed(1)}`).join(' ') }; };
+    const fpsOf = synced.timelines.rate.fps;
+    const wholeTake = (k) => k.shots[0].startF === k.startF && k.shots[k.shots.length - 1].endF === k.endF && k.shots.every((s, i) => (!i || s.startF === k.shots[i - 1].endF) && s.clip.startF <= s.startF && s.endF <= s.clip.endF);
+    const near = (text, want) => { const a = text.split(' '), b = want.split(' '); return a.length === b.length && a.every((x, i) => x[0] === b[i][0] && Math.abs(Number(x.slice(1)) - Number(b[i].slice(1))) <= 0.7); };
+    setUp([mixOf([cut(0.2, 'cam-1', 'start'), cut(20, 'cam-2'), cut(21, 'cam-1'), cut(100, 'cam-2', 'kit')])]);
+    const mix = shown();
+    check('live mix: the edit has its cuts, however short, and no others', near(mix.text, 'W0 S20 W21 S100') && wholeTake(mix.k), mix.text);
+    setUp([mixOf([cut(0.2, 'cam-1', 'start')])]);   // the main camera is the slider's here
+    const unused = shown();
+    setUp([]);
+    check('live mix: switching that was on but not used leaves the cut to AnySync', unused.text === shown().text, unused.text);
+    setUp([mixOf([cut(50, 'cam-1', 'on'), cut(80, 'cam-2'), cut(120, 'cam-9'), cut(200, 'cam-1')])]);
+    const partly = shown();
+    check('live mix: switched on late, and a camera that isn\'t there, are filled in', wholeTake(partly.k) && [['W', 50, 80], ['S', 80, 120], ['W', 200, 300]].every(([c, a, b]) => [a + 2, (a + b) / 2, b - 2].every((t) => { const f = partly.k.startF + t * fpsOf; return partly.k.cameras[partly.k.shots.find((s) => s.startF <= f && f < s.endF).camera].name[0] === c; })), partly.text);
+    // the PiPrompter's sound says exactly how the clocks lie, where the cameras are only near it
+    setUp([mixOf([cut(0.2, 'cam-1', 'start'), cut(20, 'cam-2')], { started: { ts: (day + 0.9 + ahead) * 1000 } })]);
+    put('Misc/Session/session_x.json', { script: { text: 'SECRET SCRIPT' }, masters: [{ file: 'run.wav', started: day - 5 + ahead + 2, seconds: 400 }] });
+    put('shoot.json', { format: 'shoot', version: 1, devices: [{ id: 'cam-1', name: 'Wide', folder: 'Footage/Wide' }, { id: 'cam-2', name: 'Slide', folder: 'Footage/Slide' }], clocks: { 'studio-pc': 2000 } });
+    const sound = { ...result.clips.find((c) => c.kind !== 'video'), deviceId: 'm', path: path.join(dir, 'Audio', 'Talk - Sound clean.wav'), start: day - 5, duration: 400, status: 'confirmed' };
+    const exact = readTakeLogs([...clips, sound]).live.map((l) => (l.start - day).toFixed(3)).join(' '), roughly = readTakeLogs(clips).live.map((l) => (l.start - day).toFixed(3)).join(' ');
+    check('live mix: exact to the thousandth by the PiPrompter\'s sound', exact === '0.200 20.000' && roughly !== exact, `${exact}, without it ${roughly}`);
     fs.rmSync(dir, { recursive: true, force: true });
   }
   // ---- take names from the PiPrompter

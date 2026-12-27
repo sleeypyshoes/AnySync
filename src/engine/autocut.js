@@ -14,6 +14,7 @@ const RULES = {
   shortPause: 0.35,                            // enough once a shot has run twice as long as wanted
   skip: 0.15,                                  // how often a chance to change is passed over
   leaveEarly: 4,                               // how long before a slider turns a pause is good enough to leave it
+  joinLive: 1.5,                               // a stretch this short beside a live cut joins its shot
   scrap: 0.6,                                  // shots shorter than this are joined to a neighbour
 };
 
@@ -181,4 +182,40 @@ function chooseShots({ cameras, avoid = [], startF, endF, main = 0, pauses = [],
   return shots;
 }
 
-module.exports = { chooseShots, findPauses, RULES };
+/**
+ * The cuts of a live mix, as they were made, and chooseShots() for the rest: where nothing was
+ * noted, or the live camera has no picture of its own.
+ *   live   [{ camera, startF, endF }], in order
+ */
+function followLive(live, options) {
+  if (!live.length) return chooseShots(options);
+  const { cameras, startF, endF, fps } = options;
+  const shots = [];
+  const put = (s) => {
+    const last = shots[shots.length - 1];
+    if (last && last.camera === s.camera && last.endF === s.startF && cameras[s.camera].some((p) => p.startF <= last.startF && s.endF <= p.endF)) last.endF = s.endF;
+    else shots.push(s);
+  };
+  const known = [];
+  let pos = startF;
+  for (const l of live) for (const p of cameras[l.camera]) {
+    const a = Math.max(pos, l.startF, p.startF), b = Math.min(endF, l.endF, p.endF);
+    if (b > a) { known.push({ camera: l.camera, startF: a, endF: b, clip: p }); pos = b; }
+  }
+  // the clocks can leave a moment at either end of a take, or between two cuts: it goes to the shot beside it
+  const moment = RULES.joinLive * fps;
+  known.forEach((k, i) => {
+    const before = i ? known[i - 1].endF : startF, after = i + 1 < known.length ? known[i + 1].startF : endF;
+    if (k.startF - before <= moment && k.clip.startF <= before) k.startF = before;
+    if (after - k.endF <= moment && k.clip.endF >= after) k.endF = after;
+  });
+  pos = startF;
+  for (const k of [...known, null]) {
+    const until = k ? k.startF : endF;
+    if (until > pos) chooseShots({ ...options, startF: pos, endF: until }).forEach(put);
+    if (k) { put({ camera: k.camera, startF: k.startF, endF: k.endF }); pos = k.endF; }
+  }
+  return shots;
+}
+
+module.exports = { chooseShots, followLive, findPauses, RULES };
