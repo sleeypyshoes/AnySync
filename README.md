@@ -106,6 +106,8 @@ order. Deleting a shoot never touches footage, proxies or exports. Every window
 closes with Escape or a click outside it. On the Timeline tab, select clips and press **Delete** to leave
 them out of exports, deliveries and review videos; **Ctrl+Z** puts them back.
 
+Inside GORILLAGEAR Studio, Shoots also has **Studio projects**: the same projects, parts and recordings as Studio's Projects page. *Open its sync* opens one recording as a shoot, and *Open the whole project* lays every part out in order on the Timeline tab, with a gap for a part that isn't filmed yet. That view is for looking and playing: a sync is changed in its own recording. Your own footage needs nothing in Studio first, and AnySync asks Studio each time, so nothing there is changed (`src/renderer/studio-projects.js`).
+
 ## Proxies
 
 Tick "Make proxies automatically" (on by default) and AnySync makes H.264 or H.265 proxies in the background while you arrange tracks and sync. They keep each clip's name, frame rate, timecode and audio channels. Final Cut links them from the export; in Resolve use Link Proxy Media; in Premiere use Proxy > Attach Proxies.

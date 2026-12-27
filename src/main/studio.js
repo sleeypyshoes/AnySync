@@ -47,10 +47,27 @@ async function home(show) {
   } catch (_) { return false; }
 }
 
+/** Studio's projects, or one of them laid out as a timeline. Null when Studio isn't running here, or is too old to say. */
+async function ask(what) {
+  const { port } = readJson(path.join(studioDir(), 'running', 'hub.json')) || {};
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  let r;
+  try { r = await fetch(`http://127.0.0.1:${port}/api/sync/projects${what}`, { redirect: 'error', signal: AbortSignal.timeout(20000) }); } catch (_) { return null; }
+  const said = await r.json().catch(() => null);
+  if (r.ok) return said;
+  if (what && said && typeof said.error === 'string') throw new Error(said.error);
+  return null;
+}
+async function projects() {
+  const said = await ask('');
+  return said && Array.isArray(said.projects) ? said.projects : null;
+}
+const project = (id) => ask(`/${encodeURIComponent(id)}`);
+
 /** Whether this copy came with GORILLAGEAR Studio, which then updates all its parts together. */
 function holds() {
   const hub = readJson(path.join(studioDir(), 'apps', 'hub.json'));
   return !!(hub && Array.isArray(hub.holds) && hub.holds.includes('anysync'));
 }
 
-module.exports = { started, stopped, sharedTheme, home, holds };
+module.exports = { started, stopped, sharedTheme, home, projects, project, holds };

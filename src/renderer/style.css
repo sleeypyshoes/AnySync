@@ -381,7 +381,7 @@ body.resizing-rows, body.resizing-rows * { cursor: row-resize !important; }
 .pf.real { cursor: grab; }
 .pf.before { box-shadow: inset 0 2px 0 var(--chosen); } .pf.after { box-shadow: inset 0 -2px 0 var(--chosen); }
 .pf.dragging-folder { opacity: .5; }
-#projectsPanel.dragging-project .pf:not([data-folder="all"]) { outline: 1px dashed var(--chosen); outline-offset: -1px; }
+#projectsPanel.dragging-project .pf:not([data-folder="all"], [data-folder="studio"]) { outline: 1px dashed var(--chosen); outline-offset: -1px; }
 .opt-grid .review-opts select { width: auto; margin: 4px 6px 0 0; }
 
 /* ---------- the look: theme choice and the signature, shown where people pause */
@@ -420,3 +420,18 @@ html.only-settings { overflow: hidden auto; scrollbar-width: none; }   /* Window
 .ch-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .ch-row:hover { background: var(--panel2); } .ch-row svg { flex: none; color: var(--muted); } .ch-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 700px) { .ch-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .ch-places { display: flex; gap: 6px; } .ch-places .ch-row { width: auto; flex: none; } }
+
+/* a whole Studio project: its parts, the cameras in the edit, and what is there to swap in */
+.blk2.resting { opacity: .32; }
+.blk2.resting:hover, .blk2.resting.sel { opacity: .6; }
+.blk2.part { background: var(--panel2); color: var(--text); border: 1px solid var(--line); line-height: 22px; cursor: default; }
+.blk2.part.gap { background: repeating-linear-gradient(135deg, var(--gg-raised) 0 6px, var(--bg) 6px 12px); color: var(--muted); border-style: dashed; }
+.legend .lg-resting { background: var(--green); opacity: .32; }
+.vtile.live { outline: 2px solid var(--green); outline-offset: -2px; }
+.proj.sp .proj-row { cursor: default; }
+.proj.sp .proj-name { font-size: 15px; }
+.sp-parts { padding: 0 12px 10px; font-size: 13px; }
+.sp-part { padding: 6px 0; border-top: 1px solid var(--line-soft); }
+.sp-rec { display: flex; align-items: center; gap: 8px; padding: 4px 0 0 14px; min-width: 0; }
+.sp-rec .grow { flex: 1; } .sp-rec .btn { flex: none; }
+.sp-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

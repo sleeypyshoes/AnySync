@@ -20,6 +20,8 @@ contextBridge.exposeInMainWorld('anysync', {
   onFullScreen: (fn) => ipcRenderer.on('full-screen', (_e, on) => fn(on)),
   sharedTheme: call('shared-theme'),
   studioHome: call('studio-home'),
+  studioProjects: call('studio-projects'),
+  studioProject: call('studio-project'),
   carrySettings: call('carry-settings'),
   pickXml: call('pick-xml'),
   pickOutDir: call('pick-outdir'),

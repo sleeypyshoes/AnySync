@@ -1,5 +1,9 @@
-AnySync 0.21.0
+AnySync 0.23.0
 
-**Move a camera or a clip after the sync, by a set amount.** With no window, `--move "Wide=+3f"` moves the whole Wide track three frames later and makes the timelines again, and `--move "C0001.MP4=-0.5"` moves one clip half a second earlier. The move is kept with the shoot, the report says it was moved by hand, and moving it back the same amount undoes it. The next GORILLAGEAR Studio uses this, so that Claude can do it when you ask.
+**Your Studio projects are in Shoots.** Inside GORILLAGEAR Studio, Shoots now lists the same projects as Studio, with the same names, parts and recordings. Open one recording to check or change its sync, or open the whole project to see every part in order on one timeline before it goes to your editor. A part you haven't filmed yet shows as a gap.
+
+**Your own footage works as before.** Scan folder, dropping a folder and your saved shoots are all still there, with nothing needed in Studio first. On its own, AnySync looks the same as it did.
+
+The whole project's timeline is for looking and playing. To change a sync, open that recording. It needs GORILLAGEAR Studio 0.23.0 or newer.
 
 Tested with made-up shoots, not on a Raspberry Pi.

@@ -81,6 +81,19 @@ ipcMain.handle('start-folder', () => { const f = openNext; openNext = null; retu
 ipcMain.handle('full-screen', (_e, on) => { if (win) win.setFullScreen(on == null ? !win.isFullScreen() : !!on); });
 ipcMain.handle('is-full-screen', () => !!(win && win.isFullScreen()));
 ipcMain.handle('studio-home', (_e, show) => (inStudio ? studio.home(!!show) : false));
+ipcMain.handle('studio-projects', () => (inStudio ? studio.projects() : null));
+/** A whole project of Studio's, with the proxies that were made for its clips in any shoot. */
+ipcMain.handle('studio-project', async (_e, id) => {
+  const flat = inStudio ? await studio.project(id) : null;
+  if (!flat || !Array.isArray(flat.tracks)) throw new Error('Studio couldn\'t show that project. Is it still open?');
+  const paths = new Set(flat.tracks.flatMap((t) => t.clips.map((c) => c.path))), proxies = {};
+  for (const { id: shoot } of engine.projects.listProjects(projectsDir())) {
+    let known = {};
+    try { known = engine.projects.loadProject(projectsDir(), shoot).proxies || {}; } catch (_) { /* damaged: the others may have them */ }
+    for (const [orig, v] of Object.entries(known)) if (paths.has(orig) && v && v.proxy && fs.existsSync(v.proxy)) proxies[orig] = v;
+  }
+  return { flat, proxies };
+});
 ipcMain.handle('shared-theme', () => (inStudio ? studio.sharedTheme() : null));
 ipcMain.handle('carry-settings', (_e, known) => (inStudio ? carried.together(known) : null));
 
