@@ -72,6 +72,10 @@ async function phones() {
     const page = await ask(port, 'GET', '/?in=studio');
     check('its page can be shown in Studio\'s, and in no other', page.status === 200 && /start\.js/.test(page.text) && /frame-ancestors 'self' http:\/\/127\.0\.0\.1:\*/.test(page.headers['content-security-policy'] || ''));
 
+    const order = [...page.text.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
+    check('its settings can be a part of Studio\'s', order[0] === 'in-studio.js' && order.at(-1) === 'settings-page.js'
+      && (await ask(port, 'GET', '/in-studio.js')).text.includes('giveStudioSettings') && (await ask(port, 'GET', '/settings-page.js')).text.includes("entry: 'sync'"));
+    check('and what they show is in the page', ['pxSettings', 'pjOwn', 'fmtSubsEngine', 'subsAbout'].every((id) => page.text.includes(`id="${id}"`)));
     const own = { Origin: `http://127.0.0.1:${port}`, body: [path.join(dir, 'Shoots')] };
     const look = await ask(port, 'POST', '/api/call/page-look', own);
     check('its page can look for a folder', look.status === 200 && JSON.stringify(look.json).includes('Bike review'), String(look.status));

@@ -1354,6 +1354,12 @@ $('#btnSubsOpen').addEventListener('click', () => { if (state.subs && state.subs
 $('#btnSubsPause').addEventListener('click', async () => { await togglePause(state.subs, api.pauseSubtitles, 'Listening'); renderSubsBar(); });
 $('#btnDeliverOpen').addEventListener('click', () => { if (state.delivery && state.delivery.root) api.openPath(state.delivery.root); });
 $('#btnProxyClose').addEventListener('click', () => { readProxyPanel(); $('#proxyPanel').classList.add('hidden'); });
+// Studio has the one Settings, and these are in it (settings-page.js). A change made there is taken up here
+$('#pxInStudio').addEventListener('click', () => { $('#proxyPanel').classList.add('hidden'); window.toStudioSettings('sync', 'Proxies'); });
+window.addEventListener('storage', (e) => {
+  if (e.key === 'anysync.proxy') { proxySettings = loadProxySettings(); if (!$('#proxyPanel').classList.contains('hidden')) openProxyPanel(); }
+  if (e.key === 'anysync.exportPrefs') { exportPrefs = loadExportPrefs(); if (!$('#exportPanel').classList.contains('hidden')) showExportForm(); }
+});
 $('#btnProxyGo').addEventListener('click', () => { readProxyPanel(); $('#proxyPanel').classList.add('hidden'); startProxies(); });
 $('#pxPickFolder').addEventListener('click', async () => {
   const dir = await api.pickProxyFolder();
@@ -1702,7 +1708,7 @@ api.isFullScreen().then(showFullScreen).catch(() => {});
 render();
 const pageReady = new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }));   // show-me.js comes after this file
 api.onOpenFolder(openFolder);
-api.startFolder().then(async (dir) => {
+if (!window.ONLY_SETTINGS) api.startFolder().then(async (dir) => {
   if (dir) { await openFolder(dir); return; }
   const list = await api.listProjects();
   if (list && list.length && !clipCount()) openProjectsPanel();
