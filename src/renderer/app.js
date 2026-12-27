@@ -1723,7 +1723,7 @@ api.onOpenFolder(openFolder);
 if (!window.ONLY_SETTINGS) api.startFolder().then(async (dir) => {
   if (dir) { await openFolder(dir); return; }
   const list = await api.listProjects();
-  await pageReady;   // studio-projects.js is loaded after this file
+  await pageReady;   // studio-projects.js comes after this file too
   if (window.Studio) await window.Studio.refresh();
   if (clipCount() || state.whole || window.Studio && window.Studio.asked()) return;
   if (list && list.length || window.Studio && window.Studio.count()) openProjectsPanel();
