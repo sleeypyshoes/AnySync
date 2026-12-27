@@ -1,13 +1,9 @@
-AnySync 0.22.0
+AnySync 0.23.0
 
-**AnySync switches the cameras for you.** With two or more cameras, an export now has every take cut between them, and you only change what you want to.
+**Your Studio projects are in Shoots.** Inside GORILLAGEAR Studio, Shoots now lists the same projects as Studio, with the same names, parts and recordings. Open one recording to check or change its sync, or open the whole project to see every part in order on one timeline before it goes to your editor. A part you haven't filmed yet shows as a gap.
 
-- **Auto cut** changes camera in the pauses. If you mixed live in Multicam while filming, it uses your live cuts instead. Nothing that was said is taken out.
-- Each cut is a multicam clip, so any of them can be changed to another angle.
-- **Premiere 2027:** open the project AnySync makes, and it is all there, with nothing to import. There is one multicam for each take, and one timeline cut from it. A project you already have is never written over.
-- It keeps off a camera while its slider turns round, unless no other camera was filming.
-- It starts ticked. To leave it out, take the tick off Auto cut or Multicam timelines in Export.
+**Your own footage works as before.** Scan folder, dropping a folder and your saved shoots are all still there, with nothing needed in Studio first. On its own, AnySync looks the same as it did.
 
-**Other editors:** older Premieres, DaVinci Resolve and Final Cut get files to import. These haven't been tried in those editors yet, so please say how they come in. For Resolve there is also a version with plain cuts.
+The whole project's timeline is for looking and playing. To change a sync, open that recording. It needs GORILLAGEAR Studio 0.23.0 or newer.
 
-Tried in Premiere 2027 on Windows with made-up shoots: a camera that stops and starts, 4K, different frame rates, and stereo and 4-channel sound. Not tried yet with a real shoot.
+Tested with made-up shoots, not on a Raspberry Pi.

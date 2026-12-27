@@ -1,0 +1,80 @@
+'use strict';
+/* GORILLAGEAR Studio's projects in Shoots, by the same names as in Studio, and a whole one on the Timeline tab.
+   Studio keeps them: AnySync asks it each time, and changes nothing there. Without Studio none of this is seen.
+   Loaded after app.js and uses its helpers (state, api, $, esc, guard, toast, projView). */
+const Studio = (() => {
+  const FOLDER = 'studio';           // its place in the list of folders in Shoots
+  let list = null, seen = false;     // null: Studio isn't here
+  let asked = false;                 // a project was asked for, so nothing at the start opens over it
+
+  async function refresh() {
+    list = api.studioProjects && !api.practice ? await api.studioProjects().catch(() => null) : null;
+    if (projView.folder === FOLDER && !(list && list.length)) projView.folder = 'all';
+    if (!seen && list && list.some((p) => !p.archived && p.parts.some((q) => q.recordings.length))) { seen = true; projView.folder = FOLDER; }   // the first time, what was just filmed
+  }
+  const current = () => (list || []).filter((p) => !p.archived);
+
+  function recording(r) {
+    const why = !r.dir ? 'Not on this computer right now' : !r.pictures ? 'Sound only, so there is nothing to line up' : '';
+    return `<div class="sp-rec"><span class="sp-what">${esc(r.name || 'A recording')}</span><span class="proj-when">${esc(whenText(r.started))}</span><span class="grow"></span>`
+      + (why ? `<span class="muted">${why}</span>` : `<button class="btn small" data-rec="${esc(r.dir)}">Open its sync</button>`) + '</div>';
+  }
+  function project(p) {
+    const some = p.parts.some((q) => q.recordings.length), edited = p.parts.some((q) => q.recordings.some((r) => r.edited));
+    const whole = !p.pictures ? (some ? '<span class="muted">Sound only: Studio opens it in your sound editor</span>' : '')
+      : edited ? `<button class="btn small primary" data-whole="${esc(p.id)}">Open the whole project</button>` : some ? '<span class="muted">Nothing is synced yet: open a recording first</span>' : '';
+    return `<div class="proj sp" data-studio="${esc(p.id)}"><div class="proj-row"><span class="proj-name">${esc(p.name)}</span><span class="grow"></span>${whole}</div>
+      <div class="sp-parts">${p.parts.map((q) => `<div class="sp-part"><b>${q.number}. ${esc(q.name)}</b>${q.recordings.length ? q.recordings.map(recording).join('') : '<div class="sp-rec muted">Nothing recorded yet</div>'}</div>`).join('') || '<div class="sp-part muted">No parts yet. Add them in Studio, under Projects.</div>'}</div></div>`;
+  }
+  function draw(box, search) {
+    const found = current().filter((p) => !search || [p.name, ...p.parts.flatMap((q) => [q.name, ...q.recordings.map((r) => r.name)])].join(' ').toLowerCase().includes(search));
+    box.innerHTML = found.length ? found.map(project).join('') : '<div class="empty small">No projects match that search.</div>';
+  }
+
+  /** Studio's layout, as the Timeline tab shows a sync. */
+  function asShown(id, flat) {
+    const devices = [], clips = [];
+    flat.tracks.forEach((t, i) => {
+      const dev = { id: `studio${i}`, name: t.name, type: t.kind === 'video' ? 'camera' : 'audio' };
+      devices.push(dev);
+      t.clips.forEach((c, n) => clips.push({ key: `${i}/${n}`, path: c.path, name: c.path.split(/[\\/]/).pop(), start: c.start, duration: c.length, inSec: c.in, resting: !c.on,
+        kind: t.kind, deviceId: dev.id, device: t.name, status: 'confirmed', method: '' }));
+    });
+    return { id, name: flat.name, parts: flat.parts, rate: { fps: flat.fps || 25 }, removed: [], report: { devices, clips, counts: {}, warnings: [] } };
+  }
+  async function openWhole(id) {
+    if (!$('#progress').classList.contains('hidden')) { toast('AnySync is busy. Open that project again when this has finished.'); return; }
+    busy('Opening the project', '', null);
+    const got = await guard(() => api.studioProject(id));
+    idle();
+    if (!got) return;
+    if (clipCount()) await guard(() => api.newProject());   // the shoot that was open stays saved
+    resetProject();
+    $$('.overlay').forEach((o) => o.classList.add('hidden'));
+    state.whole = asShown(id, got.flat);
+    state.name = got.flat.name; state.nameAuto = true; $('#projectName').value = state.name;
+    for (const [orig, v] of Object.entries(got.proxies)) state.proxyStatus.set(orig, { path: orig, proxy: v.proxy, status: v.status });
+    showTab('timeline');
+    render();
+    const gaps = got.flat.parts.filter((p) => p.gap);
+    if (gaps.length) toast(`Not in it yet: ${gaps.map((p) => p.name).join(', ')}.`, true);
+  }
+
+  /** One recording as a shoot of its own: on the timeline if it has been synced, or else ready to be. */
+  async function openRecording(dir) {
+    if (dir === state.root) $('#projectsPanel').classList.add('hidden');
+    else await openFolder(dir);
+    if (dir === state.root) showTab(state.synced ? 'timeline' : 'tracks');
+  }
+
+  $('#projectList').addEventListener('click', (e) => {
+    const { whole, rec } = e.target.dataset;
+    if (whole) openWhole(whole);
+    else if (rec) openRecording(rec);
+  });
+  // Studio, or an AI in it, asks for a project to be shown
+  document.addEventListener('studio-shows', (e) => { const m = /^project:(.+)$/.exec(e.detail || ''); if (m) { asked = true; openWhole(m[1]); } });
+
+  return { FOLDER, refresh, draw, asked: () => asked, count: () => current().length };
+})();
+window.Studio = Studio;

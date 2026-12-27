@@ -13,6 +13,7 @@ const state = {
   anchors: null,
   skipped: [],        // files the scan could not use: { path, track, reason }
   synced: null,       // { report, sequences, rate }
+  whole: null,        // a whole Studio project, shown in place of a sync (studio-projects.js)
   stale: false,
   selected: new Set(),
   filter: 'all',
@@ -953,6 +954,7 @@ function showTab(name) {
 }
 
 function render() {
+  if (clipCount()) state.whole = null;   // a shoot was opened over it
   $('#btnSync').disabled = !clipCount();
   $('#btnSync').textContent = state.synced && !state.stale ? 'Sync again' : 'Sync';
   $('#btnExport').disabled = !state.synced || state.stale;
@@ -996,14 +998,14 @@ function showFilmedFor(f) {
 }
 function resetProject() {
   if (window.TL) window.TL.stop();
-  Object.assign(state, { name: '', nameAuto: false, root: null, devices: [], skipped: [], anchors: null, synced: null, stale: false, exportDir: null, lastOutDir: null, deliverDest: null });
+  Object.assign(state, { name: '', nameAuto: false, root: null, devices: [], skipped: [], anchors: null, synced: null, whole: null, stale: false, exportDir: null, lastOutDir: null, deliverDest: null });
   state.selected.clear();
   state.proxyStatus = new Map();
   $('#projectName').value = '';
   showFilmedFor(null);
 }
 async function newProject() {
-  const inFolder = projView.folder !== 'all' && projView.folder !== 'none' && !$('#projectsPanel').classList.contains('hidden') ? projView.folder : null;
+  const inFolder = !['all', 'none', 'studio'].includes(projView.folder) && !$('#projectsPanel').classList.contains('hidden') ? projView.folder : null;
   await guard(() => api.newProject(inFolder));
   resetProject();
   $('#projectsPanel').classList.add('hidden');
@@ -1044,9 +1046,9 @@ async function openProjectsPanel() {
 }
 async function refreshProjects() {
   const [list, folders, currentId] = await Promise.all([
-    guard(() => api.listProjects()), guard(() => api.listFolders()), api.currentProject().catch(() => null)]);
+    guard(() => api.listProjects()), guard(() => api.listFolders()), api.currentProject().catch(() => null), window.Studio && window.Studio.refresh()]);
   projView.list = list || []; projView.folders = folders || []; projView.currentId = currentId;
-  if (projView.folder !== 'all' && projView.folder !== 'none' && !projView.folders.some((f) => f.id === projView.folder)) projView.folder = 'all';
+  if (!['all', 'none', 'studio'].includes(projView.folder) && !projView.folders.some((f) => f.id === projView.folder)) projView.folder = 'all';
   renderProjects();
 }
 function renderProjects() {
@@ -1057,12 +1059,15 @@ function renderProjects() {
     return `<div class="pf${projView.folder === id ? ' on' : ''}${editable ? ' real' : ''}" data-folder="${esc(id)}"${editable ? ' draggable="true" title="Drag to reorder. Drop shoots here to move them in."' : ''}><span class="pf-name">${icon} ${esc(name)}</span><span class="pf-count">${n}</span>` +
       (editable ? `<button class="pf-btn" data-fact="rename" title="Rename">✎</button><button class="pf-btn" data-fact="delete" title="Delete folder (keeps its shoots)">×</button>` : '') + '</div>';
   };
-  $('#projFolders').innerHTML = row('all', '🗂', 'All shoots', list.length, false) +
+  const ofStudio = window.Studio ? window.Studio.count() : 0;
+  $('#projFolders').innerHTML = (ofStudio ? row('studio', '🎬', 'Studio projects', ofStudio, false) : '') + row('all', '🗂', ofStudio ? 'Shoots in AnySync' : 'All shoots', list.length, false) +
     folders.map((f) => row(f.id, '📁', f.name, count(f.id), true)).join('') +
     (folders.length ? row('none', '·', 'Not in a folder', count('none'), false) : '');
   const input = $('.pf-input');
   if (input) { input.focus(); input.select(); }
   const q = projView.search.trim().toLowerCase();
+  $('#projSort').classList.toggle('hidden', projView.folder === 'studio');
+  if (projView.folder === 'studio') { window.Studio.draw($('#projectList'), q); return; }
   let shown = list.filter((p) => projView.folder === 'all' || (projView.folder === 'none' ? !p.folder : p.folder === projView.folder));
   if (q) shown = shown.filter((p) => `${p.name} ${p.root || ''}`.toLowerCase().includes(q));
   const by = { recent: (a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)), created: (a, b) => String(b.createdAt).localeCompare(String(a.createdAt)),
@@ -1452,7 +1457,7 @@ $('#projFolders').addEventListener('dragover', (e) => {
   const types = [...e.dataTransfer.types];
   if (!rowEl) return;
   if (types.includes(PROJ_TYPE)) {
-    if (rowEl.dataset.folder === 'all') return;
+    if (['all', 'studio'].includes(rowEl.dataset.folder)) return;
     e.preventDefault(); e.stopPropagation();
     clearDropMarks(); rowEl.classList.add('drop');
   } else if (types.includes(FOLDER_TYPE)) {
@@ -1467,7 +1472,7 @@ $('#projFolders').addEventListener('drop', async (e) => {
   const rowEl = e.target.closest('.pf');
   if (!rowEl) return;
   const pid = e.dataTransfer.getData(PROJ_TYPE), fid = e.dataTransfer.getData(FOLDER_TYPE);
-  if (pid && rowEl.dataset.folder !== 'all') {
+  if (pid && !['all', 'studio'].includes(rowEl.dataset.folder)) {
     e.preventDefault(); e.stopPropagation(); e.anysyncHandled = true;
     clearDropMarks();
     moveProjectTo(pid, rowEl.dataset.folder === 'none' ? null : rowEl.dataset.folder);
@@ -1489,7 +1494,7 @@ $('#projectList').addEventListener('change', (e) => {
 });
 $('#projectList').addEventListener('click', (e) => {
   const row = e.target.closest('.proj');
-  if (!row || e.target.closest('select')) return;
+  if (!row || row.dataset.studio || e.target.closest('select')) return;
   const act = e.target.dataset.act;
   if (act === 'open') { openProject(row.dataset.id); return; }
   if (act === 'delete') { deleteProjectAsk(row.dataset.id); return; }
@@ -1499,7 +1504,7 @@ $('#projectList').addEventListener('click', (e) => {
 });
 $('#projectList').addEventListener('dblclick', (e) => {
   const row = e.target.closest('.proj');
-  if (!row || e.target.closest('.proj-details, button, select')) return;
+  if (!row || row.dataset.studio || e.target.closest('.proj-details, button, select')) return;
   openProject(row.dataset.id);
 });
 
@@ -1718,6 +1723,9 @@ api.onOpenFolder(openFolder);
 if (!window.ONLY_SETTINGS) api.startFolder().then(async (dir) => {
   if (dir) { await openFolder(dir); return; }
   const list = await api.listProjects();
-  if (list && list.length && !clipCount()) openProjectsPanel();
-  else if (list && !list.length) { await pageReady; ShowMe.offer(); }   // the first time
+  if (window.Studio) await window.Studio.refresh();
+  await pageReady;
+  if (clipCount() || state.whole || window.Studio && window.Studio.asked()) return;
+  if (list && list.length || window.Studio && window.Studio.count()) openProjectsPanel();
+  else if (list) ShowMe.offer();   // the first time
 }).catch(() => {});

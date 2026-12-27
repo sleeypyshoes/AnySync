@@ -47,18 +47,22 @@
     const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = Math.floor(sec % 60);
     return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
   }
-  const fps = () => (state.synced && state.synced.rate && state.synced.rate.fps) || 25;
+  const fps = () => (shown() && shown().rate && shown().rate.fps) || 25;
   const proxyOf = (clip) => { const p = state.proxyStatus.get(clip.path); return p && p.proxy ? p.proxy : null; };
   const playable = (clip) => proxyOf(clip) || clip.path;
-  const removedSet = () => new Set((state.synced && state.synced.removed) || []);
+  // What is shown: this shoot's sync, or the whole of a Studio project (studio-projects.js), which is only looked at
+  const shown = () => state.whole || state.synced;
+  const keyOf = (c) => c.key || c.path;                  // a file can be on a project's timeline many times
+  const into = (c, t) => t - c.start + (c.inSec || 0);   // where in its file a clip is at that moment
+  const removedSet = () => new Set((shown() && shown().removed) || []);
   const isRemoved = (c) => removedSet().has(c.path);
   // removed clips are skipped by the viewer, just as they are left out of the exports
   const clipAt = (devId, t) => { const out = removedSet(); return tl.clips.find((c) => c.deviceId === devId && t >= c.start && t < c.start + c.duration && !out.has(c.path)) || null; };
   const lanesW = () => Math.max(100, ($('#tlLanes') || { clientWidth: 800 }).clientWidth);
 
   function build() {
-    const rep = state.synced.report;
-    tl.built = state.synced;
+    const rep = shown().report;
+    tl.built = shown();
     tl.clips = rep.clips.filter((c) => c.start != null && (c.status === 'confirmed' || c.status === 'estimated'));
     tl.devs = rep.devices.filter((d) => tl.clips.some((c) => c.deviceId === d.id));
     tl.t0 = tl.clips.length ? Math.min(...tl.clips.map((c) => c.start)) : 0;
@@ -75,6 +79,7 @@
 
   // ---------- clean-up: taking clips out of the exports
   async function setRemoved(list, record = true) {
+    if (state.whole) return;
     const before = (state.synced.removed || []).slice();
     const res = await guard(() => api.setRemoved(list));
     if (!res) return;
@@ -87,6 +92,7 @@
   }
   /** Delete key: takes the selected clips out, or puts them back if they are all out already. */
   function toggleSelected() {
+    if (state.whole) { toast('This is the whole project, to look at. To take a clip out, open its recording in Shoots.', true); return; }
     if (!tl.sel.size) { toast('Click a clip first, then press Delete to take it out of the exports.', true); return; }
     const out = removedSet();
     const all = [...tl.sel].every((p) => out.has(p));
@@ -99,6 +105,8 @@
 
   function drawEditBar() {
     if (!$('#tlRemove')) return;
+    for (const id of ['#tlRemove', '#tlUndo', '#tlRedo']) $(id).classList.toggle('hidden', !!state.whole);
+    if (state.whole) { $('#tlRestore').classList.add('hidden'); $('#tlEditNote').textContent = 'The whole project, as it goes to your editor. To change a sync, open that recording in Shoots.'; return; }
     const n = (state.synced.removed || []).length;
     const out = removedSet();
     const selN = tl.sel.size;
@@ -114,9 +122,9 @@
   // ---------- page
   tl.render = function render() {
     const view = $('#view-timeline');
-    if (!state.synced) { stop(); tl.built = null; view.innerHTML = `<div class="empty">Nothing to show yet. Add your footage on the Tracks tab and press Sync.</div>`; return; }
-    if (tl.built !== state.synced || !$('#tlRoot', view)) {
-      if (tl.built !== state.synced) build();
+    if (!shown()) { stop(); tl.built = null; view.innerHTML = `<div class="empty">Nothing to show yet. Add your footage on the Tracks tab and press Sync.</div>`; return; }
+    if (tl.built !== shown() || !$('#tlRoot', view)) {
+      if (tl.built !== shown()) build();
       paintPage(view);
     }
     drawLanes();
@@ -149,15 +157,15 @@
           <span id="tlEditNote" class="muted tl-editnote"></span>
           <a id="tlRestore" class="link hidden">Put everything back</a>
           <span class="grow"></span>
-          <div class="legend" title="Ctrl + scroll or pinch to zoom · scroll or drag to move · click to jump · Space to play"><span><i style="background:var(--green)"></i>Confirmed</span><span><i style="background:var(--orange)"></i>Estimated</span><span><i class="lg-unsure"></i>Check</span><span><i class="lg-removed"></i>Taken out</span></div>
+          <div class="legend" title="Ctrl + scroll or pinch to zoom · scroll or drag to move · click to jump · Space to play">${state.whole ? '<span><i style="background:var(--green)"></i>In the edit</span><span><i class="lg-resting"></i>There to swap in</span><span><i class="lg-removed"></i>Nothing yet</span>' : '<span><i style="background:var(--green)"></i>Confirmed</span><span><i style="background:var(--orange)"></i>Estimated</span><span><i class="lg-unsure"></i>Check</span><span><i class="lg-removed"></i>Taken out</span>'}</div>
           <button id="tlOut" class="btn small" title="Zoom out (−)">−</button>
           <input id="tlZoom" type="range" min="0" max="1000" step="1" title="Zoom (Ctrl + scroll)">
           <button id="tlIn" class="btn small" title="Zoom in (+)">+</button>
-          <button id="tlFit" class="btn small" title="Show the whole day (F)">Fit</button>
+          <button id="tlFit" class="btn small" title="Show ${state.whole ? 'the whole project' : 'the whole day'} (F)">Fit</button>
         </div>
         <div class="tl2">
-          <div class="ruler-label">Time of day</div>
-          <div id="tlLabels" class="tl2-labels">${tl.devs.map((d) => `<div class="lab" title="${esc(d.name)}">${d.type === 'audio' ? '🎙' : '🎥'} ${esc(d.name)}</div>`).join('')}</div>
+          <div class="ruler-label">${state.whole ? 'Time in the video' : 'Time of day'}</div>
+          <div id="tlLabels" class="tl2-labels">${state.whole ? '<div class="lab">Parts</div>' : ''}${tl.devs.map((d) => `<div class="lab" title="${esc(d.name)}">${d.type === 'audio' ? '🎙' : '🎥'} ${esc(d.name)}</div>`).join('')}</div>
           <div id="tlLanes" class="tl2-lanes" tabindex="0">
             <div id="tlRuler" class="ruler"></div>
             <div id="tlTrackScroll" class="track-scroll"><div id="tlTracks"></div></div>
@@ -257,21 +265,31 @@
     // clips: only those on screen, positioned in pixels
     let html = '';
     const out = removedSet();
+    const parts = state.whole ? state.whole.parts : null, first = parts ? 1 : 0;
+    if (parts) {
+      html += '<div class="lane2" style="top:0">';
+      for (const p of parts) {
+        if (p.start > b || p.start + p.length < a) continue;
+        const said = `${p.number}. ${p.name}${p.gap ? `: ${p.gap.toLowerCase()}` : ''}`;
+        html += `<div class="blk2 part${p.gap ? ' gap' : ''}" title="${esc(said)}" style="left:${xOf(p.start).toFixed(1)}px;width:${Math.max(2, p.length * tl.pps - 1).toFixed(1)}px"><span>${esc(said)}</span></div>`;
+      }
+      html += '</div>';
+    }
     tl.devs.forEach((d, row) => {
-      html += `<div class="lane2" style="top:${row * LANE_H}px">`;
+      html += `<div class="lane2" style="top:${(row + first) * LANE_H}px">`;
       for (const c of tl.clips) {
         if (c.deviceId !== d.id || c.start > b || c.start + c.duration < a) continue;
         const x = xOf(c.start), w = Math.max(2, c.duration * tl.pps);
-        const sel = tl.sel.has(c.path) ? ' sel' : '';
+        const sel = tl.sel.has(keyOf(c)) ? ' sel' : '';
         const px = proxyOf(c) ? ' has-proxy' : '';
         const gone = out.has(c.path) ? ' removed' : '';
         const unsure = c.uncertain ? ' unsure' : '';
-        html += `<div class="blk2 ${c.status}${unsure}${sel}${px}${gone}" data-path="${esc(c.path)}" style="left:${x.toFixed(1)}px;width:${w.toFixed(1)}px">${w > 46 ? `<span>${c.uncertain ? 'Check · ' : ''}${esc(c.name)}</span>` : c.uncertain && w > 10 ? '?' : ''}</div>`;
+        html += `<div class="blk2 ${c.status}${unsure}${sel}${px}${gone}${c.resting ? ' resting' : ''}" data-path="${esc(keyOf(c))}" style="left:${x.toFixed(1)}px;width:${w.toFixed(1)}px">${w > 46 ? `<span>${c.uncertain ? 'Check · ' : ''}${esc(c.name)}</span>` : c.uncertain && w > 10 ? '?' : ''}</div>`;
       }
       html += '</div>';
     });
     const tracksEl = $('#tlTracks');
-    tracksEl.style.height = `${tl.devs.length * LANE_H}px`;
+    tracksEl.style.height = `${(tl.devs.length + first) * LANE_H}px`;
     tracksEl.innerHTML = html;
     const z = $('#tlZoom');
     if (z && document.activeElement !== z) z.value = zoomToSlider(tl.pps);
@@ -285,13 +303,13 @@
     head.style.transform = `translateX(${x.toFixed(1)}px)`;
     head.style.display = x < -2 || x > lanesW() + 2 ? 'none' : 'block';
     $('#tlTc').textContent = clockText(tl.playhead, fps());
-    $('#tlPos').textContent = `${spanText(tl.playhead - tl.t0)} of ${spanText(tl.t1 - tl.t0)} · time of day`;
+    $('#tlPos').textContent = `${spanText(tl.playhead - tl.t0)} of ${spanText(tl.t1 - tl.t0)}${state.whole ? '' : ' · time of day'}`;
   }
 
   function drawOthers() {
     const box = $('#tlOthers');
     if (!box) return;
-    const others = state.synced.report.clips.filter((c) => c.status === 'slowmo' || c.status === 'unsynced');
+    const others = shown().report.clips.filter((c) => c.status === 'slowmo' || c.status === 'unsynced');
     box.classList.toggle('hidden', !others.length);
     if (!others.length) { box.innerHTML = ''; return; }
     const out = removedSet();
@@ -314,6 +332,11 @@
     const box = $('#tlInfo');
     if (!c) { box.innerHTML = ''; return; }
     const px = proxyOf(c);
+    if (state.whole) {
+      const part = state.whole.parts.find((p) => c.start >= p.start - 0.01 && c.start < p.start + p.length);
+      box.innerHTML = `<b>${esc(c.device)} · ${esc(c.name)}</b>${part ? ` · ${esc(`${part.number}. ${part.name}`)}` : ''} · ${c.resting ? 'there to swap in, not in the edit' : c.kind === 'video' ? 'the camera in the edit' : 'the sound in the edit'} · from ${spanText(c.inSec)} in its file, for ${dur(c.duration)}`;
+      return;
+    }
     const gone = isRemoved(c) ? `<span class="badge removed">Taken out</span> ` : '';
     box.innerHTML = `${gone}<b>${esc(c.device)} · ${esc(c.name)}</b> · ${syncBadge(c)} ${esc(c.method)}${c.matchedTo ? ` (matched to ${esc(c.matchedTo)})` : ''} · starts ${esc(c.timelineTime)}, runs ${dur(c.duration)}${c.shiftTc ? ` · moved ${esc(c.shiftTc)} from its own clock` : ''}${c.reason ? ` · ${esc(c.reason)}` : ''} · ${px ? 'previewing its proxy' : c.kind === 'video' ? 'no proxy yet, previewing the original' : 'sound file'}`;
   }
@@ -365,7 +388,7 @@
     if (tl.listen === 'all') return new Set(tl.devs.map((d) => d.id));
     if (tl.listen !== 'auto') return new Set([tl.listen]);
     const rec = tl.devs.filter((d) => d.type === 'audio');
-    const at = rec.filter((d) => clipAt(d.id, tl.playhead));
+    const at = rec.filter((d) => { const c = clipAt(d.id, tl.playhead); return c && !c.resting; });
     if (at.length) return new Set(at.map((d) => d.id));
     // no recorder rolling: the first camera that is
     const cam = tl.devs.find((d) => d.type === 'camera' && clipAt(d.id, tl.playhead));
@@ -381,9 +404,11 @@
     for (const [devId, tile] of tl.tiles) {
       const c = clipAt(devId, t);
       tile.el.classList.toggle('off', !c);
+      tile.el.classList.toggle('live', !!state.whole && !!c && !c.resting);
       $('.vtile-clip', tile.el).textContent = c ? `${c.name}${proxyOf(c) ? '' : ' · original'}` : '';
       if (!c) { if (tile.clip) { tile.video.pause(); tile.video.removeAttribute('src'); tile.video.load(); tile.clip = null; } continue; }
-      const want = t - c.start;
+      const want = into(c, t);
+      if (tile.clip !== c && tile.clip && playable(tile.clip) === playable(c)) tile.clip = c;   // a cut in the same file: it plays on
       if (tile.clip !== c) {
         tile.clip = c;
         tile.el.classList.remove('bad');
@@ -406,7 +431,8 @@
       let a = tl.audio.get(d.id);
       if (!c) { if (a) { a.el.pause(); } continue; }
       if (!a) { a = { el: new Audio(), clip: null }; a.el.preload = 'auto'; tl.audio.set(d.id, a); }
-      const want = t - c.start;
+      const want = into(c, t);
+      if (a.clip && a.clip !== c && a.clip.path === c.path) a.clip = c;   // a cut in the same file: it plays on
       if (a.clip !== c) { a.clip = c; a.el.src = fileUrl(c.path); a.el.currentTime = want; }
       else if (force || Math.abs(a.el.currentTime - want) > (tl.playing ? 0.12 : 0.02)) { try { a.el.currentTime = want; } catch (_) { /* not loaded */ } }
       a.el.volume = tl.volume;
@@ -476,7 +502,7 @@
     const clipUnder = (e) => {
       const el = document.elementFromPoint(e.clientX, e.clientY);
       const blk = el && el.closest('.blk2');
-      return blk ? tl.clips.find((q) => q.path === blk.dataset.path) || null : null;
+      return blk ? tl.clips.find((q) => keyOf(q) === blk.dataset.path) || null : null;
     };
     // click to jump, drag on the ruler to scrub, drag on the lanes to move the view
     let drag = null, lastClick = null;
@@ -524,16 +550,16 @@
       const c = clipUnder(e);
       const add = e.ctrlKey || e.metaKey || e.shiftKey;
       if (!c) { if (!add) tl.sel.clear(); }
-      else if (add) { if (tl.sel.has(c.path)) tl.sel.delete(c.path); else tl.sel.add(c.path); }
-      else { tl.sel.clear(); tl.sel.add(c.path); }
+      else if (add) { if (tl.sel.has(keyOf(c))) tl.sel.delete(keyOf(c)); else tl.sel.add(keyOf(c)); }
+      else { tl.sel.clear(); tl.sel.add(keyOf(c)); }
       tl.selected = c ? c.path : null;
       showInfo(c);
       seek(tOf(x));
       drawLanes();
       drawEditBar();
       // double click zooms in. Timed here: the browser drops its own dblclick when the clips are redrawn mid-click
-      const again = c && !add && lastClick && lastClick.path === c.path && e.timeStamp - lastClick.at < 500;
-      lastClick = c && !add && !again ? { path: c.path, at: e.timeStamp } : null;
+      const again = c && !add && lastClick && lastClick.path === keyOf(c) && e.timeStamp - lastClick.at < 500;
+      lastClick = c && !add && !again ? { path: keyOf(c), at: e.timeStamp } : null;
       if (again) zoomToClip(c);
     });
     lanes.addEventListener('pointercancel', () => { drag = null; lanes.classList.remove('grabbing'); });
@@ -571,5 +597,5 @@
   tl.play = () => play();
   // leaving the tab pauses playback
   document.addEventListener('click', (e) => { const t = e.target.closest('.tab'); if (t && t.dataset.tab !== 'timeline') stop(); });
-  if (state.synced) tl.render();
+  if (shown()) tl.render();
 })();
