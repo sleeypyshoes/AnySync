@@ -93,6 +93,10 @@ and use the names in `style.css` instead of typing a colour. Green means OK, ora
 check this, and purple means chosen or under way. The GorillaGear name and wordmark are not
 covered by the MIT licence: if you fork AnySync, replace them with your own.
 
+## Your settings on your other machine
+
+With [GORILLAGEAR Studio](https://github.com/sleeypyshoes/gorillagear-studio) on two linked machines, how you make proxies, export and deliver is the same on both, with nothing to press. The latest change counts. Folders, the project template, the graphics card, the subtitle engine and H.265 where it can't be played stay with each machine. `src/renderer/carried.js` has the list of what comes along.
+
 ## Shoots and clean-up
 
 AnySync saves each shoot inside the app as you work, so there is nothing to save.
