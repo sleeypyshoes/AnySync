@@ -92,7 +92,7 @@ function servePage() {
       const kept = host.inElectron && !practice.on ? await require('../page/kept').read() : {};
       const port = await pages.start({
         version: app.getVersion(), port: practice.on ? 0 : undefined, busy: () => (working() ? ['working'] : []), quit: () => app.quit(),
-        page: () => ({ kept, practice: practice.on, practiceLook: practice.look || '', multicamOn: multicamOn() }),
+        page: () => ({ kept, phone: host.phone, practice: practice.on, practiceLook: practice.look || '', multicamOn: multicamOn() }),
       });
       if (inStudio) studio.started(launch(), port);
       practice.ready(port);
@@ -129,6 +129,7 @@ function logProblem(kind, err) {
 }
 process.on('uncaughtException', (err) => logProblem('uncaught exception', err));
 process.on('unhandledRejection', (err) => logProblem('unhandled rejection', err));
+app.on('open-address', (address) => pages.send('open-address', address));   // only on a phone (page/stand-in.js)
 ipcMain.handle('open-log', () => shell.showItemInFolder(path.join(app.getPath('userData'), 'anysync.log')));
 
 ipcMain.handle('leave-practice', () => { if (practice.on) setTimeout(() => app.exit(0), 100); });
