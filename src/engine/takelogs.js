@@ -11,6 +11,9 @@
 // A switch says which camera is live from then on. One with the source "start" or "on" is not a cut:
 // it says which was live as the take, or live switching, began.
 //
+// An event of the kind "auto" says how Auto was set to choose from then on: { main: <camera id>, pace,
+// swing, often: { <camera id>: word } }. The edit's own cut chooses the same way.
+//
 // The times are on Multicam's clock and the timeline is on another, so the logs are laid over
 // the clips: Multicam's takes begin and end with a camera's recording. That is right to about a
 // second. The PiPrompter's session file says when its sound files started, which is exact. Only
@@ -19,6 +22,7 @@
 const fs = require('fs');
 const path = require('path');
 const { readShoot, deviceFor } = require('./shootfolder');
+const { RULES } = require('./autocut');
 
 const VERSION = 1;                       // the newest take log this can read
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -42,8 +46,9 @@ function readLog(file) {
       .map((e) => ({ at: e.ts / 1000, id: typeof e.camera_id === 'string' ? e.camera_id : '', name: plain(e.camera_name), cut: e.source !== 'start' && e.source !== 'on' }))
       .sort((a, b) => a.at - b.at);
     const switches = events('switch');
+    const rules = (Array.isArray(log.events) ? log.events : []).filter((e) => e && e.kind === 'auto' && number(e.ts) != null).sort((a, b) => a.ts - b.ts).pop() || null;
     // live switching that was on but never used is not a mix
-    return { start: start / 1000, end: end / 1000, turns: events('turn'), switches: switches.some((e) => e.cut) ? switches : [] };
+    return { start: start / 1000, end: end / 1000, turns: events('turn'), switches: switches.some((e) => e.cut) ? switches : [], rules };
   } catch (_) {
     return null;
   }
@@ -124,22 +129,34 @@ function exactShift(rough, root, sounds, clocks) {
  * What the take logs say, in seconds on the timeline. clips: the synced clips.
  *   turns   Map of deviceId -> the moments its camera turned
  *   live    [{ deviceId, start, end }], in order: the live mix. Where its camera can't be told there is none
+ *   rules   how Auto was set at the end of the last take: { main: deviceId | null, pace, swing, often: Map of deviceId -> word }, or null
  */
 function readTakeLogs(clips) {
   const turns = new Map(), live = [];
+  let rules = null, newest = -Infinity;
   const films = clips.filter((c) => c.kind === 'video');
   for (const { root, logs } of findLogs(films.map((c) => c.path))) {
-    if (!logs.some((l) => l.turns.length || l.switches.length)) continue;
+    if (!logs.some((l) => l.turns.length || l.switches.length || l.rules)) continue;
     const inside = (c) => !path.relative(root, c.path).startsWith('..');
     const here = films.filter(inside);
-    const rough = clockShift(logs, here);
-    if (rough == null) continue;
     const shoot = readShoot(root);
-    const shift = exactShift(rough, root, clips.filter((c) => c.kind !== 'video' && inside(c)), shoot.clocks);
     const devices = new Map();
     for (const c of here) if (!devices.has(c.deviceId)) { const d = deviceFor(root, c.path, shoot); devices.set(c.deviceId, { id: d.id, name: plain(d.name) }); }
     const one = (test) => { const hits = [...devices].filter(([, d]) => test(d)); return hits.length === 1 ? hits[0][0] : null; };
     const deviceOf = (e) => (e.id && one((d) => d.id === e.id)) || (e.name && one((d) => d.name === e.name)) || null;
+    for (const log of logs) {
+      if (!log.rules || log.start <= newest) continue;      // these need no clock
+      newest = log.start;
+      const { main, pace, swing, often } = log.rules, known = (table, word) => typeof word === 'string' && Object.hasOwn(table, word);
+      const byId = (id) => (typeof id === 'string' && id && one((d) => d.id === id)) || null;
+      rules = {
+        main: byId(main), pace: known(RULES.paces, pace) ? pace : 'normal', swing: number(swing) != null && swing >= 0 && swing <= 100 ? swing : RULES.swing,
+        often: new Map(Object.entries(often && typeof often === 'object' ? often : {}).map(([id, word]) => [byId(id), word]).filter(([id, word]) => id && known(RULES.often, word))),
+      };
+    }
+    const rough = clockShift(logs, here);
+    if (rough == null) continue;
+    const shift = exactShift(rough, root, clips.filter((c) => c.kind !== 'video' && inside(c)), shoot.clocks);
     for (const log of logs) {
       for (const t of log.turns) {
         const device = deviceOf(t);
@@ -153,7 +170,7 @@ function readTakeLogs(clips) {
       });
     }
   }
-  return { turns, live: live.sort((a, b) => a.start - b.start) };
+  return { turns, live: live.sort((a, b) => a.start - b.start), rules };
 }
 
 module.exports = { readTakeLogs };

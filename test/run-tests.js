@@ -436,6 +436,18 @@ function playBack(nodes, mc) {
     check('auto cut: every change is at a pause', shots.slice(1).every((s) => s.startF === 2500 || s.startF === 5000 || pauses.some((p) => s.startF / 25 >= p.start - 0.4 && s.startF / 25 <= p.end)));
     const stops = chooseShots({ cameras: [[{ startF: 0, endF: 500 }, { startF: 501, endF: 1000 }], [{ startF: 510, endF: 1000 }]], startF: 0, endF: 1000, fps: 25 });
     check('auto cut: a frame between two clips of a camera is stepped over', stops.length === 2 && stops[1].startF === 501 && stops[1].camera === 0, JSON.stringify(stops));
+    // the same choices as Auto in Multicam: how often each camera is used, how quickly it cuts, and swing
+    const hour = 90000, everywhere = [{ startF: 0, endF: hour }], ends = Array.from({ length: 719 }, (_, i) => ({ start: 4 + i * 5, end: 5 + i * 5 }));
+    const cutBy = (more) => chooseShots({ cameras: [everywhere, everywhere, everywhere], startF: 0, endF: hour, pauses: ends, fps: 25, seed: 'x', ...more });
+    const part = (list, cam) => list.filter((s) => s.camera === cam).reduce((a, s) => a + s.endF - s.startF, 0) / hour;
+    const uneven = cutBy({ often: [undefined, 'often', 'rarely'] }), seldom = cutBy({ often: [undefined, 'rarely', 'never'] });
+    check('auto cut: Often is used much more than Rarely, and Never not at all', part(uneven, 1) > 3 * part(uneven, 2) && part(uneven, 2) > 0 && part(seldom, 1) > 0 && part(seldom, 1) < 0.2 && part(seldom, 2) === 0, [part(uneven, 1), part(uneven, 2), part(seldom, 1)].map((x) => x.toFixed(2)).join(' '));
+    check('auto cut: Quick cuts more often than Calm', cutBy({ pace: 'quick' }).length > 1.4 * cutBy({ pace: 'calm' }).length);
+    const spreadOf = (list) => { const l = list.filter((s) => s.camera === 0).map((s) => s.endF - s.startF), m = l.reduce((a, b) => a + b, 0) / l.length; return Math.sqrt(l.reduce((a, b) => a + (b - m) ** 2, 0) / l.length) / m; };
+    const machine = cutBy({ swing: 0 }), human = cutBy({ swing: 100 });
+    check('auto cut: no swing takes strict turns, swing varies the shots', machine.every((s, i) => s.camera === [0, 1, 0, 2][i % 4]) && spreadOf(machine) < 0.1 && spreadOf(human) > 0.3, `${spreadOf(machine).toFixed(2)} ${spreadOf(human).toFixed(2)}`);
+    const usual = cutBy({}).map((s) => s.camera).join('');
+    check('auto cut: the same pattern of cameras is not used twice running', !/(\d{4})\1/.test(usual), usual.slice(0, 60));
     const hum = new Float32Array(3000).fill(-40);
     check('auto cut: a steady hum is not taken for pauses', findPauses([{ levels: hum, at: 0, from: 0, to: 30 }], 30).length === 0);
     const talk = new Float32Array(3000).fill(-60); talk.fill(-20, 100, 1000); talk.fill(-20, 1100, 2900);
@@ -532,6 +544,14 @@ function playBack(nodes, mc) {
     const unused = shown();
     setUp([]);
     check('live mix: switching that was on but not used leaves the cut to AnySync', unused.text === shown().text, unused.text);
+    // how Auto was set in Multicam goes for the edit's own cut too, from the last take that says so
+    const set = (t, more) => ({ kind: 'auto', at: 'x', ts: (day + t + ahead) * 1000, on: true, main: 'cam-1', pace: 'normal', swing: 50, often: {}, ...more });
+    setUp([mixOf([set(1, { pace: 'calm' }), set(2, { main: 'cam-2', pace: 'quick', swing: 0, often: { 'cam-1': 'never', 'cam-9': 'often', x: 'daily' } })])]);
+    const told = readTakeLogs(clips).rules, follows = shown();
+    check('live mix: the edit chooses as Auto was set', told.main === 's' && told.pace === 'quick' && told.swing === 0 && [...told.often].join() === 'w,never' && follows.k.cameras[follows.k.main].name[0] === 'S' && wholeTake(follows.k), follows.text);
+    setUp([mixOf([set(1, { main: ['cam-1'], pace: 'toString', swing: 1e9, often: 'x' })])]);
+    const odd = readTakeLogs(clips).rules;
+    check('live mix: settings that make no sense are left out', odd.main === null && odd.pace === 'normal' && odd.swing === 50 && odd.often.size === 0 && wholeTake(shown().k));
     setUp([mixOf([cut(50, 'cam-1', 'on'), cut(80, 'cam-2'), cut(120, 'cam-9'), cut(200, 'cam-1')])]);
     const partly = shown();
     check('live mix: switched on late, and a camera that isn\'t there, are filled in', wholeTake(partly.k) && [['W', 50, 80], ['S', 80, 120], ['W', 200, 300]].every(([c, a, b]) => [a + 2, (a + b) / 2, b - 2].every((t) => { const f = partly.k.startF + t * fpsOf; return partly.k.cameras[partly.k.shots.find((s) => s.startF <= f && f < s.endF).camera].name[0] === c; })), partly.text);

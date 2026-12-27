@@ -62,7 +62,7 @@ function buildMulticam(synced, options = {}) {
   const groups = own.map((t, i) => ({ ...names[i], parts: [t.st], spare: SPARE_SECONDS }));
   if (gathered.length) groups.push({ name: SHORT_CLIPS, folder: SHORT_CLIPS, fullName: `${tl.projectName} - ${SHORT_CLIPS}`, gathered: gathered.length, parts: gathered, spare: 0 });
 
-  const { turns, live } = options.autoCut ? readTakeLogs(confirmed) : { turns: new Map(), live: [] };
+  const { turns, live, rules } = options.autoCut ? readTakeLogs(confirmed) : { turns: new Map(), live: [], rules: null };
 
   /** One stretch laid out in frames from baseF on, with up to spare seconds of recorder sound either side. */
   function layOut(st, baseF, spare) {
@@ -118,7 +118,7 @@ function buildMulticam(synced, options = {}) {
       for (const s of p.sound) if (s.on) covered.fill(1, s.startF, s.endF);
     }
 
-    const mainIndex = Math.max(0, cameras.findIndex((d) => d.deviceId === options.main));
+    const mainIndex = Math.max(0, cameras.findIndex((d) => d.deviceId === (options.main || (rules && rules.main))));
     const playing = [...cameras, ...recorders].flatMap((d) => d.clips).flatMap((p) => p.sound.filter((s) => s.on).map((s) => ({ ...s, clip: p.clip, inF: p.inF + s.startF - p.startF })));
     const pauses = !options.autoCut || cameras.length < 2 ? [] : findPauses(
       playing.filter((p) => levels.has(p.clip.path)).map((p) => ({ levels: levels.get(p.clip.path), at: p.startF / fps, from: p.inF / fps, to: (p.inF + p.endF - p.startF) / fps })), endF / fps);
@@ -126,7 +126,8 @@ function buildMulticam(synced, options = {}) {
     const mixed = laid.flatMap((l) => l.mixed).map((l) => ({ ...l, camera: cameras.findIndex((d) => d.deviceId === l.deviceId) })).filter((l) => l.camera >= 0);
     const shots = followLive(mixed, {
       cameras: cameras.map((d) => d.clips), avoid: cameras.map((d) => laid.flatMap((l) => l.turning(d.deviceId))),
-      startF, endF, main: mainIndex, pauses, fps, seed: `${first.clockStart}|${first.name}`,
+      startF, endF, main: mainIndex, pauses, fps,
+      ...(rules ? { pace: rules.pace, swing: rules.swing, often: cameras.map((d) => rules.often.get(d.deviceId)) } : {}), seed: `${first.clockStart}|${first.name}`,
     }).map((s) => ({ ...s, clip: cameras[s.camera].clips.find((p) => p.startF <= s.startF && s.startF < p.endF) }));
 
     return {

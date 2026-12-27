@@ -64,6 +64,15 @@ const sidecar = (serial, ...to) => fs.writeFileSync(path.join(root, ...to), `<No
   check('shoot.json names the shoot and its devices, and keeps a listed folder whole', named.name === 'Intro' && !named.note
     && list(named) === 'audio:Lav 1:l1.wav | audio:Lav 2:l2.wav | audio:Prompter mic:prompter.wav | camera:Footage:LOOSE.MP4 | camera:Main camera:A1.MP4 | camera:Second camera:B1.MP4+B2.MP4', list(named));
 
+  check('a shoot with no part says none', named.filmedFor === null, named.filmedFor);
+  shoot({ ...good, for: { project: 'a1', part: 'b2', project_name: 'Potato history', part_name: ' The\nfamine ' } });
+  const filmed = (await E.scanFolder(root)).filmedFor;
+  check('the part of a project it was filmed for is read, by name', filmed && filmed.project === 'Potato history' && filmed.part === 'The famine', filmed);
+  shoot({ ...good, for: { project: 'a1', project_name: 'Potato history' } });
+  const noPart = (await E.scanFolder(root)).filmedFor;
+  check('a project with no part chosen is still said', noPart && noPart.project === 'Potato history' && noPart.part === null, noPart);
+  shoot({ ...good, for: 'Potato history' });
+  check('anything else there is left alone', (await E.scanFolder(root)).filmedFor === null);
   shoot({ ...good, version: 2 });
   const newer = await E.scanFolder(root);
   check('a newer shoot.json is not guessed at: folder names, and a word to update', list(newer) === folders && /newer version/.test(newer.note));

@@ -6,6 +6,7 @@
   if (window.anysync || !begin) return;
   for (const [key, value] of Object.entries(begin.kept)) if (localStorage.getItem(key) == null) localStorage.setItem(key, value);
   document.documentElement.classList.add('in-studio');
+  if (begin.phone) document.documentElement.classList.add('on-phone', `on-${begin.phone}`);
 
   const client = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2);
   async function ask(channel, args) {
@@ -25,6 +26,9 @@
   line.addEventListener('message', (e) => { const { channel, payload } = JSON.parse(e.data); (heard.get(channel) || []).forEach((fn) => fn(payload)); });
   line.addEventListener('choose', (e) => choose(JSON.parse(e.data)));
   const on = (channel) => (fn) => { heard.set(channel, [...(heard.get(channel) || []), fn]); };
+
+  // in the phone app: it hands an address that isn't Studio's own to whatever opens it
+  on('open-address')((address) => window.open(address, '_blank'));
 
   // ---------- choosing a folder or a file
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -106,7 +110,7 @@
     if (want == null ? !now : want) { if (!now) await document.documentElement.requestFullscreen(); } else if (now) await document.exitFullscreen();
   };
   window.anysync = {
-    multicamOn: begin.multicamOn, practice: begin.practice, practiceLook: begin.practiceLook, openPractice: practise, findDropped,
+    multicamOn: begin.multicamOn, practice: begin.practice, phone: begin.phone, practiceLook: begin.practiceLook, openPractice: practise, findDropped,
     mediaUrl: (p) => `/media?path=${encodeURIComponent(p)}`,
     fullScreen: full, isFullScreen: async () => !!document.fullscreenElement,
     onFullScreen: (fn) => document.addEventListener('fullscreenchange', () => fn(!!document.fullscreenElement)),

@@ -215,6 +215,7 @@ async function scanRoot(root) {
   noteSkipped(res.skipped);
   addDevices(res.devices);
   if (!state.name || state.nameAuto) { state.name = res.name || root.replace(/[\\/]+$/, '').split(/[\\/]/).pop(); state.nameAuto = true; $('#projectName').value = state.name; }
+  showFilmedFor(res.filmedFor);
   const kept = await openSavedSync(res);
   render();
   if (proxySettings.auto) startProxies();
@@ -272,6 +273,7 @@ async function addDropped(dropped, type) {
     added += res.devices.length; skipped += res.skipped.length;
     if (!state.root) state.root = dir;
     if (fresh && (!state.name || state.nameAuto)) { state.name = res.name || dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop(); state.nameAuto = true; $('#projectName').value = state.name; }
+    if (fresh) showFilmedFor(dirs.length === 1 && !files.length ? res.filmedFor : null);
     if (fresh && dirs.length === 1 && !files.length) kept = await openSavedSync(res);
   }
   if (files.length) {
@@ -970,7 +972,7 @@ function renderStatus() {
 // ---------- projects: saved inside the app as you work
 function snapshotUi() {
   return {
-    name: state.name, nameAuto: !!state.nameAuto, root: state.root, exportDir: state.exportDir || null, anchors: state.anchors, skipped: state.skipped,
+    name: state.name, nameAuto: !!state.nameAuto, filmedFor: state.filmedFor || null, root: state.root, exportDir: state.exportDir || null, anchors: state.anchors, skipped: state.skipped,
     devices: state.devices.map((d) => ({ id: d.id, name: d.name, type: d.type, clips: d.clips, manualText: d.manualText || '' })),
   };
 }
@@ -978,12 +980,21 @@ function persist() {
   if (!clipCount()) return;
   api.saveProject(snapshotUi(), !!state.stale).catch(() => {});
 }
+// The part of a Studio project this shoot was filmed for (shoot.json says), beside its name. Only shown: AnySync changes nothing there.
+function showFilmedFor(f) {
+  state.filmedFor = f && typeof f.project === 'string' && f.project ? { project: f.project, part: typeof f.part === 'string' && f.part ? f.part : null } : null;
+  const el = $('#filmedFor'), said = state.filmedFor ? [state.filmedFor.project, state.filmedFor.part].filter(Boolean).join(' · ') : '';
+  el.textContent = said;
+  el.title = said ? `Filmed for ${said}` : '';
+  el.classList.toggle('hidden', !said);
+}
 function resetProject() {
   if (window.TL) window.TL.stop();
   Object.assign(state, { name: '', nameAuto: false, root: null, devices: [], skipped: [], anchors: null, synced: null, stale: false, exportDir: null, lastOutDir: null, deliverDest: null });
   state.selected.clear();
   state.proxyStatus = new Map();
   $('#projectName').value = '';
+  showFilmedFor(null);
 }
 async function newProject() {
   const inFolder = projView.folder !== 'all' && projView.folder !== 'none' && !$('#projectsPanel').classList.contains('hidden') ? projView.folder : null;
@@ -1006,6 +1017,7 @@ async function openProject(id) {
   state.synced = res.synced; state.stale = !!res.stale && !!res.synced;
   for (const [orig, v] of Object.entries(res.proxies || {})) state.proxyStatus.set(orig, { path: orig, proxy: v.proxy, status: v.status });
   $('#projectName').value = state.name;
+  showFilmedFor(ui.filmedFor);
   $('#projectsPanel').classList.add('hidden');
   showTab(state.synced ? 'timeline' : 'tracks');
   render();
@@ -1342,6 +1354,12 @@ $('#btnSubsOpen').addEventListener('click', () => { if (state.subs && state.subs
 $('#btnSubsPause').addEventListener('click', async () => { await togglePause(state.subs, api.pauseSubtitles, 'Listening'); renderSubsBar(); });
 $('#btnDeliverOpen').addEventListener('click', () => { if (state.delivery && state.delivery.root) api.openPath(state.delivery.root); });
 $('#btnProxyClose').addEventListener('click', () => { readProxyPanel(); $('#proxyPanel').classList.add('hidden'); });
+// Studio has the one Settings, and these are in it (settings-page.js). A change made there is taken up here
+$('#pxInStudio').addEventListener('click', () => { $('#proxyPanel').classList.add('hidden'); window.toStudioSettings('sync', 'Proxies'); });
+window.addEventListener('storage', (e) => {
+  if (e.key === 'anysync.proxy') { proxySettings = loadProxySettings(); if (!$('#proxyPanel').classList.contains('hidden')) openProxyPanel(); }
+  if (e.key === 'anysync.exportPrefs') { exportPrefs = loadExportPrefs(); if (!$('#exportPanel').classList.contains('hidden')) showExportForm(); }
+});
 $('#btnProxyGo').addEventListener('click', () => { readProxyPanel(); $('#proxyPanel').classList.add('hidden'); startProxies(); });
 $('#pxPickFolder').addEventListener('click', async () => {
   const dir = await api.pickProxyFolder();
@@ -1690,7 +1708,7 @@ api.isFullScreen().then(showFullScreen).catch(() => {});
 render();
 const pageReady = new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }));   // show-me.js comes after this file
 api.onOpenFolder(openFolder);
-api.startFolder().then(async (dir) => {
+if (!window.ONLY_SETTINGS) api.startFolder().then(async (dir) => {
   if (dir) { await openFolder(dir); return; }
   const list = await api.listProjects();
   if (list && list.length && !clipCount()) openProjectsPanel();

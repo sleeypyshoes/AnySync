@@ -134,7 +134,7 @@ async function scanFolder(root, onProgress) {
   const { clips, skipped } = await probePaths([root], onProgress);
   const shoot = readShoot(root);
   return {
-    root, files: [...clips, ...skipped].map((c) => ({ path: c.path, size: sizeOf(c.path) })), name: shoot.name, note: shoot.note, devices: groupIntoDevices(clips, root, shoot),
+    root, files: [...clips, ...skipped].map((c) => ({ path: c.path, size: sizeOf(c.path) })), name: shoot.name, note: shoot.note, filmedFor: shoot.filmedFor, devices: groupIntoDevices(clips, root, shoot),
     skipped: skipped.map((s) => ({ ...s, track: deviceFor(root, s.path, shoot).name })),
   };
 }
