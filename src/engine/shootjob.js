@@ -9,6 +9,8 @@ const { freeBytes } = require('./cloud');
 const { readSync, writeSync } = require('./syncfile');
 const { watchBusy } = require('./busy');
 const { multicamOn } = require('./features');
+const { applyMoves } = require('./moves');
+const { isShoot } = require('./shootfolder');
 
 const EDITORS = ['premiere', 'resolve', 'finalcut'];
 const NEEDS_BYTES = 200e6;   // timelines, reports and project files are small; this is plenty
@@ -24,6 +26,7 @@ const isCard = (dir) => ['DCIM', path.join('PRIVATE', 'M4ROOT'), path.join('PRIV
  *   autoCut      cut them too, changing camera in the pauses (default: false)
  *   premiereYear the Premiere the person edits with (default: worked out)
  *   again        sync even when the shoot already holds an up-to-date sync
+ *   moves        tracks and clips to move by hand once it is synced, from readMove() (moves.js). Kept with the sync
  *   cacheDir, appVersion, studioDir
  *   openShoot    the folder open in AnySync's window, or null
  *   onStep       gets { step: 'sync' | 'conform', progress: 0..1, paused?: app id }
@@ -71,6 +74,11 @@ async function runShoot(folder, options = {}) {
       });
       if (stopping()) return stop('Stopped before it finished. What was already listened to is kept.');
       writeSync(root, synced, { files: scan.files, appVersion: options.appVersion });
+    }
+    if (options.moves && options.moves.length) {
+      synced = applyMoves(synced, options.moves);
+      writeSync(root, synced, { files: scan.files, removed, appVersion: options.appVersion });
+      if (!isShoot(root)) notes.push('This folder isn\'t a shared shoot, so the move is in these timelines only. Syncing again starts without it.');
     }
     step({ progress: 1 });
 
