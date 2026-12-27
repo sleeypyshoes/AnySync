@@ -62,13 +62,15 @@ app.whenReady().then(async () => {
       for (let i = 0; i < 200; i++) { await sleep(250); if (await js(`!document.querySelector('#proxyStill').classList.contains('hidden') && /left/.test(document.querySelector('#proxyDetail').textContent)`)) break; }
       console.log('proxy bar running:', await js(`document.querySelector('#proxyText').textContent + ' | ' + document.querySelector('#proxyDetail').textContent`));
       await shot('0b-proxy-running');
-      await js(`document.querySelector('#btnProxyPause').click()`); await sleep(1500);
+      // Windows freezes the encoder through PowerShell, which can take some seconds: wait until it says it has, then nothing may move
+      const settled = async (paused) => { for (let i = 0; i < 80; i++) { await sleep(250); if (await js(`!state.proxy.pausing && !!state.proxy.paused === ${paused}`)) break; } await sleep(500); };
+      await js(`document.querySelector('#btnProxyPause').click()`); await settled(true);
       const p1 = await js(`document.querySelector('#proxyText').textContent`); await sleep(1500);
       const p2 = await js(`document.querySelector('#proxyText').textContent`);
       console.log('paused:', p2, '| button:', await js(`document.querySelector('#btnProxyPause').textContent`));
       await shot('0c-proxy-paused');
       if (!/Proxies paused/.test(p2) || p1 !== p2) errors.push('pause did not hold');
-      await js(`document.querySelector('#btnProxyPause').click()`); await sleep(1200);
+      await js(`document.querySelector('#btnProxyPause').click()`); await settled(false);
       const p3 = await js(`document.querySelector('#proxyText').textContent`);
       if (!/Making proxies/.test(p3)) errors.push('resume failed: ' + p3);
       await js(`document.querySelector('#btnProxyCancel').click()`); await sleep(1500);
