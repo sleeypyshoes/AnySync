@@ -9,7 +9,6 @@ const { build, buildJump } = require('./make-fixtures');
 const { readProject, playProject } = require('./read-premiere');
 const zlib = require('zlib');
 
-process.env.ANYSYNC_MULTICAM = '1';   // switched off for people, still tested here
 const root = path.join(__dirname, 'fixtures', 'shoot');
 const outDir = path.join(__dirname, 'out');
 let failed = 0;
@@ -330,7 +329,7 @@ function playBack(nodes, mc) {
     }
     const oneCam = E.exportAll(E.applyEdits(synced, { removed: result.clips.filter((c) => c.deviceName === 'CAM2_FX30').map((c) => c.path) }), path.join(mdir, 'one'), { multicam: { premiere: true } });
     check('the export says how many takes there are', o.multicamTakes.takes === 7 && o.multicamTakes.short === 0, JSON.stringify(o.multicamTakes));
-    process.env.ANYSYNC_MULTICAM = '';
+    process.env.ANYSYNC_MULTICAM = '0';
     const offDir = path.join(mdir, 'off');
     fs.mkdirSync(path.join(offDir, 'XML'), { recursive: true });
     fs.writeFileSync(path.join(offDir, 'XML', 'TEST SHOOT multicam.xml'), 'from a test version');
@@ -338,7 +337,7 @@ function playBack(nodes, mc) {
     const offFiles = fs.readdirSync(path.join(offDir, 'XML')).sort().join('|');
     check('multicam switched off: only the plain timelines, and none is mentioned', offFiles === 'TEST SHOOT.fcpxml|TEST SHOOT.xml' && !/multicam/i.test(fs.readFileSync(path.join(plain.projects.resolve, 'HOW TO OPEN IN RESOLVE.txt'), 'utf8')) && !plain.multicamSkipped && !plain.multicamTakes, offFiles);
     check('multicam switched off: one from a test version is set aside, not deleted', fs.readFileSync(path.join(plain.older, 'XML', 'TEST SHOOT multicam.xml'), 'utf8') === 'from a test version');
-    process.env.ANYSYNC_MULTICAM = '1';
+    delete process.env.ANYSYNC_MULTICAM;
     check('one camera: no multicam file, and it says so', oneCam.multicamSkipped && oneCam.files.length === 0);
     // a shared shoot folder: beside the other timelines, named so another app's are never replaced
     const shared = path.join(mdir, 'shared');
@@ -414,6 +413,8 @@ function playBack(nodes, mc) {
     const fitted = exportPremiereProject(E.buildMulticam({ result: { ...result, clips: small }, timelines: { ...synced.timelines, width: 1920, height: 1080, projectName: 'DAY', tracks: [track('A', true), track('B', true), track('M', false)] } }, { autoCut: true }), { ...result, clips: small }, { ...synced.timelines, tracks: [track('A', true), track('B', true), track('M', false)] }, { blank: blankProject(target, 2027), target });
     const pieces = readProject(fitted).timelines, onB = [...pieces.values()].flatMap((x) => x.video.flatMap((v) => v.clips)).filter((c) => c.file);
     check('Premiere project: a camera of another size is scaled to the frame, the others are left', onB.some((c) => c.fit) && onB.every((c) => c.fit === /\/B\//.test(c.file)));
+    const tall = small.map((c) => ({ ...c, width: 1080, height: 1920 })), upright = exportPremiereProject(E.buildMulticam({ result: { ...result, clips: tall }, timelines: { ...synced.timelines, width: 1080, height: 1920, projectName: 'DAY', tracks: [track('A', true), track('B', true), track('M', false)] } }, { autoCut: true }), { ...result, clips: tall }, { ...synced.timelines, tracks: [track('A', true), track('B', true), track('M', false)] }, { blank: blankProject(target, 2027), target });
+    check('Premiere project: cameras held upright give upright timelines', /<FrameRect>0,0,1080,1920<\/FrameRect>/.test(upright) && !/<FrameRect>0,0,1920,1080<\/FrameRect>/.test(upright), [...new Set(upright.match(/<FrameRect>.*?<\/FrameRect>/g))].join(' '));
     check('Premiere project: one multicam per take, with every recording of each camera', angles === 'A: A-1.MP4|B: B-1.MP4+B-2.MP4+B-3.MP4', angles);
     // five cameras are more than Premiere takes as angles: they lie in layers, all ready to be switched on
     const letters = ['A', 'B', 'C', 'D', 'E'];
