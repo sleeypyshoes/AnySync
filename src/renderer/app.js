@@ -619,7 +619,7 @@ function renderProxyBar() {
   }
   paintJob('proxy', { running: false, fraction: 0, title: 'Proxies stopped' + (p.error ? ': ' + p.error : '') });
 }
-function openProxyPanel() {
+function fillProxyForm() {
   $('#pxAuto').checked = proxySettings.auto;
   $('#pxRes').value = proxySettings.resolution;
   $('#pxCodec').value = proxySettings.codec;
@@ -633,6 +633,9 @@ function openProxyPanel() {
   hevc.disabled = !canPlayHevc;
   $('#pxNote').textContent = canPlayHevc ? 'Proxies keep each clip\'s file name, frame rate, timecode and audio channels, so editors can attach them.'
     : 'H.265 is turned off because this computer cannot play it in the viewer. Proxies keep each clip\'s file name, frame rate, timecode and audio channels, so editors can attach them.';
+}
+function openProxyPanel() {
+  fillProxyForm();
   $('#proxyPanel').classList.remove('hidden');
   renderMyProxies();
 }
@@ -748,7 +751,10 @@ function gb(bytes) {
 }
 // Deliver choices are remembered between shoots.
 const DELIVER_DEFAULTS = { media: 'proxies', audio: true, review: false, reviewSeq: 'tight', reviewSize: '720' };
-let deliverPrefs = (() => { try { return { ...DELIVER_DEFAULTS, ...(JSON.parse(localStorage.getItem('anysync.deliverPrefs') || 'null') || {}) }; } catch (_) { return { ...DELIVER_DEFAULTS }; } })();
+function loadDeliverPrefs() {
+  try { return { ...DELIVER_DEFAULTS, ...(JSON.parse(localStorage.getItem('anysync.deliverPrefs') || 'null') || {}) }; } catch (_) { return { ...DELIVER_DEFAULTS }; }
+}
+let deliverPrefs = loadDeliverPrefs();
 function readDeliverForm() {
   deliverPrefs = { media: $('#dlMedia').value, audio: $('#dlAudio').checked, review: $('#dlReview').checked, reviewSeq: $('#dlReviewSeq').value, reviewSize: $('#dlReviewSize').value };
   localStorage.setItem('anysync.deliverPrefs', JSON.stringify(deliverPrefs));
@@ -1357,7 +1363,8 @@ $('#btnProxyClose').addEventListener('click', () => { readProxyPanel(); $('#prox
 // Studio has the one Settings, and these are in it (settings-page.js). A change made there is taken up here
 $('#pxInStudio').addEventListener('click', () => { $('#proxyPanel').classList.add('hidden'); window.toStudioSettings('sync', 'Proxies'); });
 window.addEventListener('storage', (e) => {
-  if (e.key === 'anysync.proxy') { proxySettings = loadProxySettings(); if (!$('#proxyPanel').classList.contains('hidden')) openProxyPanel(); }
+  if (e.key === 'anysync.proxy') { proxySettings = loadProxySettings(); fillProxyForm(); }
+  if (e.key === 'anysync.deliverPrefs') deliverPrefs = loadDeliverPrefs();
   if (e.key === 'anysync.exportPrefs') { exportPrefs = loadExportPrefs(); if (!$('#exportPanel').classList.contains('hidden')) showExportForm(); }
 });
 $('#btnProxyGo').addEventListener('click', () => { readProxyPanel(); $('#proxyPanel').classList.add('hidden'); startProxies(); });

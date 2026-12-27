@@ -811,6 +811,24 @@ function playBack(nodes, mc) {
   const px2 = await again2.promise;
   check('existing proxies are reused, not remade', px2.reused === fxClips.length && px2.made === 0);
   check('proxies leave no scratch files behind', !fs.readdirSync(pxDir, { recursive: true }).map(String).some((f) => /part|tmp/i.test(f)));
+  {
+    // a phone or tablet held upright saves its picture on its side, with a note to turn it
+    const { probeFile } = require('../src/engine/probe');
+    const upDir = path.join(outDir, 'upright');
+    fs.rmSync(upDir, { recursive: true, force: true });
+    fs.mkdirSync(upDir, { recursive: true });
+    const flat = path.join(upDir, 'flat.mov'), size = async (f) => { const c = await probeFile(f); return `${c.width}x${c.height}`; };
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=25:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', flat]);
+    const sizes = [];
+    for (const turn of [90, -90, 180]) {
+      const out = path.join(upDir, `turned${turn}.mov`);
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-display_rotation', String(turn), '-i', flat, '-c', 'copy', out]);
+      sizes.push(await size(out));
+    }
+    check('a clip filmed upright is known to be upright', sizes.join(' ') === '360x640 360x640 640x360' && await size(flat) === '640x360', sizes.join(' '));
+    const made = await E.makeProxies([await probeFile(path.join(upDir, 'turned90.mov'))], { resolution: 'half', codec: 'h264', quality: 'small', location: 'folder', folder: path.join(upDir, 'proxies') }, () => {}).promise;
+    check('and so is its proxy', made.made === 1 && await size(made.results[0].proxy) === '180x320', made.made ? await size(made.results[0].proxy) : 'none made');
+  }
 
   // ---- managing proxies that already exist: list, relink from a folder, link by hand, delete
   const T = E.proxyTools;

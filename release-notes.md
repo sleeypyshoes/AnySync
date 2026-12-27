@@ -1,7 +1,5 @@
-AnySync 0.20.0
+AnySync 0.21.0
 
-**AnySync's settings are in GORILLAGEAR Studio's Settings.** From Studio 0.18.0, what you set once is there under Sync and edit: small copies, the template folder and subtitles. What you choose for each export stays in Export. In its own window, AnySync is as it was.
-
-**A shoot says which project and part it was filmed for**, when it was filmed for a part of a project in Studio.
+**Move a camera or a clip after the sync, by a set amount.** With no window, `--move "Wide=+3f"` moves the whole Wide track three frames later and makes the timelines again, and `--move "C0001.MP4=-0.5"` moves one clip half a second earlier. The move is kept with the shoot, the report says it was moved by hand, and moving it back the same amount undoes it. The next GORILLAGEAR Studio uses this, so that Claude can do it when you ask.
 
 Tested with made-up shoots, not on a Raspberry Pi.

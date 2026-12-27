@@ -15,6 +15,7 @@ const engine = require('../engine');
 const { multicamOn } = require('../engine/features');
 const updates = require('./updates');
 const studio = require('./studio');
+const carried = require('./carried');
 const { startOptions, lastPlace, look } = require('./window');
 const pages = require('../page/server');
 const practice = require('./practice');   // before anything is read from the settings folder
@@ -81,6 +82,7 @@ ipcMain.handle('full-screen', (_e, on) => { if (win) win.setFullScreen(on == nul
 ipcMain.handle('is-full-screen', () => !!(win && win.isFullScreen()));
 ipcMain.handle('studio-home', (_e, show) => (inStudio ? studio.home(!!show) : false));
 ipcMain.handle('shared-theme', () => (inStudio ? studio.sharedTheme() : null));
+ipcMain.handle('carry-settings', (_e, known) => (inStudio ? carried.together(known) : null));
 
 const working = () => !!(syncing || proxyJob || deliverJob || reviewJob || subtitleJob);
 const launch = () => (host.inElectron ? [process.env.APPIMAGE || process.execPath] : null);   // on plain Node the installer said already
