@@ -16,7 +16,7 @@
     'proxy.auto': yes, 'proxy.resolution': among('#pxRes'), 'proxy.quality': among('#pxQuality'), 'proxy.useExisting': yes,
     ...(canPlayHevc ? { 'proxy.codec': among('#pxCodec') } : {}),
     'export.editors.premiere': yes, 'export.editors.resolve': yes, 'export.editors.finalcut': yes, 'export.sound': among('#fmtSound'),
-    'export.multicam': yes, 'export.projectFolders': yes, 'export.report': yes, 'export.subtitles': yes,
+    'export.multicam': yes, 'export.cut': yes, 'export.projectFolders': yes, 'export.report': yes, 'export.subtitles': yes,
     'export.review': yes, 'export.reviewSeq': among('#fmtReviewSeq'), 'export.reviewSize': among('#fmtReviewSize'),
     'deliver.media': among('#dlMedia'), 'deliver.audio': yes, 'deliver.review': yes, 'deliver.reviewSeq': among('#dlReviewSeq'), 'deliver.reviewSize': among('#dlReviewSize'),
   };

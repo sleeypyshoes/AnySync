@@ -51,6 +51,19 @@ Pro, each with Footage / Audio / Sequences folders and four sequences:
 | Slow Motion | Slow-motion clips end to end |
 | Unsynced | Anything that could not be placed |
 
+With two or more cameras you also get the cameras switched for you, take by take:
+
+- **Everything in sync**: whole clips, every camera and sound on its own track.
+- **Multicam**: one clip with an angle for each camera.
+- **Auto cut**: the take made of that multicam. It changes camera in the pauses, or follows the live mix
+  if you switched in [Multicam](https://github.com/sleeypyshoes/multicam) while filming. Nothing that was said is
+  taken out, and any cut can be changed to another angle. It keeps off a camera whose slider is turning round.
+
+For Premiere 2027 these come in a finished project: open it and they are there. Older Premieres get a
+`multicam.xml` to import, Final Cut a `multicam.fcpxml`, and Resolve a `multicam for Resolve.fcpxml` with
+`cuts for Resolve.xml` beside it, in case the first doesn't come in well. Only the Premiere 2027 project has been
+tried in its editor.
+
 Plus a sync report as `.csv` and `.txt`. The files are named after the shoot and saved
 in a `SYNCS` folder beside the rushes, in the folder that holds all the cameras.
 
@@ -195,8 +208,8 @@ syncs, and `--again` syncs afresh even when the shoot already holds an up-to-dat
 several. The move is kept with the shoot's sync, and moving it back the same amount undoes it.
 Syncing afresh, or after adding footage, starts without it.
 
-`--auto-cut` and `--no-multicam` are accepted but change nothing in this version: the timelines are
-synced, not cut. An option it doesn't know is ignored.
+`--auto-cut` also cuts the multicam timelines: it changes camera in the pauses, or as the live mix in
+Multicam did. `--no-multicam` leaves those timelines out. An option it doesn't know is ignored.
 
 A machine with no Premiere, like a Raspberry Pi, can't tell which one the project is for.
 `--premiere-year 2027` says so, or `"editors": { "premiere": 2027 }` in the suite's shared
@@ -248,9 +261,11 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | `src/engine/anchors.js` | Read a timeline the user already synced |
 | `src/engine/timeline.js` | Build the four sequences |
 | `src/engine/export-xmeml.js`, `export-fcpxml.js` | Write the editor files |
-| `src/engine/multicam.js`, `autocut.js`, `levels.js` | Multicam takes, and choosing the cuts from the pauses. Switched off in `features.js` |
+| `src/engine/multicam.js`, `autocut.js`, `levels.js` | Multicam takes, and choosing the cuts from the pauses. `ANYSYNC_MULTICAM=0` switches them off |
 | `src/engine/takenames.js` | What each take was called on the PiPrompter |
-| `src/engine/export-multicam-xmeml.js`, `export-multicam-fcpxml.js` | Write the multicam timelines |
+| `src/engine/takelogs.js` | Reads Multicam's take logs in the shoot folder: the cut follows the live mix, and keeps off a camera while its slider turns round |
+| `src/engine/export-premiere-project.js` | Writes the multicam timelines as a finished Premiere 2027 project: one multicam per take with an angle per camera, and the cut made of it. Older Premieres get the XML below |
+| `src/engine/export-multicam-xmeml.js`, `export-multicam-fcpxml.js` | Write the multicam timelines. For Premiere the cuts are multicam clips, written as PiPrompter does; more than four cameras lie in layers |
 | `src/engine/report.js` | The sync report |
 | `src/engine/edits.js` | Clips taken out on the Timeline tab, lav-only timelines |
 | `src/engine/subtitles.js`, `heard.js` | Subtitles for the timelines, and what is said in a file |

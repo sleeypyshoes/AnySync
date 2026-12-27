@@ -21,8 +21,8 @@ const isCard = (dir) => ['DCIM', path.join('PRIVATE', 'M4ROOT'), path.join('PRIV
 /**
  * options:
  *   editors      which to export for (default: all three); [] syncs without exporting
- *   multicam     also write the multicam timelines (default: true). Not while that is switched off (features.js):
- *                then they are left out, and asking for autoCut gets a note and the plain timelines
+ *   multicam     also write the multicam timelines (default: true). With them switched off (features.js)
+ *                they are left out, and asking for autoCut gets a note and the plain timelines
  *   autoCut      cut them too, changing camera in the pauses (default: false)
  *   premiereYear the Premiere the person edits with (default: worked out)
  *   again        sync even when the shoot already holds an up-to-date sync
