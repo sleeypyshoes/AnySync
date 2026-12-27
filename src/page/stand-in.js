@@ -2,6 +2,7 @@
 // The few parts of Electron that main.js uses, for running on plain Node (a Raspberry Pi, a phone). No window, ever.
 const { EventEmitter } = require('events');
 const { spawn } = require('child_process');
+const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
@@ -38,7 +39,14 @@ Object.assign(app, {
 });
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => app.quit());
 
+// In an app on a phone nothing can be started. There the page opens an address instead (renderer/bridge.js), and on an iPhone or
+// iPad a folder has one: the Files app shows it. Android has none for a folder that is the app's own, so the page doesn't offer it.
+const phone = ['ios', 'android'].includes(process.platform) ? process.platform : '';
+const real = (p) => { try { return fs.realpathSync(p); } catch (_) { return p; } };
+const addressOf = (target) => (/^https?:/.test(target) ? target : phone === 'ios' ? `shareddocuments://${real(target).split('/').map(encodeURIComponent).join('/')}` : '');
+
 function openWithSystem(target) {
+  if (phone) { const address = addressOf(target); if (address) app.emit('open-address', address); return; }
   const [name, args] = process.platform === 'win32' ? ['explorer', [target]] : process.platform === 'darwin' ? ['open', [target]] : ['xdg-open', [target]];
   try { spawn(name, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch (_) { /* nothing here to open it with */ }
 }
@@ -48,4 +56,4 @@ const shell = {
   showItemInFolder: (p) => openWithSystem(path.dirname(p)),
 };
 
-module.exports = { app, shell, dialog: {}, ipcMain: { handle() {} }, BrowserWindow: null, screen: null };
+module.exports = { phone, app, shell, dialog: {}, ipcMain: { handle() {} }, BrowserWindow: null, screen: null };

@@ -395,6 +395,9 @@ input[type=range], input[type=checkbox], input[type=radio] { accent-color: var(-
 
 /* ---------- in GORILLAGEAR Studio's window (bridge.js): Studio has the name, the way home and full screen */
 .in-studio .brand, .in-studio #btnHome, .in-studio #btnFull, .in-studio #updateBar { display: none; }
+/* in the phone app: the practice is a second AnySync, which nothing there can start, and Android can't show the app's own folders */
+.on-phone #btnShowMe, .on-android :is(#btnDeliverOpen, #btnReviewOpen, #btnSubsOpen, a[data-open]) { display: none; }
+.on-android a[data-file] { pointer-events: none; color: inherit; text-decoration: none; }
 .in-studio header { flex-wrap: wrap; } .in-studio .project-name { margin-left: 0; }
 .chooser { z-index: 40; } .chooser .dialog { width: 860px; display: flex; flex-direction: column; height: min(640px, 88vh); overflow: hidden; }
 .ch-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 16px; margin-top: 10px; }

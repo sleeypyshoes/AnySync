@@ -24,6 +24,39 @@ const ask = (port, method, url, { body, ...headers } = {}) => new Promise((resol
   q.end(body === undefined ? undefined : JSON.stringify(body));
 });
 
+/** In the phone apps: nothing can be started there, so the page is given an address to open. */
+async function phones() {
+  for (const phone of ['ios', 'android']) {
+    const home = path.join(dir, phone), shoot = path.join(home, 'Bike review, day 1'), as = path.join(dir, `${phone}.js`);
+    fs.mkdirSync(shoot, { recursive: true });
+    fs.symlinkSync(home, path.join(dir, `${phone}-videos`), 'junction');
+    fs.writeFileSync(as, `Object.defineProperty(process, 'platform', { value: '${phone}' });`);
+    const said = path.join(dir, phone, 'studio', 'running', 'anysync.json');
+    const proc = spawn(process.execPath, ['--require', as, process.env.ANYSYNC_MAIN || path.join(__dirname, '..', 'src', 'main', 'main.js'), '--no-window'], {
+      stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, HOME: home, ANYSYNC_SETTINGS: path.join(home, 'settings'), GORILLAGEAR_STUDIO_DIR: path.join(home, 'studio') } });
+    try {
+      for (let i = 0; i < 100 && !fs.existsSync(said); i++) await sleep(100);
+      const { port } = JSON.parse(fs.readFileSync(said, 'utf8'));
+      const own = (...body) => ({ Origin: `http://127.0.0.1:${port}`, body });
+      let heard = '';
+      const line = http.get({ host: '127.0.0.1', port, path: '/api/events?client=phone' }, (r) => r.on('data', (d) => { heard += d; }));
+      line.on('error', () => {});
+      await sleep(300);
+      check(`${phone}: the page knows where it is`, (await ask(port, 'GET', '/start.js')).text.includes(`"phone":"${phone}"`));
+      await ask(port, 'POST', '/api/call/open-path', own(path.join(dir, `${phone}-videos`, 'Bike review, day 1')));
+      await sleep(300);
+      const address = (/shareddocuments:[^"]+/.exec(heard) || [''])[0];
+      if (phone === 'ios') check('ios: a folder is opened by its real address', decodeURIComponent(address) === `shareddocuments://${fs.realpathSync(shoot)}`, address);
+      else check('android: a folder isn\'t opened', !heard.includes('open-address'));
+      heard = '';
+      await ask(port, 'POST', '/api/call/update-download-page', own());
+      await sleep(300);
+      check(`${phone}: a website is`, /open-address.*https:/.test(heard));
+      line.destroy();
+    } finally { proc.kill('SIGKILL'); }
+  }
+}
+
 (async () => {
   fs.mkdirSync(path.join(dir, 'Shoots', 'Bike review'), { recursive: true });
   const proc = spawn(process.execPath, [process.env.ANYSYNC_MAIN || path.join(__dirname, '..', 'src', 'main', 'main.js'), '--no-window'], {
@@ -58,6 +91,7 @@ const ask = (port, method, url, { body, ...headers } = {}) => new Promise((resol
     check('Studio can', (await ask(port, 'POST', '/api/quit', { body: { gently: true } })).status === 200);
     for (let i = 0; i < 50 && !ended; i++) await sleep(100);
     check('it has gone, and its note with it', ended && !fs.existsSync(note));
+    if (process.platform !== 'win32') await phones();
   } finally {
     if (!ended) proc.kill('SIGKILL');
     fs.rmSync(dir, { recursive: true, force: true });

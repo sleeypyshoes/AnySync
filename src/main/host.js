@@ -5,6 +5,6 @@ const inElectron = !!process.versions.electron;
 const host = inElectron ? require('electron') : require('../page/stand-in');
 const page = process.argv.includes('--no-window') || !inElectron;
 
-module.exports = { ...pick(host), page, inElectron };
+module.exports = { ...pick(host), page, inElectron, phone: host.phone || '' };
 
 function pick({ app, BrowserWindow, dialog, ipcMain, shell, screen }) { return { app, BrowserWindow, dialog, ipcMain, shell, screen }; }
