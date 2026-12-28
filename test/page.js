@@ -75,6 +75,8 @@ async function phones() {
     const order = [...page.text.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
     check('its settings can be a part of Studio\'s', order[0] === 'in-studio.js' && order.at(-1) === 'settings-page.js'
       && (await ask(port, 'GET', '/in-studio.js')).text.includes('giveStudioSettings') && (await ask(port, 'GET', '/settings-page.js')).text.includes("entry: 'sync'"));
+    const shared = (await ask(port, 'GET', '/in-studio.js')).text;
+    check('its web links are handed to Studio\'s own window, once Studio has said so', shared.includes('let links = false;') && shared.includes('links = e.data.links === true') && shared.includes('"studio-link"'));
     check('and what they show is in the page', ['pxSettings', 'pjOwn', 'fmtSubsEngine', 'subsAbout'].every((id) => page.text.includes(`id="${id}"`)));
     const own = { Origin: `http://127.0.0.1:${port}`, body: [path.join(dir, 'Shoots')] };
     const look = await ask(port, 'POST', '/api/call/page-look', own);
