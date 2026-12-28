@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const heard = require('../src/engine/heard');
 const { makeSubtitles, pickSound, cues, srt } = require('../src/engine/subtitles');
-const { whose, loudness } = require('../src/engine/whosaid');
+const { whose, loudness, plain } = require('../src/engine/whosaid');
 
 const root = path.join(__dirname, 'out', 'subtitles'), studio = path.join(root, 'studio'), shoot = path.join(root, 'shoot');
 let failed = 0;
@@ -129,6 +129,12 @@ else { say({ seconds: 20 }); say({ words: [['well', 1, 1.4, 1], ["i'm", 1.4, 2, 
   const mine = await make({ rate: { fps: 25 }, sequences: [{ key: 'tight', items: [item('lav', L, 0, 500), item('pi', clip(sound, 'audio'), 0, 250)] }] }).promise;
   const text = fs.readFileSync(files.tight, 'utf8');
   check('the script\'s words come before anything a computer made out', /00:00:04,500 --> 00:00:06,250\r\nGORILLAGEAR Studio\./.test(text) && !/Well/.test(text) && times().length === before && mine.count === 2, text);
+  check('a word is known without its punctuation, in any alphabet', ['Um,', '“Café”', "I'm…", '¿Qué?', 'Приве́т!', '日本。', '24'].map(plain).join(' ') === 'um café im qué приве́т 日本 24', ['Um,', '“Café”', "I'm…", '¿Qué?', 'Приве́т!', '日本。', '24'].map(plain));
+  // Node on a phone is built without the lists of letters behind \p{…}: one of these anywhere, and AnySync doesn't start there
+  const code = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? code(path.join(dir, e.name)) : /\.js$/.test(e.name) ? [path.join(dir, e.name)] : []));
+  const src = path.join(__dirname, '..', 'src');
+  const stops = [...code(path.join(src, 'engine')), ...code(path.join(src, 'page')), path.join(src, 'cli.js')].filter((f) => /\\[pP]\{\w+.*\}.*\/[a-z]*u/.test(fs.readFileSync(f, 'utf8')));
+  check('nothing in it stops a phone\'s Node from reading it', !stops.length, stops);
   console.log(failed ? `${failed} failed` : 'all checks passed');
   process.exit(failed ? 1 : 0);
 })();
