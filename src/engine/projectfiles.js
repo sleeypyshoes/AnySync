@@ -11,7 +11,8 @@
 //                  project renamed for the shoot, timelines put in its XML folder
 //
 // An existing project file is never replaced: it may already hold an edit. The one exception is a
-// blank one made here that nobody has saved over, which holds nothing.
+// blank one made here that nobody has saved over, which holds nothing: it is filled in, or taken away
+// once the shoot has a finished one beside it.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -78,6 +79,17 @@ function isUntouchedBlank(file) {
     const parts = fs.readFileSync(blankFor(year), 'utf8').replace(/\r\n/g, '\n').split(/\{\{\w+\}\}/);
     return new RegExp(`^${parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^<>]*')}$`).test(xml);
   });
+}
+
+/**
+ * Takes away the blank projects made here that nobody has saved over, now that finished has the timelines in it.
+ * A shoot that was renamed since the last sync would keep an empty one under its old name. Returns the ones that went.
+ */
+function clearBlanks(finished) {
+  const dir = path.dirname(finished);
+  return list(dir).filter((name) => /\.prproj$/i.test(name)).map((name) => path.join(dir, name))
+    .filter((file) => file !== finished && isUntouchedBlank(file))
+    .filter((file) => { try { fs.unlinkSync(file); return true; } catch (_) { return false; } });
 }
 
 /** Writes a blank Premiere Pro project at target. */
@@ -206,4 +218,4 @@ function makeProjectFolders(outDir, name, opts = {}) {
   return out;
 }
 
-module.exports = { makeProjectFolders, blankProject, packProject, yearFor, writePremiereProject, installedPremiere, sharedPremiere, isYear, blankYear, findPrproj };
+module.exports = { makeProjectFolders, clearBlanks, blankProject, packProject, yearFor, writePremiereProject, installedPremiere, sharedPremiere, isYear, blankYear, findPrproj };

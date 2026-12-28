@@ -85,6 +85,23 @@ function edit({ film, mic, rate = 25, off = 'TRUE' }) {
   await run(2026);
   check('an older Premiere still gets a blank one', open().timelines.size === 0);
 
+  // ---- a shoot renamed between two syncs
+  const old = at('Premiere', 'Before.prproj'), theirs = at('Premiere', 'Mine.prproj');
+  fs.rmSync(target);
+  fs.writeFileSync(theirs, edited);
+  writePremiereProject(old, 2027);
+  await run(2026);
+  check('an empty project under an old name stays while there is nothing better', fs.existsSync(old));
+  fs.rmSync(target);
+  fs.writeFileSync(at('Premiere', 'Before.prlock'), '');
+  await run();
+  check('and while Premiere has it open', fs.existsSync(old));
+  fs.rmSync(at('Premiere', 'Before.prlock'));
+  fs.rmSync(target);
+  await run();
+  check('it goes once there is a finished one, and nobody else\'s does', !fs.existsSync(old) && fs.readFileSync(theirs).equals(edited) && open().timelines.size === 3);
+  fs.rmSync(theirs);
+
   // ---- the edit itself
   const { clips } = (await E.sync({ name, devices: (await E.scanFolder(root)).devices }, {})).result, rate = { timebase: 25, ntsc: false, fps: 25 };
   const read = (more) => { fs.writeFileSync(xml, edit({ film, mic, ...more })); return readCutdown(xml, clips, rate); };

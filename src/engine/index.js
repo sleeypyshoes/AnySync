@@ -26,7 +26,7 @@ const projects = require('./projects');
 const { writeWhole } = require('./jobs');
 const { isShoot } = require('./shootfolder');
 const { ownFolder, writeSync, readSync, syncedAt } = require('./syncfile');
-const { makeProjectFolders, blankProject, packProject, yearFor } = require('./projectfiles');
+const { makeProjectFolders, clearBlanks, blankProject, packProject, yearFor } = require('./projectfiles');
 const { finalCutTakes } = require('./fcpx-proxy');
 const { findCutdown, readCutdown } = require('./cutdown');
 
@@ -205,6 +205,8 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     writeWhole(file, text);
     written.push(file);
   }
+  // only in a shoot's own folder: any other may hold projects of several shoots
+  if (finished.length && (shared || folders.home !== outDir)) clearBlanks(finished[0]);
   return { files: written, dir: outDir, proxiesLeftOut, multicamSkipped, multicamTakes, older: kept.length ? older : null, olderDir: older, xmlDir: tlDir, ms: Date.now() - t0,
     projects: { home: folders.home, premiere: finished[0] || folders.premiere, finished, premiereYear: folders.premiereYear, earlierPremiere: folders.earlierPremiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
 }
