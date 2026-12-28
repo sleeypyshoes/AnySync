@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
 const engine = require('../engine');
+const { exportJoined, editFolder } = require('../engine/joined');
 const { multicamOn } = require('../engine/features');
 const updates = require('./updates');
 const studio = require('./studio');
@@ -83,7 +84,7 @@ ipcMain.handle('is-full-screen', () => !!(win && win.isFullScreen()));
 ipcMain.handle('studio-home', (_e, show) => (inStudio ? studio.home(!!show) : false));
 ipcMain.handle('studio-projects', () => (inStudio ? studio.projects() : null));
 /** A whole project of Studio's, with the proxies that were made for its clips in any shoot. */
-ipcMain.handle('studio-project', async (_e, id) => {
+async function studioProject(id) {
   const flat = inStudio ? await studio.project(id) : null;
   if (!flat || !Array.isArray(flat.tracks)) throw new Error('Studio couldn\'t show that project. Is it still open?');
   const paths = new Set(flat.tracks.flatMap((t) => t.clips.map((c) => c.path))), proxies = {};
@@ -93,6 +94,16 @@ ipcMain.handle('studio-project', async (_e, id) => {
     for (const [orig, v] of Object.entries(known)) if (paths.has(orig) && v && v.proxy && fs.existsSync(v.proxy)) proxies[orig] = v;
   }
   return { flat, proxies };
+}
+ipcMain.handle('studio-project', (_e, id) => studioProject(id));
+/** That project's joined timeline, as Studio has it now, for these editors: { premiere, resolve, finalcut }. */
+ipcMain.handle('studio-project-export', async (_e, id, editors) => {
+  const { flat, proxies } = await studioProject(id);
+  const about = ((await studio.projects()) || []).find((p) => p.id === id);
+  const dirs = about ? about.parts.flatMap((p) => p.recordings.map((r) => r.dir)).filter(Boolean) : [];
+  if (!dirs.length) throw new Error('None of this project\'s recordings are on this computer.');
+  return exportJoined(flat, editFolder(dirs), { editors, proxies: Object.fromEntries(Object.entries(proxies).map(([orig, v]) => [orig, v.proxy])),
+    onProgress: (done, total) => send('progress', { stage: 'Reading the footage', detail: `${done} of ${total}`, fraction: done / total }) });
 });
 ipcMain.handle('shared-theme', () => (inStudio ? studio.sharedTheme() : null));
 ipcMain.handle('carry-settings', (_e, known) => (inStudio ? carried.together(known) : null));
