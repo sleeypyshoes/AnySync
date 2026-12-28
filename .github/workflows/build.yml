@@ -1,10 +1,17 @@
 name: Release
 # Push a tag like v0.6.1 and this builds the Windows installer and the Mac app and
 # publishes them, with the update files AnySync checks, as a GitHub release.
+# GitHub is short of Macs, so the Mac's files can come later: run the failed job again, or run this by hand with "mac" ticked,
+# which builds only the Mac app and leaves the files that are out as they are.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      mac:
+        description: "Only add the Mac app to the release that is out"
+        type: boolean
+        default: false
 permissions:
   contents: write
 jobs:
@@ -34,11 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            script: release:win
-          - os: macos-26
-            script: release:mac
+        include: ${{ fromJSON(inputs.mac && '[{"os":"macos-26","script":"release:mac"}]' || '[{"os":"windows-latest","script":"release:win"},{"os":"macos-26","script":"release:mac"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -50,9 +53,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          EP_GH_IGNORE_TIME: 'true'          # or electron-builder adds nothing to a release that has been out for 2 hours, and says all went well
   # the Raspberry Pi version, which has no window
   release-pi:
     needs: create-release
+    if: ${{ !inputs.mac }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
