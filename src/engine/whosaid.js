@@ -46,7 +46,8 @@ function loudness(levels) {
   };
 }
 
-const plain = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+// A word without its punctuation. Spelled out: \p{L} stops the whole app on a phone, where Node has no such lists.
+const plain = (w) => w.toLowerCase().replace(/[\0-/:-@[-`{-\u00a9\u00ab-\u00b1\u00b4\u00b6-\u00b8\u00bb\u00bf\u2000-\u206f\u3000-\u3003\u3008-\u3020]/g, '');
 
 /**
  * Leaves out of each person's words what is only somebody else, heard by their microphone too. Each word is
@@ -71,4 +72,4 @@ function onlyTheirOwn(words, loud) {
   return words.filter((w) => !gone.has(w));
 }
 
-module.exports = { whose, loudness, onlyTheirOwn };
+module.exports = { whose, loudness, onlyTheirOwn, plain };

@@ -6,7 +6,7 @@ const path = require('path');
 const heard = require('./heard');
 const { lesserVersions } = require('./soundversions');
 const { loadLevels } = require('./levels');
-const { whose, loudness, onlyTheirOwn } = require('./whosaid');
+const { whose, loudness, onlyTheirOwn, plain } = require('./whosaid');
 const { studioDir } = require('./busy');
 const { Gate, Meter, writeWhole } = require('./jobs');
 
@@ -69,7 +69,7 @@ function cues(pieces, linesOf, { loud = () => null, names = true } = {}) {
   const lines = [];
   for (const p of pieces) {
     for (const line of linesOf(p.clip.path) || []) {
-      const said = line.words.filter(([word]) => !UMS.has(word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')));
+      const said = line.words.filter(([word]) => !UMS.has(plain(word)));
       // a word belongs to the piece its middle is in
       const words = said.filter(([, a, b]) => (a + b) / 2 >= p.from && (a + b) / 2 < p.to).map(([word, a, b, sure]) => {
         let text = word;
