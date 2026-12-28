@@ -179,6 +179,10 @@ It listens to the best sound at each moment: a recorder where one was running, o
 hears is kept in the shared Studio folder (`heard`), so no file is listened to twice unless you pick another engine, and
 GORILLAGEAR Studio can use the same words on a cut timeline in Premiere.
 
+Where people have a recording each, as in Studio's interviews and podcasts, it listens to all of them and says who is speaking
+when that changes ("Say who is speaking" turns that off). The folders `Guest`, `Host` and `Sam mic` say whose a recording is.
+Ums and uhs are always left out.
+
 AnySync also leaves Studio a note of each subtitle file (`subtitles` in the same folder), so an AI you have connected to Studio
 can read the words through and put them right. You can do the same by hand in Premiere or any text editor.
 
@@ -270,7 +274,7 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | `src/engine/export-multicam-xmeml.js`, `export-multicam-fcpxml.js` | Write the multicam timelines. For Premiere the cuts are multicam clips, written as PiPrompter does; more than four cameras lie in layers |
 | `src/engine/report.js` | The sync report |
 | `src/engine/edits.js` | Clips taken out on the Timeline tab, lav-only timelines |
-| `src/engine/subtitles.js`, `heard.js` | Subtitles for the timelines, and what is said in a file |
+| `src/engine/subtitles.js`, `heard.js`, `whosaid.js` | Subtitles for the timelines, what is said in a file, and by whom |
 | `src/engine/projects.js` | Shoots saved inside the app, and their folders |
 | `src/engine/projectfiles.js` | Project folders and the Premiere project made on export |
 
