@@ -25,9 +25,9 @@
     <button id="btnScan" class="btn">Scan folder</button>
     <button id="btnAnchors" class="btn" title="Use a timeline you already synced by hand in Premiere, Resolve or Final Cut">Import synced XML</button>
     <button id="btnProxies" class="btn" title="Proxy settings">Proxies</button>
-    <button id="btnSync" class="btn primary" disabled>Sync</button>
-    <button id="btnExport" class="btn" disabled>Export</button>
-    <button id="btnDeliver" class="btn" disabled title="Send the footage and synced timelines to a client through Google Drive, Dropbox or any folder">Deliver</button>
+    <button id="btnSync" class="btn primary" aria-disabled="true">Sync</button>
+    <button id="btnExport" class="btn" aria-disabled="true">Export</button>
+    <button id="btnDeliver" class="btn" aria-disabled="true" title="Send the footage and synced timelines to a client through Google Drive, Dropbox or any folder">Deliver</button>
     <button id="btnHome" class="btn hidden" title="Back to GORILLAGEAR Studio">Home</button>
     <button id="btnShowMe" class="btn" title="Show me how: practise on a made-up shoot" aria-label="Show me how">Show me how</button>
     <button id="btnFull" class="btn icon" title="Full screen (F11)" aria-label="Full screen" aria-pressed="false"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
@@ -154,11 +154,18 @@
 <div id="wholePanel" class="overlay hidden">
   <div class="dialog export-dialog">
     <h2>Export the whole project</h2>
-    <p class="muted">One Premiere project, to open in Premiere 2027. Each part has its own timeline, made from a multicam with an angle for each camera. One more timeline has all the parts in order. Every take is there in full, so nothing said is taken out.</p>
-    <div class="mc-opts">
-      <label class="switch"><input type="checkbox" id="whAutoCut"><i></i><span><b>Auto cut</b><span class="muted small-text">Changes camera in the pauses, or follows your live mix in Multicam. Change any angle afterwards</span></span></label>
+    <p class="muted">One timeline with every part in order, just as it is shown here. The cameras and sounds that aren't used come along switched off, so you can swap them in.</p>
+    <div class="step-label">Which editors are you cutting in?</div>
+    <div class="ed-chips">
+      <button type="button" class="ed-chip" data-ed="premiere"><b>Premiere Pro</b><span>Timeline to import</span></button>
+      <button type="button" class="ed-chip" data-ed="resolve"><b>DaVinci Resolve</b><span>Timeline to import</span></button>
+      <button type="button" class="ed-chip" data-ed="finalcut"><b>Final Cut Pro</b><span>Timeline to open</span></button>
     </div>
-    <p class="muted small-text">For your edited takes, or another editor, use Ready to edit in Studio.</p>
+    <div class="mc-opts">
+      <label class="switch"><input type="checkbox" id="whMulticam"><i></i><span><b>Multicam for each part</b><span class="muted small-text">One more project, for Premiere 2027 only: each part in its own timeline with a multicam inside, and one timeline with all the parts in order. Every take is there in full, not only the ones you kept</span></span></label>
+      <label id="whCutRow" class="switch"><input type="checkbox" id="whAutoCut"><i></i><span><b>Auto cut</b><span class="muted small-text">Changes camera in the pauses, or follows your live mix in Multicam. Change any angle afterwards</span></span></label>
+    </div>
+    <p class="muted small-text">Saved in the project's Edit folder. Nothing that is there already is replaced.</p>
     <div id="wholeResult" class="export-result"></div>
     <div class="dialog-actions">
       <button id="btnWholeClose" class="btn">Close</button>

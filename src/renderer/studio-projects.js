@@ -60,26 +60,60 @@ const Studio = (() => {
     if (gaps.length) toast(`Not in it yet: ${gaps.map((p) => p.name).join(', ')}.`, true);
   }
 
-  // ---------- the whole project, for Premiere
+  // ---------- the whole project, for an editor
+  const chips = () => $$('#wholePanel .ed-chip');
+  const anyEditor = () => chips().some((b) => exportPrefs.editors[b.dataset.ed]);
+  const wantsMulticam = () => !!(api.multicamOn && exportPrefs.wholeMulticam);
+  function drawExport() {
+    for (const b of chips()) { const on = !!exportPrefs.editors[b.dataset.ed]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+    const multicam = wantsMulticam();
+    $('#wholePanel .mc-opts').classList.toggle('hidden', !api.multicamOn);
+    $('#whMulticam').checked = multicam;
+    $('#whAutoCut').checked = !!exportPrefs.cut;
+    $('#whCutRow').classList.toggle('hidden', !multicam);
+    whyOff('#btnWholeGo', multicam || anyEditor() ? '' : 'Pick at least one editor first.');
+  }
   function openExport() {
     $('#wholeResult').innerHTML = '';
-    $('#whAutoCut').checked = !!exportPrefs.cut;
-    $('#whAutoCut').closest('.mc-opts').classList.toggle('hidden', !api.multicamOn);
+    drawExport();
     $('#wholePanel').classList.remove('hidden');
   }
+  const HOW = {
+    premiere: 'In Premiere, open your project, then File, Import.',
+    resolve: 'In Resolve, open your project, then File, Import, Timeline.',
+    finalcut: 'On your Mac, open the .fcpxml with Final Cut.',
+  };
+  const last = (p) => p.split(/[\\/]/).pop();
+  const saved = (file) => `<div>Saved <a data-file="${esc(file)}">${esc(last(file))}</a></div>`;
   async function exportWhole() {
-    exportPrefs.cut = $('#whAutoCut').checked;
-    saveExportPrefs();
-    busy('Reading the recordings', '', null);
-    const made = await guard(() => api.exportStudioProject(state.whole.id, { autoCut: exportPrefs.cut }));
+    const { id } = state.whole, parts = [];
+    let dir = null;
+    $('#wholeResult').innerHTML = '';
+    busy('Reading the footage', '', null);
+    if (anyEditor()) { const made = await guard(() => api.exportStudioProject(id, exportPrefs.editors)); if (made) { dir = made.dir; parts.push(aboutJoined(made)); } }
+    if (wantsMulticam()) { const made = await guard(() => api.exportStudioMulticam(id, { autoCut: !!exportPrefs.cut })); if (made) { dir = made.dir; parts.push(aboutMulticam(made)); } }
     idle();
-    if (!made) return;
-    state.lastOutDir = made.dir;
-    $('#wholeResult').innerHTML = `<div>Saved <a data-file="${esc(made.file)}">${esc(made.file.split(/[\\/]/).pop())}</a> · <a data-open="${esc(made.dir)}">Open the folder</a></div>
-      <div class="muted">${made.parts} part${made.parts === 1 ? '' : 's'}, ${made.takes} take${made.takes === 1 ? '' : 's'}. Open it in Premiere: the parts are in Sequences.</div>${made.notes.map((n) => `<div class="muted">${esc(n)}</div>`).join('')}`;
+    if (!dir) return;
+    state.lastOutDir = dir;
+    $('#wholeResult').innerHTML = `${parts.join('')}<div><a data-open="${esc(dir)}">Open the folder</a></div>`;
   }
+  const several = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+  const aboutMulticam = (made) => `${saved(made.file)}<div class="muted">${several(made.parts, 'part')}, ${several(made.takes, 'take')}. Open it in Premiere: the parts are in Sequences.</div>${made.notes.map((n) => `<div class="muted">${esc(n)}</div>`).join('')}`;
+  function aboutJoined(made) {
+    const n = made.missing.length;
+    const files = made.files.map(({ file, editors }) => `${saved(file)}<div class="muted">${editors.map((e) => HOW[e]).join(' ')}</div>`).join('');
+    const lost = n ? `<div class="warn">${n === 1 ? 'One file couldn\'t be read, so it isn\'t' : `${n} files couldn't be read, so they aren't`} in it: ${esc(made.missing.slice(0, 3).map(last).join(', '))}${n > 3 ? ' and more' : ''}. Is a drive unplugged?</div>` : '';
+    return files + lost;
+  }
+  $('#wholePanel').addEventListener('click', (e) => {
+    const chip = e.target.closest('.ed-chip'), { file, open } = e.target.dataset;
+    if (chip) { exportPrefs.editors[chip.dataset.ed] = !exportPrefs.editors[chip.dataset.ed]; saveExportPrefs(); drawExport(); }
+    else if (file) api.showInFolder(file);
+    else if (open) api.openPath(open);
+  });
+  $('#whMulticam').addEventListener('change', (e) => { exportPrefs.wholeMulticam = e.target.checked; saveExportPrefs(); drawExport(); });
+  $('#whAutoCut').addEventListener('change', (e) => { exportPrefs.cut = e.target.checked; saveExportPrefs(); });
   $('#btnWholeGo').addEventListener('click', exportWhole);
-  $('#wholeResult').addEventListener('click', (e) => { const { file, open } = e.target.dataset; if (file) api.showInFolder(file); else if (open) api.openPath(open); });
   $('#btnWholeClose').addEventListener('click', () => $('#wholePanel').classList.add('hidden'));
 
   /** One recording as a shoot of its own: on the timeline if it has been synced, or else ready to be. */

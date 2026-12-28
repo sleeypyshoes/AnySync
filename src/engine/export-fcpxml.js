@@ -43,11 +43,18 @@ function exportFcpxml(tl, result, opts = {}) {
       const a = asset(c);
       const inF = Math.min(a.durF - 1, F(it.inSec));
       const durF = Math.max(1, Math.min(it.durF, a.durF - inF));
-      const extra = c.kind === 'video' ? ' tcFormat="NDF"' : ' audioRole="dialogue"';
       const marker = it.flag === 'estimated' ? `<marker start="${T(a.startF + inF)}" duration="${T(1)}" value="${esc(it.note || 'Estimated')}"/>` : '';
       const note = it.note ? `<note>${esc(it.note)}</note>` : '';
-      inner += `            <asset-clip ref="${a.id}" lane="${laneOf(it.deviceId)}" offset="${T(it.startF)}" name="${esc(c.name.replace(/\.[^.]+$/, ''))}" start="${T(a.startF + inF)}" duration="${T(durF)}"${extra}>${note}${marker}</asset-clip>\n`;
+      // picture and sound are one clip, unless only one of them is used or only one is switched on
+      const apart = it.only ? [it.only] : c.kind === 'video' && !!it.videoOff !== !!it.audioOff ? ['video', 'audio'] : [null];
+      for (const only of apart) {
+        const sound = only === 'audio', off = sound ? it.audioOff : it.videoOff;
+        const extra = (c.kind === 'video' ? ' tcFormat="NDF"' : '') + (c.kind !== 'video' || sound ? ' audioRole="dialogue"' : '') + (only && c.kind === 'video' ? ` srcEnable="${only}"` : '') + (off ? ' enabled="0"' : '');
+        inner += `            <asset-clip ref="${a.id}" lane="${laneOf(sound && it.soundId ? it.soundId : it.deviceId)}" offset="${T(it.startF)}" name="${esc(c.name.replace(/\.[^.]+$/, ''))}" start="${T(a.startF + inF)}" duration="${T(durF)}"${extra}>${note}${marker}</asset-clip>\n`;
+      }
     }
+    // in a gap, its markers come after the clips that hang from it
+    for (const m of seq.marks || []) inner += `            <marker start="${T(m.startF)}" duration="${T(1)}" value="${esc(m.name)}"/>\n`;
     projects += `      <project name="${esc(seq.name)}">\n        <sequence format="${seqFormat}" duration="${T(total)}" tcStart="${T(tcStart)}" tcFormat="NDF" audioLayout="stereo" audioRate="48k">\n          <spine>\n` +
       `            <gap name="Gap" offset="${T(tcStart)}" start="0s" duration="${T(total)}">\n${inner.replace(/^ {12}/gm, '              ')}            </gap>\n          </spine>\n        </sequence>\n      </project>\n`;
   }

@@ -10,6 +10,7 @@ const { runShoot } = require('./shootjob');
 const { readSync } = require('./syncfile');
 const { rateInfo } = require('./timeline');
 const { writeWhole } = require('./jobs');
+const { editFolder } = require('./joined');
 const { blankProject, packProject, yearFor } = require('./projectfiles');
 const { exportPremiereProject, CAN_WRITE } = require('./export-premiere-project');
 
@@ -25,15 +26,6 @@ function shapeOf(syncs) {
   return { rate: rateInfo(fps), width: big.width, height: big.height };
 }
 
-/** Where it is saved: the Edit folder of Studio's own project folder, or else a folder beside the recordings. */
-function wholeProjectDir(dirs) {
-  for (let at = path.dirname(dirs[0]); ; at = path.dirname(at)) {
-    if (fs.existsSync(path.join(at, 'project.json')) && dirs.every((d) => d.startsWith(at + path.sep))) return path.join(at, 'Edit');
-    if (at === path.dirname(at)) break;
-  }
-  return path.join(dirs.length > 1 ? engine.commonFolder(dirs.map((d) => path.join(d, 'x'))) : path.dirname(dirs[0]), 'Whole project');
-}
-
 /** The project's recordings that can be lined up here, in the order of its parts. */
 const filmed = (project) => project.parts.flatMap((p) => p.recordings.filter((r) => r.dir && r.pictures).map((r) => r.dir));
 
@@ -42,14 +34,14 @@ const filmed = (project) => project.parts.flatMap((p) => p.recordings.filter((r)
  * options:
  *   autoCut       cut each take between its cameras (default: true); without it each is one long clip
  *   premiereYear  the Premiere the person edits with (default: worked out)
- *   outDir        where to save it (default: wholeProjectDir)
+ *   outDir        where to save it (default: editFolder)
  *   cacheDir, appVersion
  *   onProgress    gets { stage, detail, fraction }
  * Returns { file, dir, parts, takes, notes: [text] }: notes say what was left out, and why.
  */
 async function exportWholeProject(project, { autoCut = true, premiereYear, outDir, cacheDir, appVersion, onProgress = () => {} } = {}) {
   const year = yearFor(premiereYear);
-  if (!CAN_WRITE.includes(year)) throw new Error(`The whole project can only be made for Premiere ${CAN_WRITE.join(' or ')}. For another editor, use Ready to edit in Studio.`);
+  if (!CAN_WRITE.includes(year)) throw new Error(`The whole project can only be made with multicams for Premiere ${CAN_WRITE.join(' or ')}. For another editor, pick it above and leave Multicam for each part off.`);
   const notes = [], parts = [], count = filmed(project).length;
   if (!count) throw new Error('None of this project\'s filming is on this computer.');
   let done = 0;
@@ -93,7 +85,7 @@ async function exportWholeProject(project, { autoCut = true, premiereYear, outDi
     if (takes.length) laid.push({ name: p.label, takes: nameTakes(p.label, takes) });
   }
   if (!laid.length) throw new Error(`There was nothing to put in it. ${notes.join(' ')}`);
-  const dir = outDir || wholeProjectDir(filmed(project));
+  const dir = outDir || editFolder(filmed(project));
   const file = engine.freeProject(path.join(dir, engine.safeName(project.name)));
   fs.mkdirSync(dir, { recursive: true });
   writeWhole(file, packProject(exportPremiereProject({ ...shape, autoCut, takes: laid.flatMap((p) => p.takes) }, null, null, {
@@ -119,4 +111,4 @@ function nameTakes(part, takes) {
   });
 }
 
-module.exports = { exportWholeProject, wholeProjectDir, filmed };
+module.exports = { exportWholeProject, filmed };

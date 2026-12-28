@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 const { makePracticeShoot } = require('../src/engine/practice-shoot');
-const { exportWholeProject, wholeProjectDir } = require('../src/engine/wholeproject');
+const { exportWholeProject } = require('../src/engine/wholeproject');
 const { syncedAt } = require('../src/engine/syncfile');
 const { readProject } = require('./read-premiere');
 
@@ -67,9 +67,8 @@ const lengthOf = (t) => Math.max(...t.video[0].clips.map((c) => c.end));
     const again = await exportWholeProject(project, options);
     check('made again, it goes beside the one that may hold an edit', path.basename(again.file) === 'Bike review 2.prproj' && fs.readFileSync(out.file, 'utf8') === 'somebody\'s edit');
     const said = (p, o) => exportWholeProject(p, { ...options, ...o }).then(() => '', (e) => e.message);
-    check('another Premiere is told what to use', /Premiere 2027.*Ready to edit in Studio/.test(await said(project, { premiereYear: 2025 })));
+    check('another Premiere is told what to use', /Premiere 2027.*For another editor/.test(await said(project, { premiereYear: 2025 })));
     check('with nothing filmed here it says so', /filming is on this computer/.test(await said({ name: 'Empty', parts: [project.parts[2], project.parts[3]] })));
-    check('outside a project\'s folder it is saved beside the recordings', wholeProjectDir([path.join(dir, 'x', 'one'), path.join(dir, 'x', 'two')]) === path.join(dir, 'x', 'Whole project'));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   console.log(failed ? `${failed} failed` : 'all checks passed');
   process.exit(failed ? 1 : 0);
