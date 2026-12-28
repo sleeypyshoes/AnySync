@@ -60,6 +60,43 @@ const Studio = (() => {
     if (gaps.length) toast(`Not in it yet: ${gaps.map((p) => p.name).join(', ')}.`, true);
   }
 
+  // ---------- the whole project, for an editor
+  const chips = () => $$('#wholePanel .ed-chip');
+  function drawExport() {
+    for (const b of chips()) { const on = !!exportPrefs.editors[b.dataset.ed]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+    whyOff('#btnWholeGo', chips().some((b) => b.classList.contains('on')) ? '' : 'Pick at least one editor first.');
+  }
+  function openExport() {
+    $('#wholeResult').innerHTML = '';
+    drawExport();
+    $('#wholePanel').classList.remove('hidden');
+  }
+  const HOW = {
+    premiere: 'In Premiere, open your project, then File, Import.',
+    resolve: 'In Resolve, open your project, then File, Import, Timeline.',
+    finalcut: 'On your Mac, open the .fcpxml with Final Cut.',
+  };
+  const last = (p) => p.split(/[\\/]/).pop();
+  async function exportWhole() {
+    busy('Reading the footage', '', null);
+    const made = await guard(() => api.exportStudioProject(state.whole.id, exportPrefs.editors));
+    idle();
+    if (!made) return;
+    state.lastOutDir = made.dir;
+    const n = made.missing.length;
+    const files = made.files.map(({ file, editors }) => `<div>Saved <a data-file="${esc(file)}">${esc(last(file))}</a></div><div class="muted">${editors.map((e) => HOW[e]).join(' ')}</div>`).join('');
+    const lost = n ? `<div class="warn">${n === 1 ? 'One file couldn\'t be read, so it isn\'t' : `${n} files couldn't be read, so they aren't`} in it: ${esc(made.missing.slice(0, 3).map(last).join(', '))}${n > 3 ? ' and more' : ''}. Is a drive unplugged?</div>` : '';
+    $('#wholeResult').innerHTML = `${files}${lost}<div><a data-open="${esc(made.dir)}">Open the folder</a></div>`;
+  }
+  $('#wholePanel').addEventListener('click', (e) => {
+    const chip = e.target.closest('.ed-chip'), { file, open } = e.target.dataset;
+    if (chip) { exportPrefs.editors[chip.dataset.ed] = !exportPrefs.editors[chip.dataset.ed]; saveExportPrefs(); drawExport(); }
+    else if (file) api.showInFolder(file);
+    else if (open) api.openPath(open);
+  });
+  $('#btnWholeGo').addEventListener('click', exportWhole);
+  $('#btnWholeClose').addEventListener('click', () => $('#wholePanel').classList.add('hidden'));
+
   /** One recording as a shoot of its own: on the timeline if it has been synced, or else ready to be. */
   async function openRecording(dir) {
     if (dir === state.root) $('#projectsPanel').classList.add('hidden');
@@ -75,6 +112,6 @@ const Studio = (() => {
   // Studio, or an AI in it, asks for a project to be shown
   document.addEventListener('studio-shows', (e) => { const m = /^project:(.+)$/.exec(e.detail || ''); if (m) { asked = true; openWhole(m[1]); } });
 
-  return { FOLDER, refresh, draw, asked: () => asked, count: () => current().length };
+  return { FOLDER, refresh, draw, openExport, asked: () => asked, count: () => current().length };
 })();
 window.Studio = Studio;

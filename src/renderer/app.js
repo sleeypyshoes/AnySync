@@ -369,7 +369,7 @@ function loadExportPrefs() {
 let exportPrefs = loadExportPrefs();
 const saveExportPrefs = () => localStorage.setItem('anysync.exportPrefs', JSON.stringify(exportPrefs));
 function readExportForm() {
-  for (const b of $$('.ed-chip')) exportPrefs.editors[b.dataset.ed] = b.classList.contains('on');
+  for (const b of $$('#exportPanel .ed-chip')) exportPrefs.editors[b.dataset.ed] = b.classList.contains('on');
   exportPrefs.sound = soundChoice();
   exportPrefs.multicam = $('#exMulticam').checked;
   exportPrefs.cut = $('#exAutoCut').checked;
@@ -384,7 +384,7 @@ function readExportForm() {
 }
 const exportCameras = () => state.devices.filter((d) => d.clips.some((c) => c.kind === 'video'));
 function showExportForm() {
-  for (const b of $$('.ed-chip')) { const on = !!exportPrefs.editors[b.dataset.ed]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+  for (const b of $$('#exportPanel .ed-chip')) { const on = !!exportPrefs.editors[b.dataset.ed]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
   $('#fmtSound').value = exportPrefs.sound;
   $('#exMulticam').checked = !!exportPrefs.multicam;
   $('#exAutoCut').checked = !!exportPrefs.cut;
@@ -428,7 +428,7 @@ function updateExportSummary() {
   $('#exMoreSum').textContent = '· ' + bits.join(', ');
   $('#reviewOpts').classList.toggle('hidden', !$('#fmtReview').checked);
   renderLavList();
-  const editors = $$('.ed-chip.on').length;
+  const editors = $$('#exportPanel .ed-chip.on').length;
   const several = exportCameras().length > 1;
   $('.mc-opts').classList.toggle('hidden', !api.multicamOn);
   $('#exMulticam').disabled = !several || !editors;
@@ -953,12 +953,28 @@ function showTab(name) {
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
 }
 
+/** Switches a button off and keeps why, which it says when it is pointed at or pressed. No reason: it is on. */
+function whyOff(id, why) {
+  const b = $(id);
+  if (b.dataset.about === undefined) b.dataset.about = b.title;
+  b.setAttribute('aria-disabled', String(!!why));
+  b.title = why || b.dataset.about;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('.btn[aria-disabled="true"]');
+  if (!b) return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  toast(b.title, true);
+}, true);
+
 function render() {
   if (clipCount()) state.whole = null;   // a shoot was opened over it
-  $('#btnSync').disabled = !clipCount();
+  whyOff('#btnSync', clipCount() ? '' : state.whole ? 'Each recording in this project is synced on its own. To sync one again, press Shoots and open that recording.' : 'There is nothing to sync yet. Scan a folder or drop your shoot here first.');
   $('#btnSync').textContent = state.synced && !state.stale ? 'Sync again' : 'Sync';
-  $('#btnExport').disabled = !state.synced || state.stale;
-  $('#btnDeliver').disabled = !state.synced || state.stale;
+  const first = state.whole ? '' : !clipCount() ? 'There is nothing here yet. Scan a folder or drop your shoot here, then press Sync.'
+    : !state.synced ? 'Press Sync first. Then this is ready.' : state.stale ? 'The tracks changed since the last sync. Press Sync again first.' : '';
+  whyOff('#btnExport', first);
+  whyOff('#btnDeliver', first || (state.whole ? 'Deliver sends one recording at a time. Press Shoots and open the recording to send, or press Export to make the whole project for your editor.' : ''));
   renderStatus();
   renderTracks();
   renderTimeline();
@@ -1304,7 +1320,7 @@ function took(ms) {
 $('#btnScan').addEventListener('click', scanFolder);
 $('#btnAnchors').addEventListener('click', importAnchors);
 $('#btnSync').addEventListener('click', runSync);
-$('#btnExport').addEventListener('click', openExportPanel);
+$('#btnExport').addEventListener('click', () => (state.whole ? Studio.openExport() : openExportPanel()));
 $('#btnExportChange').addEventListener('click', changeExportDir);
 $('#btnExportClose').addEventListener('click', () => $('#exportPanel').classList.add('hidden'));
 $('#btnExportGo').addEventListener('click', runExport);
@@ -1315,7 +1331,7 @@ $('#pjPickTemplate').addEventListener('click', async () => {
 });
 $('#pjClearTemplate').addEventListener('click', () => { exportPrefs.template = null; saveExportPrefs(); showExportForm(); });
 $('#exportPanel').addEventListener('click', (e) => {
-  const chip = e.target.closest('.ed-chip');
+  const chip = e.target.closest('#exportPanel .ed-chip');
   if (!chip) return;
   chip.classList.toggle('on');
   chip.setAttribute('aria-pressed', String(chip.classList.contains('on')));
