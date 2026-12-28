@@ -106,9 +106,10 @@ const properties = (entries) => el(v('Node', 1), el(v('Properties', 1), Object.e
  *   result   the sync, for every clip
  *   blank    the blank project's XML, as writePremiereProject fills it in
  *   target   where the project will be saved
+ *   cutdown  the PiPrompter's edit, from readCutdown(), to be a timeline of its own beside the takes
  * Returns the project's XML.
  */
-function exportPremiereProject(mc, result, tl, { blank, target }) {
+function exportPremiereProject(mc, result, tl, { blank, target, cutdown = null }) {
   const objects = [];
   // numbers already used in the blank
   let nextObject = Math.max(...[...blank.matchAll(/ObjectID="(\d+)"/g)].map((m) => Number(m[1]))) + 1;
@@ -328,10 +329,10 @@ function exportPremiereProject(mc, result, tl, { blank, target }) {
   };
   /** Frames a to b of a take, as ticks into a recording's file. */
   const within = (p, a, b) => ({ a: T(p.inF + a - p.startF), b: T(p.inF + b - p.startF) });
-  const filmPiece = (t, track, p, a, b, linked, shiftF = 0) => {
+  const filmPiece = (t, track, p, a, b, linked, shiftF = 0, label = p.clip.name) => {
     const f = file(p.clip), end = lastFrame(p, a, b, f.filmTicks);
     const fit = f.size[0] !== mc.width || f.size[1] !== mc.height;   // "Scale to Frame Size", as a camera's picture stays its own size without
-    return t.picture(track, a - shiftF, end - shiftF, clip('VideoClip', f.picture, ticksPerFrame, { markers: f.markers, fit, ...within(p, a, end) }), f.master, f.name, f.size, linked);
+    return t.picture(track, a - shiftF, end - shiftF, clip('VideoClip', f.picture, ticksPerFrame, { markers: f.markers, fit, ...within(p, a, end) }), f.master, label, f.size, linked);
   };
 
   /** A track for each sound a device can have at once: one, unless it records separate channels. */
@@ -392,6 +393,27 @@ function exportPremiereProject(mc, result, tl, { blank, target }) {
     return t.done(take.endF - take.startF);
   }
 
+  /** The PiPrompter's edit, made of the files themselves. */
+  function edit(cut) {
+    const t = timeline(cut.name), groups = new Map();
+    // the channels of a stereo sound are one piece here, and one each in the XML
+    const heardAs = (i) => soundsOf(i.clip).findIndex((s) => s.channels[0] === i.channel);
+    const tracks = cut.tracks.map(({ kind, items }) => ({ kind, items: kind === 'video' ? items : items.filter((i) => heardAs(i) >= 0) })).filter((x) => x.items.length);
+    for (const i of tracks.flatMap((x) => x.items)) groups.set(i.group, { size: (groups.get(i.group) || { size: 0 }).size + 1, refs: [] });
+    for (const { kind, items } of tracks) {
+      const track = t.track(kind, (tl.tracks.find((d) => d.deviceId === items[0].clip.deviceId) || {}).name);
+      for (const i of items) {
+        const group = groups.get(i.group), linked = group.size > 1;
+        if (kind === 'video') { group.refs.push(filmPiece(t, track, i, i.startF, i.endF, linked, 0, i.label)); continue; }
+        const f = file(i.clip), n = heardAs(i), one = f.sounds[n], end = lastFrame(i, i.startF, i.endF, f.soundTicks);
+        group.refs.push(t.heard(track, i.startF, end, clip('AudioClip', f.sound, SOUND, { markers: f.markers, sound: one.channels, layout: one.layout, ...within(i, i.startF, end) }),
+          f.master, i.label, one.layout, { linked, off: !i.on, group: n }));
+      }
+    }
+    for (const { refs } of groups.values()) t.link(refs);
+    return t.done(cut.lengthF);
+  }
+
   // ---- the project ----
   const devices = (wantVideo) => tl.tracks.filter((t) => !!t.hasVideo === wantVideo).map((t) => {
     const clips = result.clips.filter((c) => c.deviceId === t.deviceId).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
@@ -401,10 +423,10 @@ function exportPremiereProject(mc, result, tl, { blank, target }) {
   const footage = devices(true), audio = devices(false);
   if (footage.length) top.push(bin('Footage', footage));
   if (audio.length) top.push(bin('Audio', audio));
-  top.push(bin('Sequences', mc.takes.map((take) => {
+  top.push(bin('Sequences', [...(cutdown ? [edit(cutdown).item] : []), ...mc.takes.map((take) => {
     const synced = everythingInSync(take), angles = take.cameras.length > 1 ? multicam(take) : null;
     return bin(take.folder, [cuts(take, synced, angles), ...(angles ? [angles] : []), synced].map((x) => x.item));
-  })));
+  })]));
 
   const items = write(el(v('ProjectItemContainer', 1), list('Items', 'Item', top)), 2);
   const fill = (xml, find, put) => { if (xml.split(find).length !== 2) throw new Error('The blank Premiere project is not as expected.'); return xml.split(find).join(put); };

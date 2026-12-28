@@ -75,7 +75,7 @@ another computer carries on from it without syncing again.
 In Export, pick the editors you cut in (Premiere Pro, DaVinci Resolve, Final Cut Pro)
 and press Export. Each brings its timeline and a project folder named after the shoot:
 a Premiere Pro project (made from a blank Premiere 2026 or 2027 project, to match the newest Premiere on the computer; choose your own template
-folder for older versions or other layouts), a DaVinci Resolve folder and a Final Cut Pro
+folder for older versions or other layouts; for Premiere 2027 the timelines are already in it, with the PiPrompter's edit of the shoot when there is one), a DaVinci Resolve folder and a Final Cut Pro
 folder. These go in the shoot's main folder, beside `SYNCS`, and the timelines in an `XML`
 folder inside `SYNCS`. If you pick another folder to save to, everything goes in there. Your choices are remembered.
 
@@ -272,6 +272,7 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | `src/engine/edits.js` | Clips taken out on the Timeline tab, lav-only timelines |
 | `src/engine/subtitles.js`, `heard.js` | Subtitles for the timelines, and what is said in a file |
 | `src/engine/projects.js` | Shoots saved inside the app, and their folders |
+| `src/engine/cutdown.js` | Reads the PiPrompter's edit of a shoot, to put in the Premiere project |
 | `src/engine/projectfiles.js` | Project folders and the Premiere project made on export |
 
 ## Licence

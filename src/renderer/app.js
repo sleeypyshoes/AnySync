@@ -484,7 +484,7 @@ async function runExport() {
   box.innerHTML = `<div>Saved ${res.files.length} file${res.files.length === 1 ? '' : 's'} · <a data-open="${esc(dir)}">Open the folder</a></div>` +
     res.files.map((f) => `<div><a data-file="${esc(f)}">${esc(shown(f))}</a></div>`).join('') +
     (res.projects && (res.projects.made.length || res.projects.kept.length) ? `<div class="muted">${[
-      res.projects.premiere ? `Premiere project: <a data-file="${esc(res.projects.premiere)}">${esc(shown(res.projects.premiere))}</a>${res.projects.kept.includes(res.projects.premiere) ? ' (already there, left as it was)' : res.projects.premiereYear ? `, for Premiere ${res.projects.premiereYear}` : ''}. ${res.projects.finished.length ? 'Open it: the synced takes and the cuts are already in it.' : 'Open it and import the .xml.'}` : '',
+      res.projects.premiere ? `Premiere project: <a data-file="${esc(res.projects.premiere)}">${esc(shown(res.projects.premiere))}</a>${res.projects.kept.includes(res.projects.premiere) ? ' (already there, left as it was)' : res.projects.premiereYear ? `, for Premiere ${res.projects.premiereYear}` : ''}. ${res.projects.finished.length ? 'Open it: the timelines are already in it, in the Sequences bin.' : 'Open it and import the .xml.'}` : '',
       res.projects.earlierPremiere ? `An earlier project is still in <a data-file="${esc(res.projects.earlierPremiere)}">${esc(shown(res.projects.earlierPremiere))}</a>, untouched.` : '',
       res.projects.resolve ? 'Resolve folder made, with how to open it.' : '',
       res.projects.finalcut ? 'Final Cut folder made: open the .fcpxml on your Mac and the library is made there.' : '',

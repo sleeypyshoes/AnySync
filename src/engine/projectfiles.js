@@ -10,7 +10,8 @@
 //   Your template  any folder you keep as a starting point: copied in, its own Premiere
 //                  project renamed for the shoot, timelines put in its XML folder
 //
-// An existing project file is never replaced: it may already hold an edit.
+// An existing project file is never replaced: it may already hold an edit. The one exception is a
+// blank one made here that nobody has saved over, which holds nothing.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -68,9 +69,20 @@ function blankProject(target, year) {
 /** Premiere saves its projects as gzipped XML. */
 const packProject = (xml) => zlib.gzipSync(Buffer.from(xml, 'utf8'));
 
+/** True for a blank project exactly as made here, wherever it was made. False while Premiere has it open. */
+function isUntouchedBlank(file) {
+  if (fs.existsSync(file.replace(/\.prproj$/i, '.prlock'))) return false;
+  let xml;
+  try { xml = zlib.gunzipSync(fs.readFileSync(file)).toString('utf8'); } catch (_) { return false; }
+  return BLANK_YEARS.some((year) => {
+    const parts = fs.readFileSync(blankFor(year), 'utf8').replace(/\r\n/g, '\n').split(/\{\{\w+\}\}/);
+    return new RegExp(`^${parts.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^<>]*')}$`).test(xml);
+  });
+}
+
 /** Writes a blank Premiere Pro project at target. */
 function writePremiereProject(target, year = yearFor()) {
-  if (fs.existsSync(target)) return { path: target, kept: true };
+  if (fs.existsSync(target) && !isUntouchedBlank(target)) return { path: target, kept: true };
   writeWhole(target, packProject(blankProject(target, year)));
   return { path: target, kept: false, year };
 }
