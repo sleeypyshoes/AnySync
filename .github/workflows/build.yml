@@ -37,7 +37,7 @@ jobs:
         include:
           - os: windows-latest
             script: release:win
-          - os: macos-15
+          - os: macos-26
             script: release:mac
     runs-on: ${{ matrix.os }}
     steps:
