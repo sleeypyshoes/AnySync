@@ -161,6 +161,10 @@
       <button type="button" class="ed-chip" data-ed="resolve"><b>DaVinci Resolve</b><span>Timeline to import</span></button>
       <button type="button" class="ed-chip" data-ed="finalcut"><b>Final Cut Pro</b><span>Timeline to open</span></button>
     </div>
+    <div class="mc-opts">
+      <label class="switch"><input type="checkbox" id="whMulticam"><i></i><span><b>Multicam for each part</b><span class="muted small-text">One more project, for Premiere 2027 only: each part in its own timeline with a multicam inside, and one timeline with all the parts in order. Every take is there in full, not only the ones you kept</span></span></label>
+      <label id="whCutRow" class="switch"><input type="checkbox" id="whAutoCut"><i></i><span><b>Auto cut</b><span class="muted small-text">Changes camera in the pauses, or follows your live mix in Multicam. Change any angle afterwards</span></span></label>
+    </div>
     <p class="muted small-text">Saved in the project's Edit folder. Nothing that is there already is replaced.</p>
     <div id="wholeResult" class="export-result"></div>
     <div class="dialog-actions">

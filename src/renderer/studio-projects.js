@@ -62,9 +62,16 @@ const Studio = (() => {
 
   // ---------- the whole project, for an editor
   const chips = () => $$('#wholePanel .ed-chip');
+  const anyEditor = () => chips().some((b) => exportPrefs.editors[b.dataset.ed]);
+  const wantsMulticam = () => !!(api.multicamOn && exportPrefs.wholeMulticam);
   function drawExport() {
     for (const b of chips()) { const on = !!exportPrefs.editors[b.dataset.ed]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
-    whyOff('#btnWholeGo', chips().some((b) => b.classList.contains('on')) ? '' : 'Pick at least one editor first.');
+    const multicam = wantsMulticam();
+    $('#wholePanel .mc-opts').classList.toggle('hidden', !api.multicamOn);
+    $('#whMulticam').checked = multicam;
+    $('#whAutoCut').checked = !!exportPrefs.cut;
+    $('#whCutRow').classList.toggle('hidden', !multicam);
+    whyOff('#btnWholeGo', multicam || anyEditor() ? '' : 'Pick at least one editor first.');
   }
   function openExport() {
     $('#wholeResult').innerHTML = '';
@@ -77,16 +84,26 @@ const Studio = (() => {
     finalcut: 'On your Mac, open the .fcpxml with Final Cut.',
   };
   const last = (p) => p.split(/[\\/]/).pop();
+  const saved = (file) => `<div>Saved <a data-file="${esc(file)}">${esc(last(file))}</a></div>`;
   async function exportWhole() {
+    const { id } = state.whole, parts = [];
+    let dir = null;
+    $('#wholeResult').innerHTML = '';
     busy('Reading the footage', '', null);
-    const made = await guard(() => api.exportStudioProject(state.whole.id, exportPrefs.editors));
+    if (anyEditor()) { const made = await guard(() => api.exportStudioProject(id, exportPrefs.editors)); if (made) { dir = made.dir; parts.push(aboutJoined(made)); } }
+    if (wantsMulticam()) { const made = await guard(() => api.exportStudioMulticam(id, { autoCut: !!exportPrefs.cut })); if (made) { dir = made.dir; parts.push(aboutMulticam(made)); } }
     idle();
-    if (!made) return;
-    state.lastOutDir = made.dir;
+    if (!dir) return;
+    state.lastOutDir = dir;
+    $('#wholeResult').innerHTML = `${parts.join('')}<div><a data-open="${esc(dir)}">Open the folder</a></div>`;
+  }
+  const several = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+  const aboutMulticam = (made) => `${saved(made.file)}<div class="muted">${several(made.parts, 'part')}, ${several(made.takes, 'take')}. Open it in Premiere: the parts are in Sequences.</div>${made.notes.map((n) => `<div class="muted">${esc(n)}</div>`).join('')}`;
+  function aboutJoined(made) {
     const n = made.missing.length;
-    const files = made.files.map(({ file, editors }) => `<div>Saved <a data-file="${esc(file)}">${esc(last(file))}</a></div><div class="muted">${editors.map((e) => HOW[e]).join(' ')}</div>`).join('');
+    const files = made.files.map(({ file, editors }) => `${saved(file)}<div class="muted">${editors.map((e) => HOW[e]).join(' ')}</div>`).join('');
     const lost = n ? `<div class="warn">${n === 1 ? 'One file couldn\'t be read, so it isn\'t' : `${n} files couldn't be read, so they aren't`} in it: ${esc(made.missing.slice(0, 3).map(last).join(', '))}${n > 3 ? ' and more' : ''}. Is a drive unplugged?</div>` : '';
-    $('#wholeResult').innerHTML = `${files}${lost}<div><a data-open="${esc(made.dir)}">Open the folder</a></div>`;
+    return files + lost;
   }
   $('#wholePanel').addEventListener('click', (e) => {
     const chip = e.target.closest('.ed-chip'), { file, open } = e.target.dataset;
@@ -94,6 +111,8 @@ const Studio = (() => {
     else if (file) api.showInFolder(file);
     else if (open) api.openPath(open);
   });
+  $('#whMulticam').addEventListener('change', (e) => { exportPrefs.wholeMulticam = e.target.checked; saveExportPrefs(); drawExport(); });
+  $('#whAutoCut').addEventListener('change', (e) => { exportPrefs.cut = e.target.checked; saveExportPrefs(); });
   $('#btnWholeGo').addEventListener('click', exportWhole);
   $('#btnWholeClose').addEventListener('click', () => $('#wholePanel').classList.add('hidden'));
 

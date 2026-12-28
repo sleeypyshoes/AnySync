@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('anysync', {
   studioProjects: call('studio-projects'),
   studioProject: call('studio-project'),
   exportStudioProject: call('studio-project-export'),
+  exportStudioMulticam: call('studio-project-multicam'),
   carrySettings: call('carry-settings'),
   pickXml: call('pick-xml'),
   pickOutDir: call('pick-outdir'),

@@ -352,7 +352,7 @@ function renderLavList() {
     : '<div class="warn small-text">There are no separate sound recorders in this shoot, so a lav-only timeline would have no sound.</div>';
 }
 // Export choices are remembered, so most days it's open and press Export. ("autoCut" was kept as off by versions that hid it, so it is "cut" now.)
-const EXPORT_DEFAULTS = { editors: { premiere: true, resolve: false, finalcut: false }, multicam: true, cut: true, projectFolders: true, template: null, sound: 'all', report: true, subtitles: false, subsEngine: null, review: false, reviewSeq: 'tight', reviewSize: '720' };
+const EXPORT_DEFAULTS = { editors: { premiere: true, resolve: false, finalcut: false }, multicam: true, wholeMulticam: false, cut: true, projectFolders: true, template: null, sound: 'all', report: true, subtitles: false, subsEngine: null, review: false, reviewSeq: 'tight', reviewSize: '720' };
 function loadExportPrefs() {
   let p = null;
   try { p = JSON.parse(localStorage.getItem('anysync.exportPrefs') || 'null'); } catch (_) { p = null; }
