@@ -352,7 +352,7 @@ function renderLavList() {
     : '<div class="warn small-text">There are no separate sound recorders in this shoot, so a lav-only timeline would have no sound.</div>';
 }
 // Export choices are remembered, so most days it's open and press Export. ("autoCut" was kept as off by versions that hid it, so it is "cut" now.)
-const EXPORT_DEFAULTS = { editors: { premiere: true, resolve: false, finalcut: false }, multicam: true, cut: true, projectFolders: true, template: null, sound: 'all', report: true, subtitles: false, subsEngine: null, review: false, reviewSeq: 'tight', reviewSize: '720' };
+const EXPORT_DEFAULTS = { editors: { premiere: true, resolve: false, finalcut: false }, multicam: true, cut: true, projectFolders: true, template: null, sound: 'all', report: true, subtitles: false, subsEngine: null, subsNames: true, review: false, reviewSeq: 'tight', reviewSize: '720' };
 function loadExportPrefs() {
   let p = null;
   try { p = JSON.parse(localStorage.getItem('anysync.exportPrefs') || 'null'); } catch (_) { p = null; }
@@ -377,6 +377,7 @@ function readExportForm() {
   exportPrefs.projectFolders = $('#exProjects').checked;
   exportPrefs.report = $('#fmtReport').checked;
   exportPrefs.subtitles = $('#fmtSubs').checked;
+  exportPrefs.subsNames = $('#fmtSubsNames').checked;
   exportPrefs.review = $('#fmtReview').checked;
   exportPrefs.reviewSeq = $('#fmtReviewSeq').value;
   exportPrefs.reviewSize = $('#fmtReviewSize').value;
@@ -393,6 +394,7 @@ function showExportForm() {
   $('#exProjects').checked = !!exportPrefs.projectFolders;
   $('#fmtReport').checked = !!exportPrefs.report;
   $('#fmtSubs').checked = !!exportPrefs.subtitles;
+  $('#fmtSubsNames').checked = exportPrefs.subsNames !== false;
   showEngines();
   const from = $('#fmtSubsFrom').value;
   $('#fmtSubsFrom').innerHTML = '<option value="">Listen to the best sound</option>' + state.devices.filter((d) => d.clips.some((c) => c.hasAudio)).map((d) => `<option value="${esc(d.id)}">Listen to ${esc(d.name)} first</option>`).join('');
@@ -425,6 +427,7 @@ function updateExportSummary() {
   if ($('#fmtReview').checked) bits.push('review video');
   $('#subsAbout').textContent = engineAbout($('#fmtSubsEngine').value);
   $('#subsOpts').classList.toggle('hidden', !$('#fmtSubs').checked);
+  $('#subsNamesRow').classList.toggle('hidden', !state.devices.some((d) => /^guest$| mic$/i.test(d.name)));      // where people have a recording each
   $('#exMoreSum').textContent = '· ' + bits.join(', ');
   $('#reviewOpts').classList.toggle('hidden', !$('#fmtReview').checked);
   renderLavList();
@@ -477,7 +480,7 @@ async function runExport() {
   state.lastOutDir = dir;
   const sep = dir.includes('\\') ? '\\' : '/';
   if (exportPrefs.review) startReview(dir.replace(/[\\/]+$/, '') + sep + 'Review videos', $('#fmtReviewSeq').value, $('#fmtReviewSize').value);
-  if (exportPrefs.subtitles) startSubtitles($('#fmtSubsFrom').value || null, $('#fmtSubsEngine').value);
+  if (exportPrefs.subtitles) startSubtitles($('#fmtSubsFrom').value || null, $('#fmtSubsEngine').value, exportPrefs.subsNames !== false);
   const box = $('#exportResult');
   // a path as it is inside the export folder, or inside the shoot when it is beside that folder
   const shown = (f) => { const base = [dir, res.projects.home].find((d) => d && f.startsWith(d.replace(/[\\/]+$/, '') + sep)); return base ? f.slice(base.length).replace(/^[\\/]/, '') : f; };
@@ -914,10 +917,10 @@ function renderReviewBar() {
 }
 
 // ---------- subtitles
-async function startSubtitles(first, engine) {
+async function startSubtitles(first, engine, names) {
   state.subs = { running: true, fraction: 0 };
   renderSubsBar();
-  if (!(await guard(() => api.startSubtitles(first, engine)))) { state.subs = null; renderSubsBar(); }
+  if (!(await guard(() => api.startSubtitles(first, engine, names)))) { state.subs = null; renderSubsBar(); }
 }
 api.onSubtitlesEvent((ev) => {
   const s = state.subs || (state.subs = { running: true, fraction: 0 });

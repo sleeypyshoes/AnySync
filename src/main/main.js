@@ -369,10 +369,10 @@ ipcMain.handle('export', async (_e, outDir, formats) => {
 
 // ---------- subtitles for the timelines just exported
 let lastExport = null, subtitleJob = null;
-ipcMain.handle('subtitles-start', (_e, first, listener) => {
+ipcMain.handle('subtitles-start', (_e, first, listener, names) => {
   if (!lastSynced || !lastExport) throw new Error('Export first.');
   if (subtitleJob) subtitleJob.cancel();
-  const job = engine.subtitles(current(), lastExport, { first, engine: listener }, (ev) => { if (subtitleJob === job) send('subtitles-event', ev); });
+  const job = engine.subtitles(current(), lastExport, { first, engine: listener, names: names !== false }, (ev) => { if (subtitleJob === job) send('subtitles-event', ev); });
   subtitleJob = job;
   job.promise.catch((e) => { if (subtitleJob === job) send('subtitles-event', { type: 'error', message: e.message }); }).finally(() => { if (subtitleJob === job) subtitleJob = null; });
   return true;
