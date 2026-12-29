@@ -81,6 +81,23 @@ function edit({ film, mic, rate = 25, off = 'TRUE' }) {
   fs.writeFileSync(target, edited);
   await run();
   check('and never once anything has been saved in it', fs.readFileSync(target).equals(edited));
+
+  // ---- a blank one that Premiere opened and saved, still with nothing in it
+  const saved = zlib.gzipSync(zlib.gunzipSync(held).toString('utf8').replace('</PremiereData>', '<!-- saved --></PremiereData>'));
+  const beside = at('Premiere', `${name} 2.prproj`);
+  fs.writeFileSync(target, saved);
+  await run(2026);
+  check('an empty one somebody saved stays the only one for an older Premiere', !fs.existsSync(beside));
+  fs.writeFileSync(at('Premiere', `${name}.prlock`), '');
+  await run();
+  check('and while Premiere has it open', !fs.existsSync(beside));
+  fs.rmSync(at('Premiere', `${name}.prlock`));
+  await run();
+  check('otherwise it is kept, and the finished one goes beside it', fs.readFileSync(target).equals(saved) && open(beside).timelines.size === 3);
+  const first = fs.readFileSync(beside);
+  await run();
+  check('only once, however often it is synced', fs.readFileSync(beside).equals(first) && fs.readdirSync(path.dirname(target)).filter((f) => /\.prproj$/.test(f)).length === 2);
+  fs.rmSync(beside);
   fs.rmSync(target);
   await run(2026);
   check('an older Premiere still gets a blank one', open().timelines.size === 0);
@@ -131,6 +148,10 @@ function edit({ film, mic, rate = 25, off = 'TRUE' }) {
   await runShoot(take, { editors: ['premiere'], premiereYear: 2027 });
   check('a part\'s project has the edit in it too, at the top of the project', open(path.join(project2, 'Premiere', '5 Dawn.prproj')).timelines.has(`${name} - Cutdown`) && !fs.existsSync(path.join(take, 'Premiere')));
   check('and another part\'s empty one beside it is left alone', fs.existsSync(other));
+  const cutFile = path.join(project2, 'Premiere', '5 Dawn.prproj');
+  fs.writeFileSync(cutFile, saved);
+  await runShoot(take, { editors: ['premiere'], premiereYear: 2027 });
+  check('a part\'s empty one that was saved gets the finished one beside it too', fs.readFileSync(cutFile).equals(saved) && open(path.join(project2, 'Premiere', '5 Dawn 2.prproj')).timelines.has(`${name} - Cutdown`));
 
   console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
   process.exit(failed ? 1 : 0);
