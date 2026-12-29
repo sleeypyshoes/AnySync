@@ -1,5 +1,9 @@
-AnySync 0.26.0
+AnySync 0.27.0
 
-**One-camera shoots open ready to edit in Premiere.** A shoot with one camera now gets a Premiere project with its timelines already in it, instead of an empty one and a file to import. When the shoot came from PiPrompter with an edit, that edit is the first timeline, and the whole take is there too. This is for Premiere 2027. Older versions still get the empty project and the file to import.
+**Your shoots, in the style of the rest of Studio.** Your shoots is a page of its own now, not a window, with folders beside the list. Each line says whether the shoot is synced. In GORILLAGEAR Studio your projects open in place, with each recording in them ready to open or sync.
 
-**Older shoots.** Sync a one-camera shoot again and its empty project is filled in, as long as you never changed it. A project you have worked in is never replaced. An untouched empty project left under a shoot's old name is taken away.
+**One menu everywhere.** Press the three dots or right-click on a shoot, a folder or a track. On a phone it comes up from the bottom.
+
+**One main button.** A shoot shows what comes next: Scan folder, Sync, then Export. The rest, such as Deliver and Proxies, is under its three dots.
+
+Syncing and exporting work as before. Tried with automatic tests and made-up shoots, at PC, Raspberry Pi and phone sizes. Not tried yet on a real Pi or phone.
