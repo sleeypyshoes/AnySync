@@ -14,21 +14,34 @@ const Studio = (() => {
   }
   const current = () => (list || []).filter((p) => !p.archived);
 
-  function recording(r) {
-    const why = !r.dir ? 'Not on this computer right now' : !r.pictures ? 'Sound only, so there is nothing to line up' : '';
-    return `<div class="sp-rec"><span class="sp-what">${esc(r.name || 'A recording')}</span><span class="proj-when">${esc(whenText(r.started))}</span><span class="grow"></span>`
-      + (why ? `<span class="muted">${why}</span>` : `<button class="btn small" data-rec="${esc(r.dir)}">Open its sync</button>`) + '</div>';
+  const all = (p) => p.parts.flatMap((q) => q.recordings.map((r) => ({ q, r })));
+  const shootOf = (r) => (r.dir && projView.list.find((s) => s.root === r.dir)) || null;   // AnySync's own work on it, if there is any
+  const synced = (r) => { const s = shootOf(r); return s ? Shoots.stateOf(s) : r.edited ? 'synced' : 'none'; };
+  const latest = (p) => all(p).reduce((at, { r }) => (r.started > at ? r.started : at), '');
+  let opened, line = null;            // the one project that is open (undefined: the newest), and the one recording
+
+  function recording({ q, r }) {
+    const s = shootOf(r), why = !r.dir ? 'Not on this computer' : !r.pictures ? 'Sound only' : '', id = `${q.number}/${r.dir || r.name}`;
+    const name = `${q.number}. ${q.name}${q.recordings.length > 1 && r.name ? `, ${r.name}` : ''}`, about = [whenText(r.started), s && `${s.cameras} camera${s.cameras === 1 ? '' : 's'}`].filter(Boolean).join(', ');
+    const more = s ? Shoots.details(s) : `<div class="proj-details"><p class="muted">${!r.dir ? 'Its files are on another computer or a drive that isn\'t connected.' : !r.pictures ? 'There is no video, so there is nothing to line up.' : 'AnySync hasn\'t opened this one yet.'}</p></div>`;
+    return Shoots.line({ id: `data-line="${esc(id)}"`, open: line === id, name, about, state: synced(r), why, go: why ? '' : synced(r) === 'synced' ? 'Open' : 'Sync it', act: `data-rec="${esc(r.dir || '')}"`, menu: false, now: !!s && s.id === projView.currentId, more });
   }
-  function project(p) {
-    const some = p.parts.some((q) => q.recordings.length), edited = p.parts.some((q) => q.recordings.some((r) => r.edited));
-    const whole = !p.pictures ? (some ? '<span class="muted">Sound only: Studio opens it in your sound editor</span>' : '')
-      : edited ? `<button class="btn small primary" data-whole="${esc(p.id)}">Open the whole project</button>` : some ? '<span class="muted">Nothing is synced yet: open a recording first</span>' : '';
-    return `<div class="proj sp" data-studio="${esc(p.id)}"><div class="proj-row"><span class="proj-name">${esc(p.name)}</span><span class="grow"></span>${whole}</div>
-      <div class="sp-parts">${p.parts.map((q) => `<div class="sp-part"><b>${q.number}. ${esc(q.name)}</b>${q.recordings.length ? q.recordings.map(recording).join('') : '<div class="sp-rec muted">Nothing recorded yet</div>'}</div>`).join('') || '<div class="sp-part muted">No parts yet. Add them in Studio, under Projects.</div>'}</div></div>`;
+  function project(p, open) {
+    const mine = all(p).filter(({ r }) => r.pictures), done = mine.filter(({ r }) => synced(r) === 'synced').length, edited = all(p).some(({ r }) => r.edited);
+    const says = !mine.length ? (all(p).length ? 'Sound only' : 'Nothing recorded yet') : done === mine.length ? `<i class="ck">${ICON.tick}</i>All synced` : `${done} of ${mine.length} synced`;
+    const empty = p.parts.filter((q) => !q.recordings.length).map((q) => q.name);
+    const inside = !open ? '' : all(p).map(recording).join('') + (!p.parts.length ? '<p class="proj-say">No parts yet. Add them in Studio, under Projects.</p>'
+      : empty.length ? `<p class="proj-say">Not recorded yet: ${esc(empty.join(', '))}</p>` : '') + (all(p).length && !mine.length ? '<p class="proj-say">Studio opens this one in your sound editor.</p>' : '');
+    return `<div class="group sp${open ? ' on' : ''}" data-studio="${esc(p.id)}"><div class="group-row"><button class="tw" data-turn aria-expanded="${open}" aria-label="What is in ${esc(p.name)}">${ICON.turn}</button>
+      <button class="proj-go" data-turn tabindex="-1"><span class="pxi small" style="--x:1" aria-hidden="true"></span><span class="proj-name">${esc(p.name)}</span></button>
+      <span class="proj-bars" aria-hidden="true">${mine.map(({ r }) => `<i${synced(r) === 'synced' ? ' class="on"' : ''}></i>`).join('')}</span><span class="group-says${mine.length && done === mine.length ? ' ok' : ''}">${says}</span>
+      ${p.pictures && edited ? `<button class="btn small" data-whole="${esc(p.id)}">Open the whole project</button>` : ''}</div>${inside}</div>`;
   }
   function draw(box, search) {
-    const found = current().filter((p) => !search || [p.name, ...p.parts.flatMap((q) => [q.name, ...q.recordings.map((r) => r.name)])].join(' ').toLowerCase().includes(search));
-    box.innerHTML = found.length ? found.map(project).join('') : '<div class="empty small">No projects match that search.</div>';
+    const by = projView.sort === 'name' ? (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) : projView.sort === 'recent' ? (a, b) => latest(b).localeCompare(latest(a)) : () => 0;
+    const found = current().filter((p) => !search || [p.name, ...p.parts.flatMap((q) => [q.name, ...q.recordings.map((r) => r.name)])].join(' ').toLowerCase().includes(search)).sort(by);
+    if (opened === undefined && found.length && !search) opened = found[0].id;
+    box.innerHTML = found.length ? found.map((p) => project(p, !!search || p.id === opened)).join('') : '<div class="empty small">No projects match that search.</div>';
   }
 
   /** Studio's layout, as the Timeline tab shows a sync. */
@@ -99,15 +112,22 @@ const Studio = (() => {
 
   /** One recording as a shoot of its own: on the timeline if it has been synced, or else ready to be. */
   async function openRecording(dir) {
-    if (dir === state.root) $('#projectsPanel').classList.add('hidden');
-    else await openFolder(dir);
+    if (dir !== state.root) await openFolder(dir);
     if (dir === state.root) showTab(state.synced ? 'timeline' : 'tracks');
   }
 
   $('#projectList').addEventListener('click', (e) => {
-    const { whole, rec } = e.target.dataset;
-    if (whole) openWhole(whole);
-    else if (rec) openRecording(rec);
+    const b = e.target.closest('button'), group = e.target.closest('[data-studio]');
+    if (!b || !group) return;
+    if (b.dataset.whole) openWhole(b.dataset.whole);
+    else if (b.dataset.act === 'open') openRecording(b.dataset.rec);
+    else {
+      const key = b.dataset.act === 'turn' ? b.closest('.proj').dataset.line : null;
+      if (key) line = line === key ? null : key; else { opened = opened === group.dataset.studio ? null : group.dataset.studio; line = null; }
+      Shoots.draw();
+      const at = $(key ? `[data-line="${CSS.escape(key)}"] .tw` : `[data-studio="${CSS.escape(group.dataset.studio)}"] .tw`);
+      if (at) at.focus();
+    }
   });
   // Studio, or an AI in it, asks for a project to be shown
   document.addEventListener('studio-shows', (e) => { const m = /^project:(.+)$/.exec(e.detail || ''); if (m) { asked = true; openWhole(m[1]); } });

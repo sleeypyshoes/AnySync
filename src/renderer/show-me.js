@@ -35,7 +35,7 @@ const ShowMe = (() => {
     if (api.practice || api.phone || localStorage.getItem(SEEN) || clipCount()) return;
     localStorage.setItem(SEEN, '1');   // asked once, however it is closed
     card('Welcome to AnySync', `<p>Try it on a small made-up shoot first. It takes about 2 minutes, and nothing of yours is touched.</p>
-      <p class="muted small-text">You can come back to it any time: Show me how, at the top.</p>`,
+      <p class="muted small-text">You can come back to it any time: Show me how, under the three dots.</p>`,
     [['Show me how', practise], ['Scan my own footage', scanFolder], ['Skip', () => {}]]);
   }
 

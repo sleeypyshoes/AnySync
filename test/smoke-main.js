@@ -271,34 +271,36 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('#btnProjects').click()`); await sleep(800);
     const projs = await js(`[...document.querySelectorAll('.proj')].map((p) => p.querySelector('.proj-name').textContent.trim() + ' | ' + p.querySelector('.proj-dot').title)`);
     await shot('9-projects');
-    // Escape and a click outside both close it
+    // Escape goes back to the shoot that is open
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' }); win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' }); await sleep(300);
-    const escClosed = await js(`document.querySelector('#projectsPanel').classList.contains('hidden')`);
+    const escClosed = await js(`document.querySelector('#projectsPanel').classList.contains('hidden') && clipCount() > 0`);
     await js(`document.querySelector('#btnProjects').click()`); await sleep(800);
-    win.webContents.sendInputEvent({ type: 'mouseDown', x: 8, y: 300, button: 'left', clickCount: 1, modifiers: ['leftButtonDown'] }); win.webContents.sendInputEvent({ type: 'mouseUp', x: 8, y: 300, button: 'left', clickCount: 1 }); await sleep(300);
-    const clickClosed = await js(`document.querySelector('#projectsPanel').classList.contains('hidden')`);
-    await js(`document.querySelector('#btnProjects').click()`); await sleep(800);
-    console.log('projects window closes with Escape:', escClosed, '| with a click outside:', clickClosed);
-    if (!escClosed || !clickClosed) errors.push('projects window did not close with Escape or a click outside');
-    // a click opens up the details
-    await js(`[...document.querySelectorAll('.proj')].find((p) => p.querySelector('.proj-dot.synced')).querySelector('.proj-row').click()`); await sleep(300);
+    console.log('Escape goes back from the shoots to the open one:', escClosed);
+    if (!escClosed) errors.push('Escape did not go back from the shoots');
+    // the arrow opens up the details, and shuts them
+    const synced = `[...document.querySelectorAll('.proj')].find((p) => p.querySelector('.proj-dot.synced'))`;
+    await js(`${synced}.querySelector('.tw').click()`); await sleep(300);
     const details = await js(`(document.querySelector('.proj.open .proj-details') || {}).textContent || ''`);
     await shot('9c-project-details');
+    await js(`${synced}.querySelector('.tw').click()`); await sleep(200);
+    if (await js(`!!document.querySelector('.proj-details')`)) errors.push('the arrow did not shut the details');
     console.log('project details:', details.replace(/\s+/g, ' ').slice(0, 200));
     if (!/Footage/.test(details) || !/confirmed/.test(details)) errors.push('project details did not open');
     console.log('projects:', JSON.stringify(projs));
     // folders: make one, move the synced project into it with the menu, check the counts
-    await js(`document.querySelector('#newFolderName').value = 'Day 1'; document.querySelector('#btnAddFolder').click()`); await sleep(700);
-    await js(`document.querySelector('.pf[data-folder=all]').click()`); await sleep(200);
-    await js(`(() => { const row = [...document.querySelectorAll('.proj')].find((p) => p.querySelector('.proj-dot.synced')); if (!row.classList.contains('open')) row.querySelector('.proj-row').click(); })()`); await sleep(300);
-    await js(`(() => { const row = [...document.querySelectorAll('.proj')].find((p) => p.querySelector('.proj-dot.synced')); const sel = row.querySelector('.proj-move'); sel.value = sel.options[1].value; sel.dispatchEvent(new Event('change', { bubbles: true })); })()`); await sleep(800);
-    const folderView = await js(`[...document.querySelectorAll('.pf')].map((f) => f.querySelector('.pf-name').textContent.trim() + ' (' + f.querySelector('.pf-count').textContent + ')').join(' / ')`);
-    await js(`[...document.querySelectorAll('.pf')].find((f) => /Day 1/.test(f.textContent)).click()`); await sleep(300);
+    await js(`document.querySelector('#btnAddFolder').click()`); await sleep(200);
+    await js(`(() => { const i = document.querySelector('.pf-input'); i.value = 'Day 1'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`); await sleep(700);
+    await js(`document.querySelector('.pf[data-folder=all] .pf-go').click()`); await sleep(200);
+    await js(`${synced}.querySelector('.proj-row').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 500, clientY: 300 }))`); await sleep(200);
+    await shot('9d-menu');
+    await js(`[...document.querySelectorAll('.menu button')].find((b) => b.textContent === 'Move to Day 1').click()`); await sleep(800);
+    const folderView = await js(`[...document.querySelectorAll('.pf[data-folder]')].map((f) => f.querySelector('.pf-name').textContent.trim() + ' (' + f.querySelector('.pf-count').textContent + ')').join(' / ')`);
+    await js(`[...document.querySelectorAll('.pf[data-folder]')].find((f) => /Day 1/.test(f.textContent)).querySelector('.pf-go').click()`); await sleep(300);
     const inDay = await js(`document.querySelectorAll('#projectList .proj').length`);
     await shot('9a-project-folders');
     console.log('folders:', folderView, '| in Day 1:', inDay);
     if (!/Day 1 \(1\)/.test(folderView) || inDay !== 1) errors.push('project folders failed');
-    await js(`document.querySelector('.pf[data-folder=all]').click()`); await sleep(200);
+    await js(`document.querySelector('.pf[data-folder=all] .pf-go').click()`); await sleep(200);
     await js(`document.querySelector('#btnNewProject').click()`); await sleep(600);
     const blank = await js(`clipCount() === 0 && !state.synced`);
     await js(`document.querySelector('#btnProjects').click()`); await sleep(800);
