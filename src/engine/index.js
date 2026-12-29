@@ -26,8 +26,9 @@ const projects = require('./projects');
 const { writeWhole } = require('./jobs');
 const { isShoot } = require('./shootfolder');
 const { ownFolder, writeSync, readSync, syncedAt } = require('./syncfile');
-const { makeProjectFolders, blankProject, packProject, yearFor } = require('./projectfiles');
+const { makeProjectFolders, clearBlanks, blankProject, packProject, yearFor } = require('./projectfiles');
 const { finalCutTakes } = require('./fcpx-proxy');
+const { findCutdown, readCutdown } = require('./cutdown');
 
 /** Syncs and returns { result, report, timelines }. */
 async function sync(project, options) {
@@ -170,6 +171,15 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
       }
     }
   }
+  // one camera has nothing to switch between, but its project comes with the timelines in it all the same
+  if (multicamOn() && !finished.length && CAN_WRITE.includes(folders.premiereYear)) {
+    const v = variants[0], mc = buildMulticam(v), target = folders.premiere;
+    if (mc.takes.length && !isMulticam(mc)) {
+      const cutdown = shared ? editIn(tlDir, v) : null;
+      plan.push([target, () => packProject(exportPremiereProject(mc, v.result, v.timelines, { blank: blankProject(target, folders.premiereYear), target, cutdown }))]);
+      finished.push(target);
+    }
+  }
   const base = safeName(timelines.projectName);
   if (formats.report) {
     plan.push([path.join(ownDir, 'Reports', `${base} sync report.csv`), () => reportCsv(report)]);
@@ -195,6 +205,8 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     writeWhole(file, text);
     written.push(file);
   }
+  // only inside a shoot's own folder: any other may hold projects of several shoots
+  if (finished.length && (shared || folders.home !== outDir) && finished[0].startsWith(folders.home + path.sep)) clearBlanks(finished[0]);
   // Filmed for a part of a Studio project: the part's timeline for Resolve and for Final Cut is also put, as a copy, in
   // that editor's folder at the top of the project, under the part's name. The ones in the recording stay the ones
   // Studio reads. A timeline holds the whole path of each clip, so the copy works from there.
@@ -210,6 +222,12 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   }
   return { files: written, dir: outDir, proxiesLeftOut, multicamSkipped, multicamTakes, older: kept.length ? older : null, olderDir: older, xmlDir: tlDir, ms: Date.now() - t0,
     projects: { home: folders.home, cut: folders.cut, premiere: finished[0] || folders.premiere, finished, premiereYear: folders.premiereYear, earlierPremiere: folders.earlierPremiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
+}
+
+/** The PiPrompter's edit of this shoot, or null when there is none or it can't be read: the takes are still there to edit from. */
+function editIn(xmlDir, { result, timelines }) {
+  const file = findCutdown(xmlDir, safeName(timelines.projectName));
+  try { return file && readCutdown(file, result.clips, timelines.rate); } catch (_) { return null; }
 }
 
 /** name.prproj, or "name 2.prproj" and so on where that is taken: a Premiere project may already hold an edit. mine is one that may be written over. */
