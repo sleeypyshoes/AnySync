@@ -5,11 +5,12 @@
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const { createHash } = require('crypto');
 const { execFileSync } = require('child_process');
 const E = require('../src/engine');
 const { runShoot } = require('../src/engine/shootjob');
 const { fileUrl } = require('../src/engine/xml');
-const { writePremiereProject } = require('../src/engine/projectfiles');
+const { writePremiereProject, blankProject } = require('../src/engine/projectfiles');
 const { findCutdown, readCutdown } = require('../src/engine/cutdown');
 const { readProject } = require('./read-premiere');
 
@@ -62,6 +63,14 @@ function edit({ film, mic, rate = 25, off = 'TRUE' }) {
   check('its sound stays with the picture across the crossfade', [film, mic].every((f) => of(f).length === 2 && of(f).every((c, i) => near(c.start, pictures[i].start) && near(c.end, pictures[i].end) && near(c.in, pictures[i].in))), JSON.stringify(sounds));
   check('the camera\'s stereo is one piece, switched off, and the microphone plays', of(film).every((c) => !c.on && c.channels.join() === '0,1') && of(mic).every((c) => c.on));
   check('each read is linked to its sounds', cut.links.length === 2 && cut.links.every((l) => l.length === 3 && l.every((c) => near(c.start, l[0].start))));
+
+  // ---- what PiPrompter goes by when the shoot is deleted for good (its leftovers.py)
+  const sum = (data) => createHash('sha256').update(data).digest('hex');
+  const noted = () => JSON.parse(fs.readFileSync(at('Misc', 'AnySync', 'made.json'), 'utf8'));
+  check('the sum of the filled project is noted in the shoot', noted().format === 'made' && noted().projects.length === 1 && noted().projects[0].sha256 === sum(fs.readFileSync(target)));
+  const bare = (year) => sum(blankProject(target, year).replace(/(<project\.settings\.lastknown(?:goodprojectpath|parentdirectorypathaboveprojectpath)>)[^<>]*/g, '$1'));
+  check('the blank projects are the ones PiPrompter knows: a changed one is added to its leftovers.py too',
+    bare(2026) === '6067239cc764641ce7da7d800df130aaefc53968abff0a0081f94de8c9e7f8ba' && bare(2027) === '61ad07e39c1f9ee5242f07880377d6906945afd4cfec427dc9098f62e7889fde');
 
   // ---- what is already there
   const before = fs.readFileSync(target);
