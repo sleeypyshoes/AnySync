@@ -17,6 +17,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
+const { createHash } = require('crypto');
 const { writeWhole } = require('./jobs');
 const { isShoot, folderIn } = require('./shootfolder');
 const { studioDir } = require('./busy');
@@ -100,6 +101,21 @@ function clearBlanks(finished) {
   return list(dir).filter((name) => /\.prproj$/i.test(name)).map((name) => path.join(dir, name))
     .filter((file) => file !== finished && isUntouchedBlank(file))
     .filter((file) => { try { fs.unlinkSync(file); return true; } catch (_) { return false; } });
+}
+
+/**
+ * Notes in the shoot (Misc/AnySync/made.json) the sum of each project just filled, beside those noted before. When the
+ * shoot is deleted for good, PiPrompter takes a project away only if it is still exactly as made here: one that has
+ * been saved since is somebody's work, and stays.
+ */
+function noteProjects(ownDir, files) {
+  if (!files.length) return;
+  const note = path.join(ownDir, 'made.json');
+  const before = (readNote(note, 'made') || {}).projects;
+  const now = files.map((file) => ({ file: path.basename(file), sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') }));
+  const projects = [...(Array.isArray(before) ? before : []).filter((p) => p && !now.some((n) => n.sha256 === p.sha256)), ...now].slice(-50);
+  fs.mkdirSync(ownDir, { recursive: true });
+  writeWhole(note, JSON.stringify({ format: 'made', version: 1, projects }, null, 2));
 }
 
 /** Writes a blank Premiere Pro project at target. */
@@ -286,4 +302,4 @@ function makeProjectFolders(outDir, name, opts = {}) {
   return out;
 }
 
-module.exports = { makeProjectFolders, clearBlanks, isEmpty, partCut, blankProject, packProject, yearFor, writePremiereProject, installedPremiere, sharedPremiere, isYear, blankYear, findPrproj };
+module.exports = { makeProjectFolders, clearBlanks, noteProjects, isEmpty, partCut, blankProject, packProject, yearFor, writePremiereProject, installedPremiere, sharedPremiere, isYear, blankYear, findPrproj };

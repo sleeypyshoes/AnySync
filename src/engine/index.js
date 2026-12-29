@@ -26,7 +26,7 @@ const projects = require('./projects');
 const { writeWhole } = require('./jobs');
 const { isShoot } = require('./shootfolder');
 const { ownFolder, writeSync, readSync, syncedAt } = require('./syncfile');
-const { makeProjectFolders, clearBlanks, isEmpty, blankProject, packProject, yearFor } = require('./projectfiles');
+const { makeProjectFolders, clearBlanks, noteProjects, isEmpty, blankProject, packProject, yearFor } = require('./projectfiles');
 const { finalCutTakes } = require('./fcpx-proxy');
 const { findCutdown, readCutdown } = require('./cutdown');
 
@@ -208,6 +208,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   }
   // only inside a shoot's own folder: any other may hold projects of several shoots
   if (finished.length && (shared || folders.home !== outDir) && finished[0].startsWith(folders.home + path.sep)) clearBlanks(finished[0]);
+  if (shared) noteProjects(ownDir, finished);
   // Filmed for a part of a Studio project: the part's timeline for Resolve and for Final Cut is also put, as a copy, in
   // that editor's folder at the top of the project, under the part's name. The ones in the recording stay the ones
   // Studio reads. A timeline holds the whole path of each clip, so the copy works from there.
