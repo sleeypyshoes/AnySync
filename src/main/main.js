@@ -118,7 +118,7 @@ function servePage() {
       const kept = host.inElectron && !practice.on ? await require('../page/kept').read() : {};
       const port = await pages.start({
         version: app.getVersion(), port: practice.on ? 0 : undefined, busy: () => (working() ? ['working'] : []), quit: () => app.quit(),
-        page: () => ({ kept, phone: host.phone, practice: practice.on, practiceLook: practice.look || '', multicamOn: multicamOn() }),
+        projectsDir: projectsDir(), practice: practice.folder, page: () => ({ kept, phone: host.phone, practice: practice.on, practiceLook: practice.look || '', multicamOn: multicamOn() }),
       });
       if (inStudio) studio.started(launch(), port);
       practice.ready(port);
@@ -334,11 +334,13 @@ ipcMain.handle('edits-set', (_e, removed) => {
 let syncing = 0;
 ipcMain.handle('sync', (_e, input) => new Promise((resolve, reject) => {
   syncing++;
+  const mine = project;
   const worker = new Worker(path.join(__dirname, 'worker.js'), {
     workerData: { project: input, options: { cacheDir: path.join(app.getPath('userData'), 'fingerprints') } },
   });
   worker.on('message', (m) => {
     if (m.type === 'progress') send('progress', m.progress);
+    else if (m.type === 'done' && project !== mine) reject(new Error('Another shoot was opened meanwhile, so this sync wasn\'t kept.'));
     else if (m.type === 'done') {
       lastSynced = m.synced;
       // clips taken out earlier stay out if they are still part of the shoot

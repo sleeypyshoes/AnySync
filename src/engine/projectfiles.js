@@ -165,7 +165,11 @@ const cutNote = (outDir) => path.join(folderIn(outDir, 'misc') || path.join(outD
  */
 function partCut(outDir) {
   if (!isShoot(outDir)) return null;
-  const part = path.dirname(path.resolve(outDir)), project = path.dirname(part);
+  const part = path.dirname(path.resolve(outDir));
+  // The parts' folders are at the top of the project's folder, or in its Recordings folder (as Studio and PiPrompter read it)
+  const above = path.dirname(part);
+  const tucked = path.basename(above) === 'Recordings' && !fs.existsSync(path.join(above, 'project.json')) && !fs.existsSync(path.join(above, 'part.json'));
+  const project = tucked ? path.dirname(above) : above;
   const whose = readNote(path.join(project, 'project.json'), 'project'), which = readNote(path.join(part, 'part.json'), 'part');
   if (!whose || !which || typeof whose.id !== 'string' || !whose.id || which.project !== whose.id) return null;
   const own = pick(outDir, ['premiere']);

@@ -82,4 +82,4 @@ function close() {
   try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch (_) { /* the system clears its temporary files */ }
 }
 
-module.exports = { on: !!folder, asked, look: folder ? value(LOOK) : null, guarded, open, close, ready };
+module.exports = { on: !!folder, folder, asked, look: folder ? value(LOOK) : null, guarded, open, close, ready };

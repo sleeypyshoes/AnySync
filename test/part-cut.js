@@ -77,6 +77,14 @@ const note = (file, data) => { fs.mkdirSync(path.dirname(file), { recursive: tru
   note(path.join(first, 'Misc', 'AnySync', 'cut.json'), { format: 'cut', version: 1, name: '..\\..\\..\\elsewhere' });
   check('a name carried in from elsewhere is not used', partCut(first).name !== '..\\..\\..\\elsewhere' && path.dirname(path.join(project, 'Premiere', `${partCut(first).name}.prproj`)) === path.join(project, 'Premiere'), partCut(first).name);
 
+  // ---- a project laid out with its parts' folders in Recordings
+  const tidy = path.join(root, 'Projects', 'Tidy');
+  note(path.join(tidy, 'project.json'), { format: 'project', version: 1, id: 's3' });
+  note(path.join(tidy, 'Recordings', '2 Cold morning', 'part.json'), { format: 'part', version: 1, project: 's3', id: 'p2' });
+  const tucked = await make(recording(path.join(tidy, 'Recordings', '2 Cold morning', 'Take 1')));
+  check('a part in the project\'s Recordings folder has its cut in the project\'s Premiere folder', tucked.projects.premiere === path.join(tidy, 'Premiere', '2 Cold morning.prproj')
+    && fs.existsSync(path.join(tidy, 'DaVinci Resolve', '2 Cold morning.xml')) && !fs.existsSync(path.join(tidy, 'Recordings', 'Premiere')), tucked.projects.premiere);
+
   console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
