@@ -5,6 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const heard = require('./heard');
 const { lesserVersions } = require('./soundversions');
+const { loadLevels } = require('./levels');
+const { whose, loudness, onlyTheirOwn, plain } = require('./whosaid');
 const { studioDir } = require('./busy');
 const { Gate, Meter, writeWhole } = require('./jobs');
 
@@ -13,19 +15,22 @@ const GAP = 0.7;         // a silence this long ends one
 const STAYS = 0.25;      // and how long it stays after its last word
 const SHORTEST = 0.1;
 const UNSURE = 0.6;      // a word the engine was less sure of than this is worth a look
+const UMS = new Set(['um', 'uh', 'er', 'erm', 'ah', 'mm', 'hmm', 'uhm']);      // nobody wants to read these. PiPrompter's subtitles.py has the same
 const WORTH = 0.5;       // a shorter piece isn't worth listening to a file for
 
 /**
  * Whose sound is listened to when: the best track there is at each moment, so nothing is written twice. That is the
  * one that was asked for, then one with a script's words, then recorders, then cameras, the one with the most sound first.
- * Returns [{ clip, at, from, to }]: at in seconds on the timeline, from and to in the clip.
+ * Where people have a recording each, all of theirs are listened to, and the rest only while none of them runs. With a
+ * guest and nothing of the host's own from the call, the host is whoever the best of the others belongs to.
+ * Returns [{ clip, at, from, to, who }]: at in seconds on the timeline, from and to in the clip.
  */
 function pickSound(seq, fps, first = null, scripted = () => false) {
   const sound = seq.items.filter((it) => it.clip.hasAudio !== false && (it.clip.kind !== 'video' || it.clip.audioChannels));
   const lesser = lesserVersions(sound.map((it) => it.clip.path));
   const tracks = new Map();
   for (const it of sound) {
-    if (!tracks.has(it.deviceId)) tracks.set(it.deviceId, { id: it.deviceId, items: [], frames: 0, camera: false, lesser: true, scripted: false });
+    if (!tracks.has(it.deviceId)) tracks.set(it.deviceId, { id: it.deviceId, items: [], frames: 0, camera: false, lesser: true, scripted: false, person: whose(it.clip.path) });
     const t = tracks.get(it.deviceId);
     t.items.push(it);
     t.frames += it.durF;
@@ -33,43 +38,81 @@ function pickSound(seq, fps, first = null, scripted = () => false) {
     if (!lesser.has(it.clip.path)) t.lesser = false;
     if (!t.scripted && scripted(it.clip.path)) t.scripted = true;
   }
-  const order = [...tracks.values()].sort((a, b) => (b.id === first) - (a.id === first) || b.scripted - a.scripted || a.camera - b.camera || a.lesser - b.lesser || b.frames - a.frames);
+  const call = (t) => !!t.person && t.person.part === 'call';
+  const order = [...tracks.values()].sort((a, b) => call(a) - call(b) || (b.id === first) - (a.id === first) || b.scripted - a.scripted || a.camera - b.camera || a.lesser - b.lesser || b.frames - a.frames);
+  const people = order.filter((t) => t.person && t.person.who);
+  if (people.some((t) => t.person.part === 'guest') && !people.some((t) => t.person.part === 'host')) {
+    const host = order.find((t) => !t.person);
+    if (host) { host.person = { who: 'Host', part: 'host' }; people.push(host); }
+  }
   const taken = [], pieces = [];
-  for (const t of order) {
-    const mine = [];
+  for (const t of [...order.filter((x) => people.includes(x)), ...order.filter((x) => !people.includes(x))]) {
+    const mine = [], who = people.includes(t) ? t.person.who : '';
     for (const it of t.items) {
       const start = it.startF / fps, end = (it.startF + it.durF) / fps;
       let free = [[start, end]];
-      for (const [a, b] of taken) free = free.flatMap(([s, e]) => (b <= s || a >= e ? [[s, e]] : [[s, a], [b, e]].filter(([x, y]) => y > x)));
-      for (const [s, e] of free) if (e - s >= WORTH) pieces.push({ clip: it.clip, at: s, from: it.inSec + s - start, to: it.inSec + e - start });
-      mine.push([start, end]);
+      for (const [a, b, whom] of taken) if (!who || whom === who) free = free.flatMap(([s, e]) => (b <= s || a >= e ? [[s, e]] : [[s, a], [b, e]].filter(([x, y]) => y > x)));
+      for (const [s, e] of free) if (e - s >= WORTH) pieces.push({ clip: it.clip, at: s, from: it.inSec + s - start, to: it.inSec + e - start, who });
+      mine.push([start, end, who]);
     }
     taken.push(...mine);
   }
   return pieces.sort((a, b) => a.at - b.at);
 }
 
-/** Subtitles for the pieces: [{ start, end, text }] in seconds on the timeline. linesOf gives what is said in a file. */
-function cues(pieces, linesOf) {
-  const out = [];
+/**
+ * Subtitles for the pieces: [{ start, end, text }] in seconds on the timeline. linesOf gives what is said in a file.
+ *   options.loud    loud(piece, start, end), so that nobody is given what their microphone heard of somebody else
+ *   options.names   says who is speaking whenever that changes, where it is known
+ */
+function cues(pieces, linesOf, { loud = () => null, names = true } = {}) {
+  const lines = [];
   for (const p of pieces) {
     for (const line of linesOf(p.clip.path) || []) {
+      const said = line.words.filter(([word]) => !UMS.has(plain(word)));
       // a word belongs to the piece its middle is in
-      const words = line.words.filter(([, a, b]) => (a + b) / 2 >= p.from && (a + b) / 2 < p.to);
-      let now = null;
-      words.forEach(([word, a, b, sure], i) => {
+      const words = said.filter(([, a, b]) => (a + b) / 2 >= p.from && (a + b) / 2 < p.to).map(([word, a, b, sure]) => {
         let text = word;
         if (line.bare && /^i('|$)/.test(text)) text = 'I' + text.slice(1);              // the quick engine has no capitals
-        if (line.bare && i === 0 && words[0] === line.words[0]) text = text[0].toUpperCase() + text.slice(1);
-        const start = p.at + Math.max(a, p.from) - p.from, end = p.at + Math.min(b, p.to) - p.from;
-        if (now && start - now.last <= GAP && now.text.length + 1 + text.length <= LETTERS) { now.text += ' ' + text; now.last = end; } else { now = { start, last: end, text, unsure: [] }; out.push(now); }
-        if (sure < UNSURE) now.unsure.push(word);
+        if (line.bare && word === said[0][0] && a === said[0][1]) text = text[0].toUpperCase() + text.slice(1);
+        return { word, text, sure, piece: p, start: p.at + Math.max(a, p.from) - p.from, end: p.at + Math.min(b, p.to) - p.from };
       });
+      if (words.length) lines.push(words);
+    }
+  }
+  const several = new Set(pieces.map((p) => p.who).filter(Boolean)).size > 1;
+  const kept = several ? new Set(onlyTheirOwn(lines.flat(), loud)) : null;
+  const out = [];
+  for (const words of lines) {
+    let now = null;
+    for (const w of words) {
+      if (kept && !kept.has(w)) continue;
+      if (now && w.start - now.last <= GAP && now.text.length + 1 + w.text.length <= LETTERS) { now.text += ' ' + w.text; now.last = w.end; } else { now = { start: w.start, last: w.end, text: w.text, who: w.piece.who || '', unsure: [] }; out.push(now); }
+      if (w.sure < UNSURE) now.unsure.push(w.word);
     }
   }
   out.sort((a, b) => a.start - b.start);
-  return out.map((c, i) => ({ start: c.start, end: Math.min(c.last + STAYS, i + 1 < out.length ? out[i + 1].start : Infinity), text: c.text, unsure: c.unsure }))
+  const shown = [];
+  let speaking = '';
+  for (const c of out) {
+    const before = shown[shown.length - 1];
+    const text = several && names && c.who && c.who !== speaking ? `${c.who}: ${c.text}` : c.text;
+    if (c.who) speaking = c.who;
+    // two people at once share a subtitle: one after the other would cut the first short
+    if (before && before.who !== c.who && c.start < before.last - SHORTEST && !before.shared) Object.assign(before, { text: `${before.text}\n${text}`, last: Math.max(before.last, c.last), unsure: [...before.unsure, ...c.unsure], shared: true });
+    else shown.push({ ...c, text });
+  }
+  return shown.map((c, i) => ({ start: c.start, end: Math.min(c.last + STAYS, i + 1 < shown.length ? shown[i + 1].start : Infinity), text: c.text, unsure: c.unsure }))
     .filter((c) => c.end - c.start >= SHORTEST);
+}
+
+/** How loud each piece is at a moment, measured where people have a recording each. One that can't be read says null. */
+async function loudOf(pieces, gate) {
+  const known = new Map();
+  for (const file of new Set(pieces.filter((p) => p.who).map((p) => p.clip.path))) {
+    try { const levels = await loadLevels(file, null, gate); if (levels.length) known.set(file, loudness(levels)); } catch (_) { /* told apart by the words alone */ }
+  }
+  return (p, start, end) => { const at = known.get(p.clip.path); return at ? at(p.from + start - p.at, p.from + end - p.at) : null; };
 }
 
 /** Tells GORILLAGEAR Studio of a subtitle file, so that a connected AI can be asked to check it. */
@@ -80,7 +123,7 @@ function tellStudio(dir, file, about) {
 function srt(list) {
   const p = (n, w = 2) => String(n).padStart(w, '0');
   const time = (s) => { const ms = Math.round(s * 1000); return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`; };
-  return list.map((c, i) => `${i + 1}\r\n${time(c.start)} --> ${time(c.end)}\r\n${c.text}\r\n\r\n`).join('');
+  return list.map((c, i) => `${i + 1}\r\n${time(c.start)} --> ${time(c.end)}\r\n${c.text.replace(/\n/g, '\r\n')}\r\n\r\n`).join('');
 }
 
 /**
@@ -88,6 +131,7 @@ function srt(list) {
  *   options.files    { tight: path, full: path }: where each goes
  *   options.first    the id of the track to listen to first (default: worked out)
  *   options.engine   'quick', 'accurate' (downloaded first if it isn't here) or 'online' (uploads the sound); default quick
+ *   options.names    says who is speaking, where people have a recording each (default true)
  *   options.name     the shoot's name
  *   options.studio   the shared Studio folder (default: this computer's)
  * Events: getting { fraction }, progress { fraction, file, etaSeconds }, paused, resumed. Returns { promise, cancel, pause, resume }.
@@ -130,7 +174,9 @@ function makeSubtitles(timelines, options, onEventRaw = () => {}) {
     const files = [];
     let count = 0;
     for (const s of sequences) {
-      const list = cues(s.pieces, (f) => lines.get(f));
+      const several = new Set(s.pieces.map((p) => p.who).filter(Boolean)).size > 1;
+      const list = cues(s.pieces, (f) => lines.get(f), { names: options.names !== false, loud: several ? await loudOf(s.pieces, gate) : undefined });
+      stopIfAsked();
       if (!list.length) continue;
       if (fs.existsSync(s.file) && options.older) {
         try { fs.mkdirSync(options.older, { recursive: true }); fs.renameSync(s.file, path.join(options.older, path.basename(s.file))); } catch (_) { /* overwritten instead */ }

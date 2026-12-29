@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const heard = require('../src/engine/heard');
 const { makeSubtitles, pickSound, cues, srt } = require('../src/engine/subtitles');
+const { whose, loudness, plain } = require('../src/engine/whosaid');
 
 const root = path.join(__dirname, 'out', 'subtitles'), studio = path.join(root, 'studio'), shoot = path.join(root, 'shoot');
 let failed = 0;
@@ -51,7 +52,27 @@ else { say({ seconds: 20 }); say({ words: [['well', 1, 1.4, 1], ["i'm", 1.4, 2, 
   check('in time with the timeline, across a cut in the recording', JSON.stringify(list.map((c) => [c.start, c.end, c.text])) === JSON.stringify([[1, 2.25, "Well I'm"], [5, 5.75, 'here'], [11, 12.25, 'Bye'], [21, 22.25, "Well I'm"], [25, 25.75, 'here']]), list);
   const long = cues([{ clip: L, at: 0, from: 0, to: 100 }], () => [{ words: Array.from({ length: 40 }, (_, i) => ['word', i * 0.4, i * 0.4 + 0.4]) }]);
   check('no subtitle is longer than two lines, or runs into the next', long.length === 3 && long.every((c, i) => c.text.length <= 84 && (!i || c.start >= long[i - 1].end)), long);
+  const ums = cues([{ clip: L, at: 0, from: 0, to: 100 }], () => [{ bare: true, words: [['um', 0, 0.4], ['her', 0.5, 0.9], ['umbrella', 0.9, 1.4], ['Uh,', 1.5, 1.8], ['broke', 1.9, 2.3]] }, { words: [['Erm...', 10, 11]] }]);
+  check('nobody reads an um', JSON.stringify(ums.map((c) => [c.start, c.text])) === JSON.stringify([[0.5, 'Her umbrella broke']]), ums);
   check('written as .srt', srt([{ start: 3661.5, end: 3662, text: 'Hello' }]) === '1\r\n01:01:01,500 --> 01:01:02,000\r\nHello\r\n\r\n');
+
+  // ---- people with a recording each
+  const talk = path.join(shoot, 'talk'), at = (...p) => clip(file('talk', ...p), 'video');
+  fs.mkdirSync(talk, { recursive: true });
+  fs.writeFileSync(path.join(talk, 'Consent.txt'), 'Sam Lee agreed on 28 December 2026 at 04:05:\n\nI agree\n');
+  const G = at('Guest', 'Guest 1.mp4'), call = at('Call copy', 'Call copy 1.mp4'), H = clip(file('talk', 'Audio', 'read.wav'), 'audio');
+  const both = { items: [item('call', call, 0, 500), item('guest', G, 0, 500), item('host', H, 0, 250)] };
+  const mics = pickSound(both, 25);
+  check('host and guest are both listened to, and the call only where neither is', mics.map((p) => `${path.basename(p.clip.path)} ${p.at} ${p.who}`).sort().join(', ') === 'Guest 1.mp4 0 Sam Lee, read.wav 0 Host', mics);
+  const talkLines = (f) => [{ words: f === H.path ? [['Hello', 1, 1.4], ['Sam.', 1.4, 2], ['Yes.', 7, 7.4]] : [['Sam.', 1.5, 2.1], ['Hi,', 3, 3.4], ['thanks.', 3.4, 4], ['Really', 6.5, 7], ['great.', 7, 8]] }];
+  const loud = (p, start) => ((start < 2.5) === (p.who === 'Host') ? 0 : -9);
+  const spoke = cues(mics, talkLines, { loud });
+  check('it says who is speaking, and nobody twice', JSON.stringify(spoke.map((c) => c.text)) === JSON.stringify(['Host: Hello Sam.', 'Sam Lee: Hi, thanks.', 'Really great.\nHost: Yes.']), spoke);
+  check('without the names if they are not wanted', cues(mics, talkLines, { loud, names: false }).every((c) => !c.text.includes(':')));
+  check('two people at once are a line each', srt([{ start: 0, end: 1, text: 'a\nb' }]).endsWith('\r\na\r\nb\r\n\r\n'));
+  const level = loudness(Float32Array.from({ length: 1000 }, (_, i) => (i < 500 ? -20 : -50)));
+  check('loudness is beside how loud that person speaks', level(1, 2) === 0 && level(7, 8) === -30);
+  check('a room, and the prompter is nobody', whose('/x/Sam mic/Sam 1.wav').who === 'Sam' && whose('/x/Prompter mic/a.wav') === null && whose('/x/Lav/l1.wav') === null);
 
   // ---- the whole job
   const timelines = { rate: { fps: 25 }, sequences: [tight, { key: 'full', items: tight.items }, { key: 'slowmo', items: [item('cam', clip(file('slow.mp4'), 'video'), 0, 100)] }] };
@@ -108,6 +129,12 @@ else { say({ seconds: 20 }); say({ words: [['well', 1, 1.4, 1], ["i'm", 1.4, 2, 
   const mine = await make({ rate: { fps: 25 }, sequences: [{ key: 'tight', items: [item('lav', L, 0, 500), item('pi', clip(sound, 'audio'), 0, 250)] }] }).promise;
   const text = fs.readFileSync(files.tight, 'utf8');
   check('the script\'s words come before anything a computer made out', /00:00:04,500 --> 00:00:06,250\r\nGORILLAGEAR Studio\./.test(text) && !/Well/.test(text) && times().length === before && mine.count === 2, text);
+  check('a word is known without its punctuation, in any alphabet', ['Um,', '“Café”', "I'm…", '¿Qué?', 'Приве́т!', '日本。', '24'].map(plain).join(' ') === 'um café im qué приве́т 日本 24', ['Um,', '“Café”', "I'm…", '¿Qué?', 'Приве́т!', '日本。', '24'].map(plain));
+  // Node on a phone is built without the lists of letters behind \p{…}: one of these anywhere, and AnySync doesn't start there
+  const code = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? code(path.join(dir, e.name)) : /\.js$/.test(e.name) ? [path.join(dir, e.name)] : []));
+  const src = path.join(__dirname, '..', 'src');
+  const stops = [...code(path.join(src, 'engine')), ...code(path.join(src, 'page')), path.join(src, 'cli.js')].filter((f) => /\\[pP]\{\w+.*\}.*\/[a-z]*u/.test(fs.readFileSync(f, 'utf8')));
+  check('nothing in it stops a phone\'s Node from reading it', !stops.length, stops);
   console.log(failed ? `${failed} failed` : 'all checks passed');
   process.exit(failed ? 1 : 0);
 })();
