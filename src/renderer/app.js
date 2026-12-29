@@ -192,7 +192,7 @@ function mergeDevices(fromId, intoId) {
 // ---------- top-level commands
 async function scanFolder() {
   const root = await api.pickFolder();
-  if (root) await scanRoot(root);
+  if (root) { Shoots.leave(); await scanRoot(root); }
 }
 /** Opens a shoot folder another app or the hub asked for: carries on with it if AnySync has it already. */
 async function openFolder(root) {
@@ -951,8 +951,9 @@ function renderSubsBar() {
 
 // ---------- rendering
 function showTab(name) {
+  Shoots.leave();
   if (name !== 'timeline' && window.TL) window.TL.stop();
-  $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+  $$('.tab').forEach((t) => { const on = t.dataset.tab === name; t.classList.toggle('active', on); t.setAttribute('aria-selected', String(on)); });
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
 }
 
@@ -978,6 +979,10 @@ function render() {
     : !state.synced ? 'Press Sync first. Then this is ready.' : state.stale ? 'The tracks changed since the last sync. Press Sync again first.' : '';
   whyOff('#btnExport', first);
   whyOff('#btnDeliver', first || (state.whole ? 'Deliver sends one recording at a time. Press Shoots and open the recording to send, or press Export to make the whole project for your editor.' : ''));
+  const next = state.whole || !first ? '#btnExport' : clipCount() ? '#btnSync' : '#btnScan';   // one purple button: what comes next
+  for (const b of ['#btnScan', '#btnSync', '#btnExport']) $(b).classList.toggle('primary', b === next);
+  $('#btnScan').classList.toggle('hidden', !!clipCount() || !!state.whole);
+  $('#btnSync').classList.toggle('hidden', !!state.whole);
   renderStatus();
   renderTracks();
   renderTimeline();
@@ -1012,7 +1017,7 @@ function showFilmedFor(f) {
   state.filmedFor = f && typeof f.project === 'string' && f.project ? { project: f.project, part: typeof f.part === 'string' && f.part ? f.part : null } : null;
   const el = $('#filmedFor'), said = state.filmedFor ? [state.filmedFor.project, state.filmedFor.part].filter(Boolean).join(' · ') : '';
   el.textContent = said;
-  el.title = said ? `Filmed for ${said}` : '';
+  el.title = said ? `Recorded for ${said}` : '';
   el.classList.toggle('hidden', !said);
 }
 function resetProject() {
@@ -1024,10 +1029,9 @@ function resetProject() {
   showFilmedFor(null);
 }
 async function newProject() {
-  const inFolder = !['all', 'none', 'studio'].includes(projView.folder) && !$('#projectsPanel').classList.contains('hidden') ? projView.folder : null;
-  await guard(() => api.newProject(inFolder));
+  await guard(() => api.newProject(Shoots.folder()));
   resetProject();
-  $('#projectsPanel').classList.add('hidden');
+  Shoots.leave();
   showTab('tracks');
   render();
 }
@@ -1045,7 +1049,7 @@ async function openProject(id) {
   for (const [orig, v] of Object.entries(res.proxies || {})) state.proxyStatus.set(orig, { path: orig, proxy: v.proxy, status: v.status });
   $('#projectName').value = state.name;
   showFilmedFor(ui.filmedFor);
-  $('#projectsPanel').classList.add('hidden');
+  Shoots.leave();
   showTab(state.synced ? 'timeline' : 'tracks');
   render();
 }
@@ -1058,103 +1062,6 @@ function whenText(iso) {
   if (d.toDateString() === y.toDateString()) return `yesterday at ${t}`;
   return `${d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' })} at ${t}`;
 }
-const projView = { folder: 'all', sort: 'recent', search: '', list: [], folders: [], currentId: null, renaming: null, expanded: null };
-async function openProjectsPanel() {
-  await refreshProjects();
-  $('#projectsPanel').classList.remove('hidden');
-}
-async function refreshProjects() {
-  const [list, folders, currentId] = await Promise.all([
-    guard(() => api.listProjects()), guard(() => api.listFolders()), api.currentProject().catch(() => null), window.Studio && window.Studio.refresh()]);
-  projView.list = list || []; projView.folders = folders || []; projView.currentId = currentId;
-  if (!['all', 'none', 'studio'].includes(projView.folder) && !projView.folders.some((f) => f.id === projView.folder)) projView.folder = 'all';
-  renderProjects();
-}
-function renderProjects() {
-  const { list, folders, currentId } = projView;
-  const count = (id) => list.filter((p) => (id === 'none' ? !p.folder : p.folder === id)).length;
-  const row = (id, icon, name, n, editable) => {
-    if (projView.renaming === id) return `<div class="pf editing" data-folder="${esc(id)}"><input class="text-input pf-input" value="${esc(name)}" spellcheck="false"></div>`;
-    return `<div class="pf${projView.folder === id ? ' on' : ''}${editable ? ' real' : ''}" data-folder="${esc(id)}"${editable ? ' draggable="true" title="Drag to reorder. Drop shoots here to move them in."' : ''}><span class="pf-name">${icon} ${esc(name)}</span><span class="pf-count">${n}</span>` +
-      (editable ? `<button class="pf-btn" data-fact="rename" title="Rename">✎</button><button class="pf-btn" data-fact="delete" title="Delete folder (keeps its shoots)">×</button>` : '') + '</div>';
-  };
-  const ofStudio = window.Studio ? window.Studio.count() : 0;
-  $('#projFolders').innerHTML = (ofStudio ? row('studio', '🎬', 'Studio projects', ofStudio, false) : '') + row('all', '🗂', ofStudio ? 'Shoots in AnySync' : 'All shoots', list.length, false) +
-    folders.map((f) => row(f.id, '📁', f.name, count(f.id), true)).join('') +
-    (folders.length ? row('none', '·', 'Not in a folder', count('none'), false) : '');
-  const input = $('.pf-input');
-  if (input) { input.focus(); input.select(); }
-  const q = projView.search.trim().toLowerCase();
-  $('#projSort').classList.toggle('hidden', projView.folder === 'studio');
-  if (projView.folder === 'studio') { window.Studio.draw($('#projectList'), q); return; }
-  let shown = list.filter((p) => projView.folder === 'all' || (projView.folder === 'none' ? !p.folder : p.folder === projView.folder));
-  if (q) shown = shown.filter((p) => `${p.name} ${p.root || ''}`.toLowerCase().includes(q));
-  const by = { recent: (a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)), created: (a, b) => String(b.createdAt).localeCompare(String(a.createdAt)),
-    name: (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) };
-  shown.sort(by[projView.sort] || by.recent);
-  const box = $('#projectList');
-  const where = projView.folder === 'all' ? '' : projView.folder === 'none' ? ' outside folders' : ' in this folder';
-  if (!list.length) { box.innerHTML = '<div class="empty small">No shoots yet. Scan a folder or drop your footage on the window, and AnySync saves the shoot as you work.</div>'; return; }
-  if (!shown.length) { box.innerHTML = `<div class="empty small">${q ? 'No shoots match that search.' : `No shoots${where} yet. Drag a shoot onto this folder on the left, or press New shoot.`}</div>`; return; }
-  const folderName = (id) => (folders.find((f) => f.id === id) || {}).name;
-  box.innerHTML = shown.map((p) => {
-    const c = p.counts || {};
-    const open = projView.expanded === p.id;
-    const dot = p.synced ? (p.stale ? 'stale' : 'synced') : 'none';
-    const dotTitle = p.synced ? (p.stale ? 'Synced, then changed' : 'Synced') : 'Not synced yet';
-    const tag = projView.folder === 'all' && p.folder && folderName(p.folder) ? `<span class="proj-folder">📁 ${esc(folderName(p.folder))}</span>` : '';
-    let details = '';
-    if (open) {
-      const sync = p.synced ? `${c.confirmed || 0} confirmed${c.estimated ? `, ${c.estimated} estimated` : ''}${c.unsynced ? `, ${c.unsynced} unsynced` : ''}${c.slowmo ? `, ${c.slowmo} slow motion` : ''}${p.stale ? ' (changed since, sync again)' : ''}` : 'Not synced yet';
-      const move = !folders.length ? '<span class="muted small-text">Make a folder on the left to file it.</span>' : `<select class="proj-move" title="Move to a folder"><option value="">${p.folder ? 'Take out of its folder' : 'Move to folder…'}</option>${folders.filter((f) => f.id !== p.folder).map((f) => `<option value="${esc(f.id)}">📁 ${esc(f.name)}</option>`).join('')}</select>`;
-      details = `<div class="proj-details">
-        <div class="kv"><span>Footage</span><b>${p.cameras} camera${p.cameras === 1 ? '' : 's'}, ${p.tracks} track${p.tracks === 1 ? '' : 's'}, ${p.clips} clip${p.clips === 1 ? '' : 's'}</b></div>
-        <div class="kv"><span>Sync</span><b>${esc(sync)}</b></div>
-        ${p.removed ? `<div class="kv"><span>Taken out</span><b>${p.removed} clip${p.removed === 1 ? '' : 's'}</b></div>` : ''}
-        <div class="kv"><span>Proxies</span><b>${p.proxies ? `${p.proxies} clip${p.proxies === 1 ? '' : 's'}` : 'None yet'}</b></div>
-        ${p.root ? `<div class="kv"><span>Rushes</span><b class="path" title="${esc(p.root)}">${esc(p.root)}</b></div>` : ''}
-        <div class="kv"><span>Made</span><b>${esc(whenText(p.createdAt))}</b></div>
-        <div class="proj-actions">${move}<span class="grow"></span><button class="btn small danger" data-act="delete">Delete</button></div>
-      </div>`;
-    }
-    return `<div class="proj${p.id === currentId ? ' current' : ''}${open ? ' open' : ''}" data-id="${esc(p.id)}" draggable="true">
-      <div class="proj-row"><span class="proj-caret">${open ? '▾' : '▸'}</span><i class="proj-dot ${dot}" title="${dotTitle}"></i>
-        <span class="proj-name">${esc(p.name)}</span>${p.id === currentId ? '<span class="badge">Open now</span>' : ''}${tag}
-        <span class="grow"></span><span class="proj-when">${esc(whenText(p.updatedAt))}</span>
-        <button class="btn small primary" data-act="open">Open</button></div>${details}
-    </div>`;
-  }).join('');
-}
-async function moveProjectTo(id, folderId) {
-  const r = await guard(() => api.moveProject(id, folderId || null));
-  if (r === null && folderId) return;
-  await refreshProjects();
-}
-async function addFolder() {
-  const name = $('#newFolderName').value.trim();
-  if (!name) { $('#newFolderName').focus(); return; }
-  const f = await guard(() => api.createFolder(name));
-  if (!f) return;
-  $('#newFolderName').value = '';
-  projView.folder = f.id;
-  await refreshProjects();
-}
-async function finishRename(input, save) {
-  const id = projView.renaming;
-  projView.renaming = null;
-  if (save && input && input.value.trim()) await guard(() => api.renameFolder(id, input.value));
-  await refreshProjects();
-}
-async function deleteProjectAsk(id) {
-  const row = $(`.proj[data-id="${CSS.escape(id)}"]`);
-  const name = row ? $('.proj-name', row).textContent.replace('Open now', '').trim() : 'this shoot';
-  if (!confirm(`Delete "${name}" from AnySync?\n\nOnly AnySync's copy of the work is deleted. Your footage, proxies and exported files are not touched.`)) return;
-  const currentId = await api.currentProject().catch(() => null);
-  await guard(() => api.deleteProject(id));
-  if (id === currentId) { await guard(() => api.newProject()); resetProject(); render(); }
-  await refreshProjects();
-}
-
 function statusOf(path) {
   if (!state.synced || state.stale) return null;
   if (!state.statusMap || state.statusMapFor !== state.synced) {
@@ -1178,8 +1085,8 @@ function renderTracks() {
   const dropHint = clipCount() ? '' : '<div class="drop-hint">Drop your whole shoot folder anywhere on this window, or press Scan folder.</div>';
   const signature = clipCount() ? '' : '<div class="signature"><span class="gg-lockup centre" style="font-size:26px"><b>AnySync</b><span>by <i class="gg-wordmark" role="img" aria-label="GorillaGear"></i></span></span></div>';
   view.innerHTML = anchorNote + dropHint + `<div class="zones">` +
-    zone('camera', 'Cameras', 'One track per camera. V1 is the first camera in this list, V2 the second, and so on.') +
-    zone('audio', 'Audio', 'One track per recorder or microphone, below the camera audio.') + `</div>` + signature;
+    zone('camera', 'Cameras', 'One track for each camera, in the order they go on the timeline.') +
+    zone('audio', 'Sound', 'One track for each recorder or microphone.') + `</div>` + signature;
   view.scrollTop = scroll;
 }
 
@@ -1212,15 +1119,13 @@ function card(d, n, type) {
   }
   return `<div class="card" data-device="${d.id}">
     <div class="card-head">
+      <button class="tw" data-act="toggle" aria-expanded="${!!d.open}" aria-label="${d.open ? 'Hide' : 'Show'} the clips of ${esc(d.name)}">${ICON.turn}</button>
       <span class="grip" draggable="true" data-drag-device="${d.id}" title="Drag onto another track to merge, or into the other column to change its type">⠿</span>
       <span class="track-no">${type === 'camera' ? 'V' : 'A'}${n}</span>
       <input class="card-name" data-act="rename" value="${esc(d.name)}" spellcheck="false" aria-label="Track name">
       <span class="card-meta">${d.clips.length} clip${d.clips.length > 1 ? 's' : ''} · ${dur(total)}${model ? ' · ' + esc(model) : ''}</span>
       <span class="card-tools">
-        <button class="btn small ghost" data-act="up" title="Move up">↑</button>
-        <button class="btn small ghost" data-act="down" title="Move down">↓</button>
-        <button class="btn small" data-act="toggle">${d.open ? 'Hide clips' : 'Show clips'}</button>
-        <button class="btn small ghost" data-act="remove" title="Remove this track from the shoot (files are not touched)">✕</button>
+        <button class="ic" data-act="menu" aria-haspopup="menu" aria-label="Menu for ${esc(d.name)}">${ICON.dots}</button>
       </span>
     </div>${body}</div>`;
 }
@@ -1321,6 +1226,7 @@ function took(ms) {
 
 // ---------- events
 $('#btnScan').addEventListener('click', scanFolder);
+$('#btnScanOther').addEventListener('click', scanFolder);
 $('#btnAnchors').addEventListener('click', importAnchors);
 $('#btnSync').addEventListener('click', runSync);
 $('#btnExport').addEventListener('click', () => (state.whole ? Studio.openExport() : openExportPanel()));
@@ -1417,116 +1323,6 @@ $('#btnProxyCancel').addEventListener('click', () => {
 });
 $('#exportResult').addEventListener('click', (e) => { const d = e.target.dataset || {}; if (d.file) api.showInFolder(d.file); else if (d.open) api.openPath(d.open); });
 $('#projectName').addEventListener('input', (e) => { state.name = e.target.value.trim(); state.nameAuto = false; if (state.synced) { state.stale = true; render(); } else persist(); });
-$('#btnProjects').addEventListener('click', openProjectsPanel);
-$('#btnNewProject').addEventListener('click', newProject);
-$('#btnProjectsClose').addEventListener('click', () => $('#projectsPanel').classList.add('hidden'));
-$('#btnAddFolder').addEventListener('click', addFolder);
-$('#newFolderName').addEventListener('keydown', (e) => { if (e.key === 'Enter') addFolder(); });
-$('#projSearch').addEventListener('input', (e) => { projView.search = e.target.value; renderProjects(); });
-$('#projSort').addEventListener('change', (e) => { projView.sort = e.target.value; renderProjects(); });
-$('#projFolders').addEventListener('click', async (e) => {
-  const rowEl = e.target.closest('.pf');
-  if (!rowEl || rowEl.classList.contains('editing')) return;
-  const id = rowEl.dataset.folder;
-  const act = e.target.dataset.fact;
-  if (act === 'rename') { projView.renaming = id; renderProjects(); return; }
-  if (act === 'delete') {
-    const f = projView.folders.find((x) => x.id === id);
-    const n = projView.list.filter((p) => p.folder === id).length;
-    if (!confirm(`Delete the folder "${f ? f.name : ''}"?\n\n${n ? `Its ${n} shoot${n === 1 ? ' is' : 's are'} kept and moved out of the folder.` : 'It is empty.'}`)) return;
-    if (projView.folder === id) projView.folder = 'all';
-    await guard(() => api.deleteFolder(id));
-    await refreshProjects();
-    return;
-  }
-  projView.folder = id;
-  renderProjects();
-});
-$('#projFolders').addEventListener('keydown', (e) => {
-  if (!e.target.classList.contains('pf-input')) return;
-  if (e.key === 'Enter') { e.preventDefault(); finishRename(e.target, true); }
-  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finishRename(e.target, false); }
-});
-$('#projFolders').addEventListener('focusout', (e) => { if (e.target.classList.contains('pf-input') && projView.renaming) finishRename(e.target, true); });
-// drag projects onto folders to move them; drag folders to put them in order
-const PROJ_TYPE = 'application/x-anysync-project', FOLDER_TYPE = 'application/x-anysync-folder';
-const clearDropMarks = () => $$('.pf.drop, .pf.before, .pf.after').forEach((x) => x.classList.remove('drop', 'before', 'after'));
-$('#projectList').addEventListener('dragstart', (e) => {
-  const row = e.target.closest('.proj');
-  if (!row) return;
-  e.dataTransfer.setData(PROJ_TYPE, row.dataset.id);
-  e.dataTransfer.effectAllowed = 'move';
-  row.classList.add('dragging-proj');
-  $('#projectsPanel').classList.add('dragging-project');
-});
-$('#projectList').addEventListener('dragend', (e) => {
-  const row = e.target.closest('.proj'); if (row) row.classList.remove('dragging-proj');
-  $('#projectsPanel').classList.remove('dragging-project'); clearDropMarks();
-});
-$('#projFolders').addEventListener('dragstart', (e) => {
-  const f = e.target.closest('.pf.real');
-  if (!f) return;
-  e.dataTransfer.setData(FOLDER_TYPE, f.dataset.folder);
-  e.dataTransfer.effectAllowed = 'move';
-  f.classList.add('dragging-folder');
-});
-$('#projFolders').addEventListener('dragend', (e) => { const f = e.target.closest('.pf'); if (f) f.classList.remove('dragging-folder'); clearDropMarks(); });
-$('#projFolders').addEventListener('dragover', (e) => {
-  const rowEl = e.target.closest('.pf');
-  const types = [...e.dataTransfer.types];
-  if (!rowEl) return;
-  if (types.includes(PROJ_TYPE)) {
-    if (['all', 'studio'].includes(rowEl.dataset.folder)) return;
-    e.preventDefault(); e.stopPropagation();
-    clearDropMarks(); rowEl.classList.add('drop');
-  } else if (types.includes(FOLDER_TYPE)) {
-    if (!rowEl.classList.contains('real')) return;
-    e.preventDefault(); e.stopPropagation();
-    const r = rowEl.getBoundingClientRect();
-    clearDropMarks(); rowEl.classList.add(e.clientY < r.top + r.height / 2 ? 'before' : 'after');
-  }
-});
-$('#projFolders').addEventListener('dragleave', (e) => { const rowEl = e.target.closest('.pf'); if (rowEl && !rowEl.contains(e.relatedTarget)) rowEl.classList.remove('drop', 'before', 'after'); });
-$('#projFolders').addEventListener('drop', async (e) => {
-  const rowEl = e.target.closest('.pf');
-  if (!rowEl) return;
-  const pid = e.dataTransfer.getData(PROJ_TYPE), fid = e.dataTransfer.getData(FOLDER_TYPE);
-  if (pid && !['all', 'studio'].includes(rowEl.dataset.folder)) {
-    e.preventDefault(); e.stopPropagation(); e.anysyncHandled = true;
-    clearDropMarks();
-    moveProjectTo(pid, rowEl.dataset.folder === 'none' ? null : rowEl.dataset.folder);
-  } else if (fid && rowEl.classList.contains('real') && fid !== rowEl.dataset.folder) {
-    e.preventDefault(); e.stopPropagation(); e.anysyncHandled = true;
-    const after = rowEl.classList.contains('after');
-    clearDropMarks();
-    const ids = projView.folders.map((f) => f.id).filter((id) => id !== fid);
-    ids.splice(ids.indexOf(rowEl.dataset.folder) + (after ? 1 : 0), 0, fid);
-    await guard(() => api.reorderFolders(ids));
-    await refreshProjects();
-  } else clearDropMarks();
-});
-$('#projectList').addEventListener('change', (e) => {
-  if (!e.target.classList.contains('proj-move')) return;
-  const row = e.target.closest('.proj');
-  if (!e.target.value && !projView.folders.length) return;
-  moveProjectTo(row.dataset.id, e.target.value || null);
-});
-$('#projectList').addEventListener('click', (e) => {
-  const row = e.target.closest('.proj');
-  if (!row || row.dataset.studio || e.target.closest('select')) return;
-  const act = e.target.dataset.act;
-  if (act === 'open') { openProject(row.dataset.id); return; }
-  if (act === 'delete') { deleteProjectAsk(row.dataset.id); return; }
-  if (e.target.closest('.proj-details')) return;
-  projView.expanded = projView.expanded === row.dataset.id ? null : row.dataset.id;
-  renderProjects();
-});
-$('#projectList').addEventListener('dblclick', (e) => {
-  const row = e.target.closest('.proj');
-  if (!row || row.dataset.studio || e.target.closest('.proj-details, button, select')) return;
-  openProject(row.dataset.id);
-});
-
 // any window closes with Escape or a click outside it (a drag that starts inside and ends outside doesn't count)
 let backdropDown = null;
 document.addEventListener('mousedown', (e) => { backdropDown = e.target.classList && e.target.classList.contains('overlay') ? e.target : null; }, true);
@@ -1538,6 +1334,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || e.defaultPrevented) return;
   const open = $$('.overlay').filter((o) => !o.classList.contains('hidden') && o.id !== 'progress');
+  if (!open.length && Shoots.back()) { e.preventDefault(); return; }
   if (!open.length) { api.isFullScreen().then((on) => { if (on) api.fullScreen(false); }); return; }
   e.preventDefault();
   open[open.length - 1].classList.add('hidden');
@@ -1545,6 +1342,24 @@ document.addEventListener('keydown', (e) => {
 $$('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
 
 const tracks = $('#view-tracks');
+/** The same menu from the three dots and a right click. */
+function trackMenu(d, x, y) {
+  const same = state.devices.filter((q) => q.type === d.type), i = same.indexOf(d);
+  Menu.show(d.name, [
+    [d.open ? 'Hide its clips' : 'Show its clips', () => { d.open = !d.open; renderTracks(); }],
+    ['Rename', () => { const f = $(`.card[data-device="${CSS.escape(d.id)}"] .card-name`); f.focus(); f.select(); }],
+    i > 0 && ['Move up', () => shiftTrack(d, -1)], i < same.length - 1 && ['Move down', () => shiftTrack(d, 1)], null,
+    ['Take out of this shoot', () => { for (const c of d.clips) state.selected.delete(c.path); state.devices = state.devices.filter((q) => q !== d); changed(); }, 'bad'],
+  ], x, y);
+}
+function shiftTrack(d, by) {
+  const same = state.devices.filter((q) => q.type === d.type), other = same[same.indexOf(d) + by];
+  if (!other) return;
+  const a = state.devices.indexOf(d), b = state.devices.indexOf(other);
+  [state.devices[a], state.devices[b]] = [state.devices[b], state.devices[a]];
+  changed();
+}
+Menu.over(tracks, '.card-head', (el, x, y) => { const d = deviceById(el.closest('.card').dataset.device); if (d) trackMenu(d, x, y); });
 tracks.addEventListener('click', (e) => {
   const act = e.target.dataset.act;
   if (!act) return;
@@ -1554,15 +1369,8 @@ tracks.addEventListener('click', (e) => {
   if (!d) return;
   const clipEl = e.target.closest('.clip');
   if (act === 'toggle') { d.open = !d.open; renderTracks(); }
-  else if (act === 'remove') { for (const c of d.clips) state.selected.delete(c.path); state.devices = state.devices.filter((x) => x !== d); changed(); }
-  else if (act === 'up' || act === 'down') {
-    const same = state.devices.filter((x) => x.type === d.type);
-    const i = same.indexOf(d), j = act === 'up' ? i - 1 : i + 1;
-    if (j < 0 || j >= same.length) return;
-    const a = state.devices.indexOf(d), b = state.devices.indexOf(same[j]);
-    [state.devices[a], state.devices[b]] = [state.devices[b], state.devices[a]];
-    changed();
-  } else if (act === 'split') {
+  else if (act === 'menu') { const at = e.target.getBoundingClientRect(); trackMenu(d, at.right, at.bottom); }
+  else if (act === 'split') {
     const paths = d.clips.filter((c) => state.selected.has(c.path)).map((c) => c.path);
     if (!paths.length) return;
     const t = newTrack(d.type, d.name + ' B', []);
@@ -1636,8 +1444,8 @@ window.addEventListener('drop', (e) => {
   e.preventDefault();
   document.body.classList.remove('dropping');
   if (e.anysyncHandled || dragging || dialogOpen() || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
-  showTab('tracks');
-  addDropped(splitDrop(e.dataTransfer), null);
+  const dropped = splitDrop(e.dataTransfer);
+  (Shoots.shown() ? newProject() : Promise.resolve(showTab('tracks'))).then(() => addDropped(dropped, null));   // on the list of shoots it is a new one
 });
 
 $('#view-report').addEventListener('click', (e) => { const f = e.target.dataset.filter; if (f) { state.filter = f; renderReport(); } });
@@ -1745,6 +1553,6 @@ if (!window.ONLY_SETTINGS) api.startFolder().then(async (dir) => {
   await pageReady;   // studio-projects.js comes after this file too
   if (window.Studio) await window.Studio.refresh();
   if (clipCount() || state.whole || window.Studio && window.Studio.asked()) return;
-  if (list && list.length || window.Studio && window.Studio.count()) openProjectsPanel();
+  if (list && list.length || window.Studio && window.Studio.count()) Shoots.open();
   else if (list) ShowMe.offer();   // the first time
 }).catch(() => {});
