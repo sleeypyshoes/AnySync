@@ -121,6 +121,10 @@ them out of exports, deliveries and review videos; **Ctrl+Z** puts them back.
 
 Inside GORILLAGEAR Studio, Shoots also has **Studio projects**: the same projects, parts and recordings as Studio's Projects page. *Open its sync* opens one recording as a shoot, and *Open the whole project* lays every part out in order on the Timeline tab, with a gap for a part that isn't filmed yet. That view is for looking and playing: a sync is changed in its own recording. *Export* there writes the joined timeline just as it is shown, as an `.xml` for Premiere Pro and DaVinci Resolve and an `.fcpxml` for Final Cut Pro, into the project's `Edit` folder: cameras and sounds that aren't used come along switched off, and each part has a marker (`src/engine/joined.js`). Your own footage needs nothing in Studio first, and AnySync asks Studio each time, so nothing there is changed (`src/renderer/studio-projects.js`).
 
+### From another device
+
+Sync opens in Studio on a phone, tablet or another computer too, and works on the footage of the machine Studio runs on. AnySync itself still answers only its own machine: Studio lets the device in by its own PIN and rules, passes on what the page asks and marks it. Such a page may use the shoots' folders, drives, cloud folders and the person's own folders, never hidden ones or the system's, and can't open anything on the machine's screen (`src/page/away.js`). AnySync has one shoot open at a time, so it is used on one screen at a time: a second one asks first, and the first is told.
+
 ## Proxies
 
 Tick "Make proxies automatically" (on by default) and AnySync makes H.264 or H.265 proxies in the background while you arrange tracks and sync. They keep each clip's name, frame rate, timecode and audio channels. Final Cut links them from the export; in Resolve use Link Proxy Media; in Premiere use Proxy > Attach Proxies.

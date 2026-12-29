@@ -6,6 +6,7 @@
   if (window.anysync || !begin) return;
   for (const [key, value] of Object.entries(begin.kept)) if (localStorage.getItem(key) == null) localStorage.setItem(key, value);
   document.documentElement.classList.add('in-studio');
+  document.documentElement.classList.toggle('away', begin.away);       // on another device than the one AnySync runs on
   if (begin.phone) document.documentElement.classList.add('on-phone', `on-${begin.phone}`);
 
   const client = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2);
@@ -15,12 +16,50 @@
       res = await fetch(`/api/call/${channel}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Client': client }, body: JSON.stringify(args) });
     } catch (_) { throw new Error('AnySync stopped. Open Sync again from Studio.'); }
     const said = await res.json().catch(() => ({ error: 'AnySync did not answer.' }));
+    if (said && said.elsewhere) left();
     if (!res.ok) throw new Error(said.error);
     return said.value;
   }
   // a folder can only be asked for in the page once its line is open
-  const line = new EventSource(`/api/events?client=${client}`);
-  const opened = new Promise((r) => line.addEventListener('open', r, { once: true }));
+  const settings = !!window.ONLY_SETTINGS;      // these change no shoot, so they are welcome beside a page that is used
+  const line = new EventSource(`/api/events?client=${client}${settings ? '' : '&seat=1'}`);
+  let begun;
+  const opened = new Promise((r) => { begun = r; });
+  line.addEventListener('open', () => { if (settings) begun(); else sit().catch(() => {}); });
+
+  // ---------- AnySync has one shoot open at a time, so one page is used at a time: this one asks before it takes over from another
+  const SEAT = 'anysync.seat', NOW = 'anysync.takeSeat';
+  const seat = sessionStorage.getItem(SEAT) || client;
+  sessionStorage.setItem(SEAT, seat);
+  let gone = false;
+  async function sit(now) {
+    if (gone) return;
+    now = now || !!sessionStorage.getItem(NOW);
+    sessionStorage.removeItem(NOW);
+    const { taken } = await ask('page-take', [seat, now]);
+    if (taken) begun();
+    else notHere('Sync is open somewhere else', 'It has one shoot open at a time, so it is used in one place at a time. Your work there is saved.', () => sit(true).catch(() => {}));
+  }
+  /** Another page took over: what is on this one is old, so it starts afresh if it is wanted again. */
+  function left() {
+    if (gone || settings) return;
+    gone = true;
+    notHere('Sync is being used somewhere else', 'It was opened on another screen or device. Your work is saved.', () => { sessionStorage.setItem(NOW, '1'); location.reload(); });
+  }
+  line.addEventListener('elsewhere', left);
+  const page = new Promise((r) => (document.body ? r() : document.addEventListener('DOMContentLoaded', r, { once: true })));
+  let note = null;
+  async function notHere(title, say, here) {
+    await page;
+    if (note) note.remove();
+    note = document.createElement('div');
+    note.className = 'overlay elsewhere';
+    note.innerHTML = `<div class="dialog" role="alertdialog" aria-label="${title}"><h2>${title}</h2><p>${say}</p><div class="dialog-actions"><button class="btn primary">Use it here</button></div></div>`;
+    document.body.append(note);
+    const b = note.querySelector('button');
+    b.addEventListener('click', () => { note.remove(); note = null; here(); });
+    b.focus();
+  }
   const call = (channel) => async (...args) => { await opened; return ask(channel, args); };
   const heard = new Map();
   line.addEventListener('message', (e) => { const { channel, payload } = JSON.parse(e.data); (heard.get(channel) || []).forEach((fn) => fn(payload)); });
@@ -40,7 +79,7 @@
     if (box) box.done(null);
     const el = document.createElement('div');
     el.className = 'overlay chooser';
-    el.innerHTML = `<div class="dialog" role="dialog" aria-label="${esc(title)}"><h2>${esc(title)}</h2>
+    el.innerHTML = `<div class="dialog" role="dialog" aria-label="${esc(title)}"><h2>${esc(title)}</h2>${begin.away ? `<p class="muted">Folders on ${esc(begin.machine)}</p>` : ''}
       <div class="ch-body"><nav class="ch-places" aria-label="Places"></nav><div class="ch-main"><div class="ch-at"><button class="btn small" data-up aria-label="Up a folder">Up</button><span class="path"></span></div><div class="ch-list"></div></div></div>
       <div class="dialog-actions">${make ? '<button class="btn" data-make>New folder</button>' : ''}<span class="grow"></span><button class="btn" data-no>Cancel</button>${folder ? '<button class="btn primary" data-yes>Choose this folder</button>' : ''}</div></div>`;
     document.body.append(el);
@@ -110,7 +149,7 @@
     if (want == null ? !now : want) { if (!now) await document.documentElement.requestFullscreen(); } else if (now) await document.exitFullscreen();
   };
   window.anysync = {
-    multicamOn: begin.multicamOn, practice: begin.practice, phone: begin.phone, practiceLook: begin.practiceLook, openPractice: practise, findDropped,
+    multicamOn: begin.multicamOn, practice: begin.practice, phone: begin.phone, away: begin.away, practiceLook: begin.practiceLook, openPractice: practise, findDropped,
     mediaUrl: (p) => `/media?path=${encodeURIComponent(p)}`,
     fullScreen: full, isFullScreen: async () => !!document.fullscreenElement,
     onFullScreen: (fn) => document.addEventListener('fullscreenchange', () => fn(!!document.fullscreenElement)),

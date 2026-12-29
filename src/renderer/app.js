@@ -484,7 +484,7 @@ async function runExport() {
   const box = $('#exportResult');
   // a path as it is inside the export folder, or inside the shoot when it is beside that folder
   const shown = (f) => { const base = [dir, res.projects.home].find((d) => d && f.startsWith(d.replace(/[\\/]+$/, '') + sep)); return base ? f.slice(base.length).replace(/^[\\/]/, '') : f; };
-  box.innerHTML = `<div>Saved ${res.files.length} file${res.files.length === 1 ? '' : 's'} · <a data-open="${esc(dir)}">Open the folder</a></div>` +
+  box.innerHTML = `<div>Saved ${res.files.length} file${res.files.length === 1 ? '' : 's'}<a data-open="${esc(dir)}"> · Open the folder</a></div>` +
     res.files.map((f) => `<div><a data-file="${esc(f)}">${esc(shown(f))}</a></div>`).join('') +
     (res.projects && (res.projects.made.length || res.projects.kept.length) ? `<div class="muted">${[
       res.projects.premiere ? `Premiere project: <a data-file="${esc(res.projects.premiere)}">${esc(shown(res.projects.premiere))}</a>${res.projects.kept.includes(res.projects.premiere) ? ' (already there, left as it was)' : res.projects.premiereYear ? `, for Premiere ${res.projects.premiereYear}` : ''}. ${res.projects.finished.length ? 'Open it: the synced takes and the cuts are already in it.' : 'Open it and import the .xml.'}` : '',

@@ -1,6 +1,7 @@
 'use strict';
 // AnySync as a page, for GORILLAGEAR Studio's window: the same page and the same work as in AnySync's own window, with this in
 // place of Electron's messages. It answers this computer only, and only its own page: it can read files, so no website may ask.
+// A page on another device comes through Studio, which lets it in, passes on what it asks and says so: see away.js.
 //
 //   POST /api/call/<channel>  [arguments]   what the page would ask the main process
 //   GET  /api/events?client=  what the main process would tell the page (server-sent events)
@@ -10,9 +11,11 @@ const { AsyncLocalStorage } = require('async_hooks');
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
+const os = require('os');
 const path = require('path');
 const { MEDIA, typeOf } = require('./types');
 const places = require('./places');
+const away = require('./away');
 
 const PORT = 8060;
 const RENDERER = path.join(__dirname, '..', 'renderer');
@@ -23,13 +26,29 @@ const handlers = new Map();
 const clients = new Map();            // id -> its open line
 const questions = new Map();          // id -> { client, answer }: a folder or file being chosen
 const asking = new AsyncLocalStorage();   // which page a call came from
+const out = new Set();                // the pages that aren't the one being used: AnySync has one shoot open at a time
+let holder = null;                    // { client, seat } of the one that is. A page that loads again has the same seat
 let info = {}, server = null, port = 0;
 
 /** Stands where Electron's ipcMain does: keeps the same handlers for the page. */
 const over = (ipcMain) => ({ handle(channel, fn) { handlers.set(channel, fn); ipcMain.handle(channel, fn); } });
 
 const tell = (line, event, data) => line.write(`event: ${event}\ndata: ${JSON.stringify(data === undefined ? null : data)}\n\n`);
-function send(channel, payload) { for (const line of clients.values()) tell(line, 'message', { channel, payload }); }
+function send(channel, payload) { for (const [id, line] of clients) if (!out.has(id)) tell(line, 'message', { channel, payload }); }
+
+/** The page asking becomes the one that is used. If another is open, only once the person has said so (now). */
+function take(seat, now) {
+  const client = asking.getStore(), old = holder;
+  if (old && old.client !== client) {
+    const open = clients.get(old.client);
+    if (open && old.seat !== seat && !now) return { taken: false };
+    out.add(old.client);
+    if (open) tell(open, 'elsewhere');
+  }
+  holder = { client, seat };
+  out.delete(client);
+  return { taken: true };
+}
 
 /** Electron's showOpenDialog, asked in the page that made the call. */
 function choose(options) {
@@ -44,6 +63,7 @@ function choose(options) {
 }
 
 const OWN = {
+  'page-take': take,
   'page-starts': () => places.starts(),
   'page-look': (dir, types) => places.look(dir, types),
   'page-new-folder': (dir, name) => places.newFolder(dir, name),
@@ -101,10 +121,12 @@ async function serve(req, res) {
   const url = new URL(req.url, 'http://127.0.0.1');
   if (!ours(req)) { json(res, 403, { error: 'AnySync only answers its own page.' }); return; }
   if (req.method === 'GET' && url.pathname === '/api/ping') {
-    json(res, 200, { app: 'anysync', id: 'anysync', kind: 'app', suite: 1, version: info.version, api: 1, pid: process.pid, busy: info.busy(), here_only: true, ts: Date.now() });
+    json(res, 200, { app: 'anysync', id: 'anysync', kind: 'app', suite: 1, version: info.version, api: 1, pid: process.pid, busy: info.busy(), here_only: true, through_studio: true, ts: Date.now() });
     return;
   }
   if (req.method === 'GET' && url.pathname === '/api/quit' && !req.headers.origin) { json(res, 200, { busy: info.busy()[0] || '' }); return; }
+  const far = away.isAway(req);
+  if (far && url.pathname === '/api/quit') { json(res, 403, { error: 'Only Studio can do that.' }); return; }
   if (req.method === 'POST') {
     if (!fromPage(req) && url.pathname !== '/api/quit' || !/^application\/json\b/.test(req.headers['content-type'] || '')) { json(res, 403, { error: 'That came from another page, so it was refused.' }); return; }
     if (url.pathname === '/api/quit') {        // Studio is closing, or being updated. Work that is going on isn't stopped for it
@@ -120,10 +142,12 @@ async function serve(req, res) {
     const fn = url.pathname.startsWith('/api/call/') ? (Object.hasOwn(OWN, channel) ? OWN[channel] : handlers.get(channel)) : null;
     if (!fn) { json(res, 404, { error: 'There is no such thing to ask.' }); return; }
     try {
-      const args = await read(req);
-      const said = await asking.run(String(req.headers['x-client'] || ''), () => (Object.hasOwn(OWN, channel) ? fn(...args) : fn({}, ...args)));
-      json(res, 200, { value: said });
-    } catch (e) { json(res, 500, { error: String((e && e.message) || e) }); }
+      const args = await read(req), client = String(req.headers['x-client'] || '');
+      if (out.has(client) && channel !== 'page-take') { json(res, 409, { error: 'Sync is being used somewhere else now.', elsewhere: true }); return; }
+      if (far) away.check(channel, args, info);
+      const said = await asking.run(client, () => (Object.hasOwn(OWN, channel) ? fn(...args) : fn({}, ...args)));
+      json(res, 200, { value: far ? away.shown(channel, said, info) : said });
+    } catch (e) { json(res, e instanceof away.Refused ? 403 : 500, { error: String((e && e.message) || e) }); }
     return;
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
@@ -133,6 +157,8 @@ async function serve(req, res) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
     res.write(':\n\n');
     clients.set(id, res);
+    // it only hears what happens once it has the seat. One that lost it while it was asleep is told now
+    if (url.searchParams.has('seat') && !(holder && holder.client === id)) { if (out.has(id)) tell(res, 'elsewhere'); out.add(id); }
     const alive = setInterval(() => res.write(':\n\n'), 20000);
     res.on('close', () => {
       clearInterval(alive);
@@ -146,13 +172,14 @@ async function serve(req, res) {
   if (url.pathname === '/media') {
     const at = url.searchParams.get('path') || '';
     if (!fromPage(req) || !path.isAbsolute(at) || !MEDIA.has(path.extname(at).slice(1).toLowerCase())) { res.writeHead(403).end(); return; }
+    if (far && (/(^|[\\/])\.\.([\\/]|$)/.test(at) || !away.gate(info)(at))) { res.writeHead(403).end(); return; }
     file(req, res, at, typeOf(at), { 'Cache-Control': 'no-store' });
     return;
   }
   if (url.pathname === '/start.js') {        // what the page needs before anything can be asked
     if (!fromPage(req)) { res.writeHead(403).end(); return; }
     res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end(`window.anysyncPage = ${JSON.stringify(info.page()).replace(/</g, '\\u003c')};`);
+    res.end(`window.anysyncPage = ${JSON.stringify({ ...info.page(), away: far, machine: os.hostname() }).replace(/</g, '\\u003c')};`);
     return;
   }
   const name = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
@@ -161,7 +188,7 @@ async function serve(req, res) {
   file(req, res, at, typeOf(at), { 'Cache-Control': 'no-cache', 'Content-Security-Policy': FRAMES });
 }
 
-/** Starts answering, on the first free port from 8060. what: { version, busy(), page(), quit(), port } */
+/** Starts answering, on the first free port from 8060. what: { version, busy(), page(), quit(), port, projectsDir, practice: its folder } */
 async function start(what) {
   info = what;
   server = http.createServer((req, res) => { serve(req, res).catch(() => { if (!res.headersSent) res.writeHead(400); res.end(); }); });
