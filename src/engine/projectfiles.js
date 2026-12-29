@@ -117,6 +117,48 @@ function copyTemplate(template, root) {
  */
 const projectHome = (outDir) => (/^SYNCS$/i.test(path.basename(outDir)) ? path.dirname(outDir) : outDir);
 
+function readNote(file, format) {
+  try {
+    if (fs.statSync(file).size > 1 << 20) return null;
+    const data = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+    return data && data.format === format ? data : null;
+  } catch (_) { return null; }
+}
+
+const cutNote = (outDir) => path.join(folderIn(outDir, 'misc') || path.join(outDir, 'Misc'), 'AnySync', 'cut.json');
+
+/**
+ * Where the cut of a recording goes when it was filmed for a part of a Studio project (Suhail, 29 Dec 2026): each editor
+ * has a folder at the top of the project's folder, and the part's cut is in it under the part's name, as
+ * "Premiere/1 Warm evening.prproj", in place of four folders down inside the recording. Returns { project, name }, or
+ * null for any other folder, which is laid out as before.
+ *
+ * It goes by the folders themselves, never by a path written in a file: the recording must be in a part's folder
+ * (part.json) in a project's folder (project.json) that say they belong together. So a shoot.json carried from another
+ * machine can't have anything written elsewhere, and a project that is moved takes this with it. A recording that
+ * already has a Premiere project of its own inside it keeps that one. A part's second recording is "… take 2": the
+ * name is noted in the recording (Misc/AnySync/cut.json), so syncing again gives the same one.
+ */
+function partCut(outDir) {
+  if (!isShoot(outDir)) return null;
+  const part = path.dirname(path.resolve(outDir)), project = path.dirname(part);
+  const whose = readNote(path.join(project, 'project.json'), 'project'), which = readNote(path.join(part, 'part.json'), 'part');
+  if (!whose || !which || typeof whose.id !== 'string' || !whose.id || which.project !== whose.id) return null;
+  const own = pick(outDir, ['premiere']);
+  if (own && findPrproj(own)) return null;
+  const base = path.basename(part);
+  const noted = readNote(cutNote(outDir), 'cut');
+  if (noted && typeof noted.name === 'string' && (noted.name === base || (noted.name.startsWith(`${base} take `) && /^\d{1,3}$/.test(noted.name.slice(base.length + 6))))) {
+    return { project, name: noted.name };
+  }
+  const taken = (name) => [['Premiere', '.prproj'], ['DaVinci Resolve', '.xml'], ['Final Cut Pro', '.fcpxml']].some(([dir, ext]) => fs.existsSync(path.join(project, dir, name + ext)));
+  for (let n = 1; n < 1000; n++) {
+    const name = n > 1 ? `${base} take ${n}` : base;
+    if (!taken(name)) return { project, name };
+  }
+  return null;
+}
+
 /**
  * Lays out the project folders for an export to outDir, in projectHome(outDir), for the shoot called name.
  *   opts.premiere / opts.resolve / opts.finalcut   which editors to make for
@@ -130,8 +172,9 @@ const projectHome = (outDir) => (/^SYNCS$/i.test(path.basename(outDir)) ? path.d
  */
 function makeProjectFolders(outDir, name, opts = {}) {
   const home = projectHome(outDir);
-  const out = { home, xmlDir: outDir, premiere: null, premiereYear: null, earlierPremiere: null, resolveDir: null, finalcutDir: null, made: [], kept: [] };
+  const out = { home, xmlDir: outDir, premiere: null, premiereYear: null, earlierPremiere: null, resolveDir: null, finalcutDir: null, cut: null, made: [], kept: [] };
   const any = opts.premiere || opts.resolve || opts.finalcut || opts.template;
+  const cut = any && !opts.template ? partCut(outDir) : null;
   const shared = isShoot(outDir);
   if (shared) out.xmlDir = folderIn(outDir, 'xml') || path.join(outDir, 'XML');
   if (!any) return out;
@@ -155,7 +198,7 @@ function makeProjectFolders(outDir, name, opts = {}) {
   }
   fs.mkdirSync(out.xmlDir, { recursive: true });
   if (opts.premiere && !out.premiere) {
-    const r = writePremiereProject(path.join(premiereDir || path.join(home, 'Premiere'), `${name}.prproj`), yearFor(opts.premiereYear));
+    const r = writePremiereProject(cut ? path.join(cut.project, 'Premiere', `${cut.name}.prproj`) : path.join(premiereDir || path.join(home, 'Premiere'), `${name}.prproj`), yearFor(opts.premiereYear));
     (r.kept ? out.kept : out.made).push(r.path);
     out.premiere = r.path;
     out.premiereYear = r.year || null;
@@ -163,6 +206,17 @@ function makeProjectFolders(outDir, name, opts = {}) {
   if (opts.premiere && home !== outDir) {
     const old = path.join(outDir, 'Premiere', `${name}.prproj`);
     if (fs.existsSync(old)) out.earlierPremiere = old;
+  }
+  if (cut) {
+    // The part's cut for each editor is in that editor's folder at the top of the project: exportAll puts the copies there
+    out.cut = cut;
+    if (opts.resolve) out.resolveDir = path.join(cut.project, 'DaVinci Resolve');
+    if (opts.finalcut) out.finalcutDir = path.join(cut.project, 'Final Cut Pro');
+    for (const dir of [out.resolveDir, out.finalcutDir]) if (dir) fs.mkdirSync(dir, { recursive: true });
+    const note = cutNote(outDir);
+    fs.mkdirSync(path.dirname(note), { recursive: true });
+    writeWhole(note, JSON.stringify({ format: 'cut', version: 1, name: cut.name }, null, 2));
+    return out;
   }
   const rel = (p) => path.relative(home, p) || '.';
   if (opts.resolve) {
@@ -194,4 +248,4 @@ function makeProjectFolders(outDir, name, opts = {}) {
   return out;
 }
 
-module.exports = { makeProjectFolders, blankProject, packProject, yearFor, writePremiereProject, installedPremiere, sharedPremiere, isYear, blankYear, findPrproj };
+module.exports = { makeProjectFolders, partCut, blankProject, packProject, yearFor, writePremiereProject, installedPremiere, sharedPremiere, isYear, blankYear, findPrproj };
