@@ -399,6 +399,13 @@ input[type=range], input[type=checkbox], input[type=radio] { accent-color: var(-
 /* in the phone app: the practice is a second AnySync, which nothing there can start, and Android can't show the app's own folders */
 .on-phone #btnShowMe, .on-android :is(#btnDeliverOpen, #btnReviewOpen, #btnSubsOpen, a[data-open]) { display: none; }
 .on-android a[data-file] { pointer-events: none; color: inherit; text-decoration: none; }
+@media (max-width: 700px) {      /* a phone */
+  .in-studio .actions, .in-studio .tabs { flex-wrap: wrap; margin-left: 0; } .in-studio :is(.zones, .side-lists, .form-grid, .opt-grid) { grid-template-columns: minmax(0, 1fr); }
+  .in-studio .project-name { width: 100%; box-sizing: border-box; } .in-studio .actions .btn { min-height: 44px; } .in-studio .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* on another device nothing can be shown on this machine's screen */
+.away :is(#btnDeliverOpen, #btnReviewOpen, #btnSubsOpen, a[data-open], [data-px="show"]) { display: none; } .away a[data-file] { pointer-events: none; color: inherit; text-decoration: none; }
+.elsewhere { z-index: 50; } .elsewhere .btn { min-height: 44px; } .away .chooser h2 + p { margin: 0; }
 .in-studio header { flex-wrap: wrap; } .in-studio .project-name { margin-left: 0; }
 .to-settings { display: none; } .one-settings:not(.only-settings) .to-settings { display: inline-block; }
 .one-settings:not(.only-settings) :is(#pxSettings, #pjOwn, #lookLink) { display: none; }

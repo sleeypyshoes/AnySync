@@ -57,6 +57,70 @@ async function phones() {
   }
 }
 
+/** On another of the person's devices: Studio passes on what the page asks, and marks it. */
+async function fromAfar(port) {
+  const inHome = (...p) => path.join(dir, ...p);
+  for (const d of [['Videos', 'Day 1'], ['.private'], ['AppData', 'Roaming'], ['Videos', '.private']]) fs.mkdirSync(inHome(...d), { recursive: true });
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'anysync-outside-'));
+  try {
+    fs.writeFileSync(path.join(outside, 'clip.mp4'), 'x');
+    fs.writeFileSync(inHome('Videos', 'Day 1', 'clip.mp4'), 'x');
+    fs.symlinkSync(outside, inHome('Videos', 'Link'), 'junction');
+    const far = { 'X-Studio-Away': '1' };
+    const call = (channel, ...body) => ask(port, 'POST', `/api/call/${channel}`, { Origin: `http://127.0.0.1:${port}`, ...far, body });
+    const media = (p) => ask(port, 'GET', `/media?path=${encodeURIComponent(p)}`, far);
+    check('from another device: the ping says it may, through Studio', (await ask(port, 'GET', '/api/ping')).json.through_studio === true);
+    check('its page knows, and which machine this is', (await ask(port, 'GET', '/start.js', far)).text.includes(`"away":true,"machine":${JSON.stringify(os.hostname())}`) && (await ask(port, 'GET', '/start.js')).text.includes('"away":false'));
+    const starts = await call('page-starts');
+    check('it is offered the places footage is kept', starts.json.value.some((s) => s.path === inHome('Videos')), JSON.stringify(starts.json.value.map((s) => s.path)));
+    const look = await call('page-look', inHome('Videos'));
+    check('it can choose a folder there, and isn\'t shown what leads elsewhere', look.status === 200 && look.json.value.dirs.map((d) => d.name).join() === 'Day 1', JSON.stringify(look.json));
+    check('and make one', (await call('page-new-folder', inHome('Videos'), 'Day 2')).status === 200 && fs.existsSync(inHome('Videos', 'Day 2')));
+    check('up ends at the person\'s own folder', (await call('page-look', dir)).json.value.up === null);
+    check('it can scan one', (await call('scan', inHome('Videos', 'Day 1'))).status === 200);
+    for (const [name, p] of [['a folder nobody offers', outside], ['one by a link', inHome('Videos', 'Link')], ['a hidden one', inHome('.private')], ['programs\' own', inHome('AppData', 'Roaming')], ['one that isn\'t a whole path', 'Videos'], ['a way round', `${inHome('Videos')}${path.sep}..${path.sep}.private`]]) {
+      const said = await call('page-look', p);
+      check(`not ${name}`, said.status === 403, `${said.status} ${said.text.slice(0, 80)}`);
+    }
+    check('nor to export to, however deep it is said', (await call('export', outside, {})).status === 403 && (await call('project-save', { root: inHome('Videos'), devices: [{ clips: [{ path: path.join(outside, 'clip.mp4') }] }] }, false)).status === 403);
+    check('it can play a clip there, and no other', (await media(inHome('Videos', 'Day 1', 'clip.mp4'))).status === 200 && (await media(path.join(outside, 'clip.mp4'))).status === 403 && (await media(inHome('Videos', 'Link', 'clip.mp4'))).status === 403);
+    check('it opens nothing on this screen, and updates nothing', (await Promise.all(['open-path', 'show-in-folder', 'open-log', 'update-install'].map((c) => call(c, inHome('Videos'))))).every((r) => r.status === 403));
+    const dropped = await call('page-find-dropped', []);
+    check('it says what is dropped has to be copied first', dropped.status === 403 && dropped.json.error.includes('Copy it there first'));
+    check('it can\'t close AnySync', (await ask(port, 'POST', '/api/quit', { ...far, body: {} })).status === 403);
+    check('on the machine itself nothing has changed', (await ask(port, 'POST', '/api/call/page-look', { Origin: `http://127.0.0.1:${port}`, body: [outside] })).status === 200);
+  } finally { fs.rmSync(outside, { recursive: true, force: true }); }
+}
+
+/** One shoot is open at a time, so one page is used at a time. */
+async function oneAtATime(port) {
+  const pages = [];
+  const open = async (client) => {
+    const p = { client, heard: '' };
+    p.line = http.get({ host: '127.0.0.1', port, path: `/api/events?client=${client}&seat=1` }, (r) => r.on('data', (d) => { p.heard += d; }));
+    p.line.on('error', () => {});
+    await new Promise((r) => p.line.on('response', r));
+    p.ask = (channel, ...body) => ask(port, 'POST', `/api/call/${channel}`, { Origin: `http://127.0.0.1:${port}`, 'X-Client': client, body });
+    pages.push(p);
+    return p;
+  };
+  const laptop = await open('laptop');
+  check('a page takes the seat before anything else', (await laptop.ask('projects-list')).status === 409 && (await laptop.ask('page-take', 'a', false)).json.value.taken && (await laptop.ask('projects-list')).status === 200);
+  const phone = await open('phone');
+  check('a second one has to ask', (await phone.ask('page-take', 'b', false)).json.value.taken === false && (await laptop.ask('projects-list')).status === 200);
+  check('then the first is told, and can change nothing any more', (await phone.ask('page-take', 'b', true)).json.value.taken && (await laptop.ask('project-new')).status === 409 && (await phone.ask('project-new')).status === 200);
+  await sleep(100);
+  check('it heard', laptop.heard.includes('event: elsewhere') && !phone.heard.includes('event: elsewhere'));
+  const again = await open('phone-again');
+  check('a page that loads again has its seat still', (await again.ask('page-take', 'b', false)).json.value.taken);
+  for (const p of pages) p.line.destroy();
+  await sleep(200);
+  const later = await open('later');
+  check('and with none open, anyone has it', (await later.ask('page-take', 'c', false)).json.value.taken);
+  later.line.destroy();
+  await sleep(200);
+}
+
 (async () => {
   fs.mkdirSync(path.join(dir, 'Shoots', 'Bike review'), { recursive: true });
   const proc = spawn(process.execPath, [process.env.ANYSYNC_MAIN || path.join(__dirname, '..', 'src', 'main', 'main.js'), '--no-window'], {
@@ -86,6 +150,8 @@ async function phones() {
     check('nor a form', (await ask(port, 'POST', '/api/call/page-look', { ...own, 'Content-Type': 'text/plain' })).status === 403);
     check('only what the page may ask is there', (await ask(port, 'POST', '/api/call/constructor', own)).status === 404);
 
+    await fromAfar(port);
+    await oneAtATime(port);
     const line = http.get({ host: '127.0.0.1', port, path: '/api/events?client=test' });
     line.on('error', () => {});
     await new Promise((r) => line.on('response', r));
