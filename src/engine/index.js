@@ -26,7 +26,7 @@ const projects = require('./projects');
 const { writeWhole } = require('./jobs');
 const { isShoot } = require('./shootfolder');
 const { ownFolder, writeSync, readSync, syncedAt } = require('./syncfile');
-const { makeProjectFolders, clearBlanks, noteProjects, blankProject, packProject, yearFor } = require('./projectfiles');
+const { makeProjectFolders, clearBlanks, noteProjects, isEmpty, blankProject, packProject, yearFor } = require('./projectfiles');
 const { finalCutTakes } = require('./fcpx-proxy');
 const { findCutdown, readCutdown } = require('./cutdown');
 
@@ -172,11 +172,12 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     }
   }
   // one camera has nothing to switch between, but its project comes with the timelines in it all the same
-  if (multicamOn() && !finished.length && CAN_WRITE.includes(folders.premiereYear)) {
-    const v = variants[0], mc = buildMulticam(v), target = folders.premiere;
+  const single = multicamOn() && !finished.length ? forOneCamera(folders, formats.projects || {}) : null;
+  if (single) {
+    const v = variants[0], mc = buildMulticam(v), { target, year } = single;
     if (mc.takes.length && !isMulticam(mc)) {
       const cutdown = shared ? editIn(tlDir, v) : null;
-      plan.push([target, () => packProject(exportPremiereProject(mc, v.result, v.timelines, { blank: blankProject(target, folders.premiereYear), target, cutdown }))]);
+      plan.push([target, () => packProject(exportPremiereProject(mc, v.result, v.timelines, { blank: blankProject(target, year), target, cutdown }))]);
       finished.push(target);
     }
   }
@@ -237,6 +238,20 @@ function freeProject(name, mine) {
     const file = `${name}${n > 1 ? ` ${n}` : ''}.prproj`;
     if (file === mine || !fs.existsSync(file)) return file;
   }
+}
+
+/**
+ * Where a one-camera shoot's finished Premiere project goes, and for which Premiere: { target, year }, or null for none.
+ * It goes in place of the blank one just made. Somebody may have opened a blank one and saved it with nothing in it: that
+ * is theirs and stays, and the finished one goes beside it with a number, once. Studio opens the one with something in it.
+ */
+function forOneCamera(folders, { template, premiereYear }) {
+  if (folders.premiereYear) return CAN_WRITE.includes(folders.premiereYear) ? { target: folders.premiere, year: folders.premiereYear } : null;
+  const year = yearFor(premiereYear);
+  if (template || !folders.premiere || !CAN_WRITE.includes(year) || !isEmpty(folders.premiere)) return null;
+  const target = freeProject(folders.premiere.replace(/\.prproj$/i, ''), null);
+  const before = target.replace(/ (\d+)\.prproj$/, (_, n) => (n > 2 ? ` ${n - 1}.prproj` : '.prproj'));
+  return isEmpty(before) ? { target, year } : null;
 }
 
 /** Makes the subtitle files for an export that was just made (what exportAll returned). See subtitles.js. */

@@ -82,6 +82,16 @@ function isUntouchedBlank(file) {
   });
 }
 
+/** True for a Premiere project with no clips and no timelines, though somebody may have saved it. False while Premiere has it open, and for one that can't be read. Studio goes by the same (internal/shoots/blank.go). */
+function isEmpty(file) {
+  if (fs.existsSync(file.replace(/\.prproj$/i, '.prlock'))) return false;
+  try {
+    if (fs.statSync(file).size > 64 * 1024) return false;   // an empty one is about 5 KB
+    const xml = zlib.gunzipSync(fs.readFileSync(file), { maxOutputLength: 8 << 20 }).toString('utf8');
+    return xml.includes('<PremiereData') && !/<(Sequence|MasterClip)[\s/>]/.test(xml);
+  } catch (_) { return false; }
+}
+
 /**
  * Takes away the blank projects made here that nobody has saved over, now that finished has the timelines in it.
  * A shoot that was renamed since the last sync would keep an empty one under its old name. Returns the ones that went.
@@ -292,4 +302,4 @@ function makeProjectFolders(outDir, name, opts = {}) {
   return out;
 }
 
-module.exports = { makeProjectFolders, clearBlanks, noteProjects, partCut, blankProject, packProject, yearFor, writePremiereProject, installedPremiere, sharedPremiere, isYear, blankYear, findPrproj };
+module.exports = { makeProjectFolders, clearBlanks, noteProjects, isEmpty, partCut, blankProject, packProject, yearFor, writePremiereProject, installedPremiere, sharedPremiere, isYear, blankYear, findPrproj };
