@@ -116,6 +116,22 @@ function edit({ film, mic, rate = 25, off = 'TRUE' }) {
   check('so has one whose edit can\'t be read', open().timelines.size === 2);
   check('the edit named after the shoot is used, or else the only one', findCutdown(path.dirname(xml), 'dawn') === xml && findCutdown(path.dirname(xml), 'Other') === xml && findCutdown(path.join(root, 'none'), name) === null);
 
+  // ---- filmed for a part of a Studio project: the same, in the project's own Premiere folder
+  const project2 = path.join(root, 'Projects', 'The Last Shot'), take = path.join(project2, '5 Dawn', '2026-12-28 Dawn');
+  for (const [from, ...to] of [[film, 'Footage', 'A7', 'C1.MP4'], [mic, 'Audio', 'mic.wav'], [path.join(root, 'shoot.json'), 'shoot.json']]) {
+    const f = path.join(take, ...to); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.copyFileSync(from, f);
+  }
+  fs.writeFileSync(path.join(project2, 'project.json'), JSON.stringify({ format: 'project', version: 1, id: 's1' }));
+  fs.writeFileSync(path.join(project2, '5 Dawn', 'part.json'), JSON.stringify({ format: 'part', version: 1, project: 's1', id: 'p5' }));
+  fs.mkdirSync(path.join(take, 'XML'));
+  fs.writeFileSync(path.join(take, 'XML', `${name} - Cutdown.xml`), edit({ film: path.join(take, 'Footage', 'A7', 'C1.MP4'), mic: path.join(take, 'Audio', 'mic.wav') }));
+  const other = path.join(project2, 'Premiere', '6 Not synced yet.prproj');
+  fs.mkdirSync(path.dirname(other));
+  writePremiereProject(other, 2027);
+  await runShoot(take, { editors: ['premiere'], premiereYear: 2027 });
+  check('a part\'s project has the edit in it too, at the top of the project', open(path.join(project2, 'Premiere', '5 Dawn.prproj')).timelines.has(`${name} - Cutdown`) && !fs.existsSync(path.join(take, 'Premiere')));
+  check('and another part\'s empty one beside it is left alone', fs.existsSync(other));
+
   console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -156,7 +156,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
       const year = multicam.premiere ? yearFor(formats.projects && formats.projects.premiereYear) : null;
       if (CAN_WRITE.includes(year)) {
         // the finished project: in place of the blank one just made, or beside a project that may hold an edit
-        const target = freeProject(path.join(folders.premiere ? path.dirname(folders.premiere) : tlDir, safeName(v.timelines.projectName)), folders.premiereYear ? folders.premiere : null);
+        const target = freeProject(path.join(folders.premiere ? path.dirname(folders.premiere) : tlDir, folders.cut ? folders.cut.name + (v === variants[0] ? '' : ` ${safeName(v.timelines.projectName.slice(timelines.projectName.length).trim())}`) : safeName(v.timelines.projectName)), folders.premiereYear ? folders.premiere : null);
         plan.push([target, () => packProject(exportPremiereProject(mc, v.result, v.timelines, { blank: blankProject(target, year), target }))]);
         finished.push(target);
       } else if (multicam.premiere) plan.push([file('multicam.xml'), () => exportMulticamXmeml(mc, v.result, v.timelines)]);
@@ -207,8 +207,21 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   }
   // only inside a shoot's own folder: any other may hold projects of several shoots
   if (finished.length && (shared || folders.home !== outDir) && finished[0].startsWith(folders.home + path.sep)) clearBlanks(finished[0]);
+  // Filmed for a part of a Studio project: the part's timeline for Resolve and for Final Cut is also put, as a copy, in
+  // that editor's folder at the top of the project, under the part's name. The ones in the recording stay the ones
+  // Studio reads. A timeline holds the whole path of each clip, so the copy works from there.
+  if (folders.cut && variants.length) {
+    const first = path.join(tlDir, safeName(variants[0].timelines.projectName) + (shared ? ' synced' : ''));
+    for (const [dir, ext] of [[folders.resolveDir, '.xml'], [folders.finalcutDir, '.fcpxml']]) {
+      const text = dir && (made.find(([file]) => file === first + ext) || [])[1];
+      if (text == null) continue;
+      const copy = path.join(dir, folders.cut.name + ext);
+      writeWhole(copy, text);
+      written.push(copy);
+    }
+  }
   return { files: written, dir: outDir, proxiesLeftOut, multicamSkipped, multicamTakes, older: kept.length ? older : null, olderDir: older, xmlDir: tlDir, ms: Date.now() - t0,
-    projects: { home: folders.home, premiere: finished[0] || folders.premiere, finished, premiereYear: folders.premiereYear, earlierPremiere: folders.earlierPremiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
+    projects: { home: folders.home, cut: folders.cut, premiere: finished[0] || folders.premiere, finished, premiereYear: folders.premiereYear, earlierPremiere: folders.earlierPremiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
 }
 
 /** The PiPrompter's edit of this shoot, or null when there is none or it can't be read: the takes are still there to edit from. */
