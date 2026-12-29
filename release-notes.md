@@ -1,5 +1,5 @@
-AnySync 0.25.0
+AnySync 0.26.0
 
-**Sync from any device.** In GORILLAGEAR Studio, Sync now opens on your phone, tablet or another computer, not only on the machine it runs on. You choose the folders on that machine, sync, check and export from where you are. It uses Studio's own PIN and the devices you've let in, and only reaches the folders footage is kept in. It needs the next Studio, 0.30.0.
+**One-camera shoots open ready to edit in Premiere.** A shoot with one camera now gets a Premiere project with its timelines already in it, instead of an empty one and a file to import. When the shoot came from PiPrompter with an edit, that edit is the first timeline, and the whole take is there too. This is for Premiere 2027. Older versions still get the empty project and the file to import.
 
-**One screen at a time.** Sync has one shoot open at a time, so a second screen now asks before it takes over, and the first one is told. Your work is saved.
+**Older shoots.** Sync a one-camera shoot again and its empty project is filled in, as long as you never changed it. A project you have worked in is never replaced. An untouched empty project left under a shoot's old name is taken away.
