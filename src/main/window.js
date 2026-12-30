@@ -27,7 +27,7 @@ function lastPlace() {
   return { bounds: seen ? { x: b.x, y: b.y, width: b.width, height: b.height } : { width: b.width, height: b.height }, maximized: !!saved.maximized };
 }
 
-/** Keeps the window's place, lets F11 change full screen, and tells the page when it does. */
+/** Keeps the window's place, lets F11 and Alt+Enter change full screen, and tells the page when it does. */
 function look(win, tell) {
   let timer = null;
   const save = () => {
@@ -38,7 +38,7 @@ function look(win, tell) {
   for (const e of ['resize', 'move', 'maximize', 'unmaximize']) win.on(e, () => { clearTimeout(timer); timer = setTimeout(save, 500); });
   win.on('close', save);
   win.webContents.on('before-input-event', (e, key) => {
-    if (key.type !== 'keyDown' || key.key !== 'F11' || key.control || key.alt || key.meta || key.shift) return;
+    if (key.type !== 'keyDown' || key.control || key.meta || key.shift || !(key.alt ? key.key === 'Enter' : key.key === 'F11')) return;
     e.preventDefault();
     if (!key.isAutoRepeat) win.setFullScreen(!win.isFullScreen());
   });

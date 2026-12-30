@@ -68,6 +68,14 @@ if (!second) app.whenReady().then(async () => {
     check('the button goes full screen', await until(() => win.isFullScreen()) && await until(() => js(`document.querySelector('#btnFull').getAttribute('aria-pressed') === 'true'`)));
     await key('F11');
     check('F11 leaves it again', await until(() => !win.isFullScreen()));
+    const altEnter = () => { for (const type of ['keyDown', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: 'Enter', modifiers: ['alt'] }); };
+    await js(`window.pressed = 0; const b = document.querySelector('#btnProjects'); b.addEventListener('click', () => { window.pressed++; }); b.focus();`);
+    altEnter();
+    check('Alt+Enter goes full screen', await until(() => win.isFullScreen()));
+    await sleep(700);
+    altEnter();
+    check('and leaves it again', await until(() => !win.isFullScreen()));
+    check('without pressing the button that has the focus', await js(`window.pressed`) === 0);
     await sleep(700);
     await js(`api.saveProject(snapshotUi(), false)`); await sleep(900);
     await again('--open', shoot('one'));

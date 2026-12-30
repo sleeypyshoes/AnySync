@@ -233,7 +233,7 @@ shoot on a Pi 4B, but not yet a full day of footage.
 ## Window options
 
 `--open <folder>` opens a shoot folder, `--fullscreen` and `--window` choose how. Starting
-AnySync again brings the open window forward. F11 or the button at the top right goes
+AnySync again brings the open window forward. F11, Alt+Enter or the button at the top right goes
 full screen, and Escape leaves it. The window opens where you left it.
 
 AnySync is part of GORILLAGEAR Studio (`suite-app.json`), and needs none of it. An
