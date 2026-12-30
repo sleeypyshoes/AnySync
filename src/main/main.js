@@ -1,8 +1,8 @@
 'use strict';
 const host = require('./host');
 const { app, BrowserWindow, ipcMain: realIpc, shell } = host;
-// --sync <folder>: sync and export with no window, then leave (src/cli.js)
-if (app.isPackaged && process.argv.includes('--sync')) {
+// --sync <folder>, --project <file>: sync and export with no window, then leave (src/cli.js)
+if (app.isPackaged && (process.argv.includes('--sync') || process.argv.includes('--project'))) {
   const dataDir = app.getPath('userData');
   if (app.dock) app.dock.hide();
   require('../cli').main(process.argv.slice(1), { dataDir, cacheDir: require('path').join(dataDir, 'fingerprints') }).then((code) => app.exit(code));
@@ -12,7 +12,6 @@ const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
 const engine = require('../engine');
-const { exportJoined, editFolder } = require('../engine/joined');
 const { multicamOn } = require('../engine/features');
 const updates = require('./updates');
 const studio = require('./studio');
@@ -96,14 +95,23 @@ async function studioProject(id) {
   return { flat, proxies };
 }
 ipcMain.handle('studio-project', (_e, id) => studioProject(id));
-/** That project's joined timeline, as Studio has it now, for these editors: { premiere, resolve, finalcut }. */
-ipcMain.handle('studio-project-export', async (_e, id, editors) => {
+/**
+ * That project, as Studio has it now, for these editors: { premiere, resolve, finalcut }. Premiere gets a finished project with a
+ * multicam for each part, and the joined timeline as well. options: { autoCut }
+ */
+ipcMain.handle('studio-project-export', async (_e, id, editors, { autoCut } = {}) => {
   const { flat, proxies } = await studioProject(id);
-  const about = ((await studio.projects()) || []).find((p) => p.id === id);
-  const dirs = about ? about.parts.flatMap((p) => p.recordings.map((r) => r.dir)).filter(Boolean) : [];
-  if (!dirs.length) throw new Error('None of this project\'s recordings are on this computer.');
-  return exportJoined(flat, editFolder(dirs), { editors, proxies: Object.fromEntries(Object.entries(proxies).map(([orig, v]) => [orig, v.proxy])),
-    onProgress: (done, total) => send('progress', { stage: 'Reading the footage', detail: `${done} of ${total}`, fraction: done / total }) });
+  const whole = ((await studio.projects()) || []).find((p) => p.id === id);
+  if (!whole) throw new Error('Studio couldn\'t show that project. Is it still open?');
+  return new Promise((resolve, reject) => {
+    syncing++;
+    const worker = new Worker(path.join(__dirname, 'worker.js'), {
+      workerData: { whole, flat, options: { editors, proxies: Object.fromEntries(Object.entries(proxies).map(([orig, v]) => [orig, v.proxy])), autoCut: autoCut !== false,
+        cacheDir: path.join(app.getPath('userData'), 'fingerprints'), appVersion: app.getVersion() } },
+    });
+    worker.on('message', (m) => { if (m.type === 'progress') send('progress', m.progress); else if (m.type === 'done') resolve(m.made); else reject(new Error(m.message)); });
+    worker.on('error', reject);
+  }).finally(() => { syncing--; });
 });
 ipcMain.handle('shared-theme', () => (inStudio ? studio.sharedTheme() : null));
 ipcMain.handle('carry-settings', (_e, known) => (inStudio ? carried.together(known) : null));
@@ -342,9 +350,9 @@ ipcMain.handle('sync', (_e, input) => new Promise((resolve, reject) => {
     if (m.type === 'progress') send('progress', m.progress);
     else if (m.type === 'done' && project !== mine) reject(new Error('Another shoot was opened meanwhile, so this sync wasn\'t kept.'));
     else if (m.type === 'done') {
-      lastSynced = m.synced;
+      lastSynced = m.made;
       // clips taken out earlier stay out if they are still part of the shoot
-      const still = new Set(m.synced.result.clips.map((c) => c.path));
+      const still = new Set(m.made.result.clips.map((c) => c.path));
       edits = { removed: edits.removed.filter((p) => still.has(p)) };
       project.stale = false;
       saveSoon();

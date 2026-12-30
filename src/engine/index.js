@@ -158,6 +158,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
         // the finished project: in place of the blank one just made, or beside a project that may hold an edit
         const target = freeProject(path.join(folders.premiere ? path.dirname(folders.premiere) : tlDir, folders.cut ? folders.cut.name + (v === variants[0] ? '' : ` ${safeName(v.timelines.projectName.slice(timelines.projectName.length).trim())}`) : safeName(v.timelines.projectName)), folders.premiereYear ? folders.premiere : null);
         plan.push([target, () => packProject(exportPremiereProject(mc, v.result, v.timelines, { blank: blankProject(target, year), target }))]);
+        plan.push(...spare(target, tlDir, mc, v));
         finished.push(target);
       } else if (multicam.premiere) plan.push([file('multicam.xml'), () => exportMulticamXmeml(mc, v.result, v.timelines)]);
       if (multicam.finalcut) plan.push([file('multicam.fcpxml'), () => exportMulticamFcpxml(mc, {
@@ -178,6 +179,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     if (mc.takes.length && !isMulticam(mc)) {
       const cutdown = shared ? editIn(tlDir, v) : null;
       plan.push([target, () => packProject(exportPremiereProject(mc, v.result, v.timelines, { blank: blankProject(target, year), target, cutdown }))]);
+      plan.push(...spare(target, tlDir, mc, v));
       finished.push(target);
     }
   }
@@ -226,6 +228,15 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     projects: { home: folders.home, cut: folders.cut, premiere: finished[0] || folders.premiere, finished, premiereYear: folders.premiereYear, earlierPremiere: folders.earlierPremiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
 }
 
+/**
+ * The same cuts as a plain timeline to import, beside a finished Premiere project and under its name, for when Premiere won't open
+ * that. Not where the timelines themselves are kept: Studio picks a recording's timeline from there.
+ */
+function spare(target, xmlDir, mc, { result, timelines }) {
+  if (path.dirname(target) === xmlDir) return [];
+  return [[target.replace(/\.prproj$/i, '.xml'), () => exportMulticamXmeml(mc, result, timelines, { plainCuts: true })]];
+}
+
 /** The PiPrompter's edit of this shoot, or null when there is none or it can't be read: the takes are still there to edit from. */
 function editIn(xmlDir, { result, timelines }) {
   const file = findCutdown(xmlDir, safeName(timelines.projectName));
@@ -261,4 +272,4 @@ function subtitles(edited, exported, options, onEvent) {
   return makeSubtitles(edited.timelines, { ...options, name: edited.timelines.projectName, files: { tight: file('Tight'), full: file('Full day') }, older: exported.olderDir }, onEvent);
 }
 
-module.exports = { safeName, isShoot, writeSync, readSync, syncedAt, buildMulticam, multicamLevels: levelsFor, applyEdits, recorders, projects, mainFolder, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, subtitles, speechEngines: heard.engines, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };
+module.exports = { safeName, freeProject, isShoot, writeSync, readSync, syncedAt, buildMulticam, multicamLevels: levelsFor, applyEdits, recorders, projects, mainFolder, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, subtitles, speechEngines: heard.engines, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };

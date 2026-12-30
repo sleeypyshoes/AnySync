@@ -311,7 +311,8 @@ function playBack(nodes, mc) {
       const make = (year, more = {}) => E.exportAll(synced, pdir, { report: false, multicam: { premiere: true, autoCut: true, levels }, projects: { premiere: true, premiereYear: year, ...more } });
       const open = (file) => readProject(zlib.gunzipSync(fs.readFileSync(file)).toString('utf8'));
       const p = make(2027), target = path.join(pdir, 'Premiere', 'TEST SHOOT.prproj');
-      check('Premiere project: it is the only file, and named after the shoot', p.files.join('|') === target && p.projects.premiere === target && !fs.existsSync(path.join(pdir, 'XML', 'TEST SHOOT multicam.xml')), p.files.join('|'));
+      const spare = target.replace('.prproj', '.xml');
+      check('Premiere project: named after the shoot, with the plain cuts beside it to fall back on', p.files.join('|') === `${target}|${spare}` && !/<multiclip/.test(fs.readFileSync(spare, 'utf8')) && p.projects.premiere === target && !fs.existsSync(path.join(pdir, 'XML', 'TEST SHOOT multicam.xml')), p.files.join('|'));
       const project = open(target), seen = playProject(project, mc);
       check('Premiere project: every object is there once, and none is missing', project.twice === 0 && project.loose === 0, `${project.twice} twice, ${project.loose} missing`);
       check('Premiere project: the cuts show the right camera at the right moment', seen.ok, seen.text);
@@ -323,7 +324,7 @@ function playBack(nodes, mc) {
       });
       check('Premiere project: every channel of every sound is there, off where a better one plays', inSync);
       const before = fs.readFileSync(target), again = make(2027);
-      check('Premiere project: one that is already there is never written over', fs.readFileSync(target).equals(before) && again.files.join('|') === path.join(pdir, 'Premiere', 'TEST SHOOT 2.prproj') && !fs.existsSync(path.join(pdir, 'Older exports')), again.files.join('|'));
+      check('Premiere project: one that is already there is never written over', fs.readFileSync(target).equals(before) && again.files.join('|') === ['prproj', 'xml'].map((x) => path.join(pdir, 'Premiere', `TEST SHOOT 2.${x}`)).join('|') && !fs.existsSync(path.join(pdir, 'Older exports')), again.files.join('|'));
       const old = E.exportAll(synced, path.join(pdir, 'older'), { report: false, multicam: { premiere: true }, projects: { premiere: true, premiereYear: 2026 } });
       check('Premiere project: an older Premiere gets the XML', old.files.map((f) => path.basename(f)).join('|') === 'TEST SHOOT multicam.xml' && old.projects.finished.length === 0);
     }
