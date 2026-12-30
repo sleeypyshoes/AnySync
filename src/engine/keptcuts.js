@@ -45,6 +45,7 @@ function stretches({ pictures, sounds }) {
  *   startF, endF    the moment, in the take's own timelines
  *   camera          index of the camera that is seen, or null for sound alone
  *   clip            that camera's clip, as in the take, or a clip that is in no take
+ * A piece of sound from when no camera was rolling is { at, inF, lengthF, sound: clip } instead, as it is in no take.
  *   black, lost     frames whose camera wasn't rolling, and that couldn't be found at all
  *   lostAt          where those are, and the files that play there: [{ at, files }]
  */
@@ -79,6 +80,10 @@ function keptCuts(flat, dir, takes, clips, fps) {
   const lostAt = [];
   for (const { a, b, picture, sounds } of parts) {
     const at = sounds.map((s) => moment(s, a, b, picture)).find(Boolean) || (picture && moment(picture, a, b, picture));
+    // said while no camera was rolling, so it is in no take: the sound file itself
+    const alone = !at && !picture && sounds.map((s) => ({ inF: a + s.shift, sound: clips.find((c) => c.hasAudio && keyOf(c.path) === s.key) }))
+      .find((x) => x.sound && x.inF >= 0 && x.inF + b - a <= Math.ceil(x.sound.duration * fps));
+    if (alone) { pieces.push({ at: a, lengthF: b - a, ...alone }); black += b - a; continue; }
     if (!at) { lost += b - a; lostAt.push({ at: a, files: [...new Set([picture, ...sounds].filter(Boolean).map((p) => path.basename(p.path)))] }); continue; }
     const { cameras } = takes[at.take];
     let startF = at.startF, camera = null, clip = null;
@@ -103,7 +108,7 @@ function keptCuts(flat, dir, takes, clips, fps) {
     startF = Math.max(0, startF);
     const last = pieces[pieces.length - 1];
     // the same shot running on, cut only where one sound file ended and the next began
-    if (last && last.take === at.take && last.camera === camera && last.camera != null && last.clip === clip && last.at + last.endF - last.startF === a && last.endF === startF) last.endF += b - a;
+    if (last && !last.sound && last.take === at.take && last.camera === camera && last.camera != null && last.clip === clip && last.at + last.endF - last.startF === a && last.endF === startF) last.endF += b - a;
     else pieces.push({ take: at.take, at: a, startF, endF: startF + b - a, camera, clip });
   }
   if (!pieces.length || lost > MOST_LOST * plays.lengthF) return null;

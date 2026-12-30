@@ -101,6 +101,16 @@ const lengthOf = (t) => Math.max(...t.video[0].clips.map((c) => c.end));
     const short = keptCuts(beyond, first.dir, mc.takes, clips, fps);
     check('an edit with too much that isn\'t in the sync isn\'t followed', short === null);
     for (const t of beyond.tracks) for (const c of t.clips) if (c.in === 99999) c.length = 3 / fps;
+    // a recording whose cameras only rolled for its second take: what is kept of the first is sound alone
+    const lone = film('06 Late', 'Late');
+    for (const p of mc.takes[0].cameras.flatMap((d) => d.clips)) { const gone = path.relative(first.dir, p.clip.path); if (!mc.takes[1].cameras.some((d) => d.clips.some((q) => q.clip.path === p.clip.path))) fs.rmSync(path.join(lone.dir, gone)); }
+    const moved = (c) => ({ ...c, path: path.join(lone.dir, path.relative(first.dir, c.path)) });
+    const late = { name: 'Late', fps, parts: [], tracks: [
+      { name: 'Wide', kind: 'video', clips: [moved(plays(wide, 0, from + 40, 100))] },
+      { name: 'Mic', kind: 'audio', clips: [moved(plays(mic, 0, from + 40, 100)), { ...moved(plays(mic, 100, from, 50)), in: 10 }] }] };
+    const heardAlone = await exportWholeProject({ name: 'Late', parts: [{ id: 'l', name: 'Late', number: 1, recordings: [lone] }] }, { ...options, flat: late, outDir: path.join(dir, 'alone') });
+    const r3 = readProject(zlib.gunzipSync(fs.readFileSync(heardAlone.file)).toString()), part = r3.timelines.get('1. Late'), voiceAlone = part.audio[0].clips[1];
+    check('what was said while no camera was rolling is heard, with no picture', r3.twice + r3.loose === 0 && voiceAlone && f(voiceAlone.start) === 100 && f(voiceAlone.end) === 150 && voiceAlone.in === 10 && /TAKE001/.test(voiceAlone.file) && part.video[0].clips.length === 1 && heardAlone.notes.some((n) => /no camera has a picture/.test(n)), JSON.stringify([part.audio[0].clips, heardAlone.notes]));
     const bit = keptCuts(beyond, first.dir, mc.takes, clips, fps);
     check('a little that isn\'t there is a gap, and it says where', !!bit && bit.lost === 3 && bit.lostAt[0].at === 105 && bit.lostAt[0].files.length === 2, bit && JSON.stringify(bit.lostAt));
     check('a layout with every camera whole is no edit', keptCuts(whole, first.dir, mc.takes, clips, fps) === null && keptCuts(null, first.dir, mc.takes, clips, fps) === null);
