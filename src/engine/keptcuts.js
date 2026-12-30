@@ -38,7 +38,7 @@ function stretches({ pictures, sounds }) {
 
 /**
  * takes: a recording's, from buildMulticam(). clips: all of the recording's, from its sync.
- * Returns { pieces: [{ take, at, startF, endF, camera, clip }], lengthF, black, lost }, or null when Studio's layout holds no
+ * Returns { pieces: [{ take, at, startF, endF, camera, clip }], lengthF, black, lost, lostAt }, or null when Studio's layout holds no
  * edit of this recording that can be followed.
  *   take            index in takes
  *   at              where it goes, in frames
@@ -46,6 +46,7 @@ function stretches({ pictures, sounds }) {
  *   camera          index of the camera that is seen, or null for sound alone
  *   clip            that camera's clip, as in the take, or a clip that is in no take
  *   black, lost     frames whose camera wasn't rolling, and that couldn't be found at all
+ *   lostAt          where those are, and the files that play there: [{ at, files }]
  */
 function keptCuts(flat, dir, takes, clips, fps) {
   const plays = playsFrom(flat, dir, fps);
@@ -75,9 +76,10 @@ function keptCuts(flat, dir, takes, clips, fps) {
 
   const pieces = [];
   let black = 0, lost = 0;
+  const lostAt = [];
   for (const { a, b, picture, sounds } of parts) {
     const at = sounds.map((s) => moment(s, a, b, picture)).find(Boolean) || (picture && moment(picture, a, b, picture));
-    if (!at) { lost += b - a; continue; }
+    if (!at) { lost += b - a; lostAt.push({ at: a, files: [...new Set([picture, ...sounds].filter(Boolean).map((p) => path.basename(p.path)))] }); continue; }
     const { cameras } = takes[at.take];
     let startF = at.startF, camera = null, clip = null;
     if (picture) {
@@ -105,7 +107,7 @@ function keptCuts(flat, dir, takes, clips, fps) {
     else pieces.push({ take: at.take, at: a, startF, endF: startF + b - a, camera, clip });
   }
   if (!pieces.length || lost > MOST_LOST * plays.lengthF) return null;
-  return { pieces, lengthF: plays.lengthF, black, lost };
+  return { pieces, lengthF: plays.lengthF, black, lost, lostAt };
 }
 
 /** A recording with sound alone: which file is heard when. Returns { pieces: [{ at, inF, lengthF, path }], lengthF } or null. */

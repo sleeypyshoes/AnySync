@@ -81,7 +81,7 @@ const lengthOf = (t) => Math.max(...t.video[0].clips.map((c) => c.end));
       { name: 'Close', kind: 'video', clips: kept.map((k) => plays(close, k.at, k.m, k.n, k.cam === close)) },
       { name: 'Mic', kind: 'audio', clips: [[0, 150, 40], [40, 20, 65], [105, 100, 25]].map(([at, m, n]) => plays(mic, at, from + m, n))
         .concat({ path: path.join(voice, 'Audio', 'read.wav'), name: 'read.wav', start: 100, length: 2, in: 1, on: true }) }] };
-    const edited = { ...project, parts: [project.parts[0], { ...project.parts[1], recordings: [first] }, project.parts[2], { id: 'e', name: 'Voice', kind: 'freestyle', number: 4, recordings: [{ id: 'v', name: 'Read', started: 5, dir: voice, pictures: false }] }] };
+    const edited = { ...project, parts: [project.parts[0], { ...project.parts[1], recordings: [first] }, project.parts[2], { id: 'e', name: 'Part 4 Voice', kind: 'freestyle', number: 4, recordings: [{ id: 'v', name: 'Read', started: 5, dir: voice, pictures: false }] }] };
     const cut = await exportWholeProject(edited, { ...options, flat, outDir: path.join(dir, 'kept') });
     const r2 = readProject(zlib.gunzipSync(fs.readFileSync(cut.file)).toString()), shown = r2.timelines.get('2. The ride');
     check('kept takes: nothing is lost or there twice', r2.twice + r2.loose === 0 && cut.takes === 2 + mc.takes.length, `${cut.takes} takes, ${cut.notes.join(' ')}`);
@@ -90,12 +90,19 @@ const lengthOf = (t) => Math.max(...t.video[0].clips.map((c) => c.end));
       && c.angle === (kept[i].cam === wide ? 0 : 1) && / - Multicam$/.test(c.inside)), shown.video[0].clips.map((c) => `${f(c.start)}-${f(c.end)} from ${f(c.in)} angle ${c.angle}`).join(', '));
     check('and the same moments of the sound', shown.audio[0].clips.every((c, i) => f(c.start) === kept[i].at && f(c.in) === kept[i].m && / - Everything in sync$/.test(c.inside)));
     const all2 = r2.timelines.get('Bike review'), one = lengthOf(r2.timelines.get('1. Intro'));
-    check('a part that isn\'t filmed yet has ten seconds left for it, and a voiceover is in its place', all2.video[0].clips.map((c) => c.inside).join() === '1. Intro,2. The ride' && all2.audio[0].clips.map((c) => c.inside).join() === '1. Intro,2. The ride,4. Voice (freestyle)'
+    check('a part that isn\'t filmed yet has ten seconds left for it, and a voiceover is in its place', all2.video[0].clips.map((c) => c.inside).join() === '1. Intro,2. The ride' && all2.audio[0].clips.map((c) => c.inside).join() === '1. Intro,2. The ride,Part 4 Voice (freestyle)'
       && Math.abs(all2.audio[0].clips[2].start - (one + 130 / fps + 10)) < 1e-6, all2.audio[0].clips.map((c) => `${c.inside} ${c.start}`).join(', '));
-    const said1 = r2.timelines.get('4. Voice (freestyle)').audio[0].clips;
+    const said1 = r2.timelines.get('Part 4 Voice (freestyle)').audio[0].clips;
     check('a freestyle part says so; a voiceover plays its file from the right place', said1.length === 1 && said1[0].file.endsWith('read.wav') && said1[0].in === 1 && said1[0].end === 2);
     const { keptCuts } = require('../src/engine/keptcuts');
     const whole = { tracks: [wide, close].map((p) => ({ kind: 'video', clips: [plays(p, 0, from, 100)] })) };
+    const beyond = structuredClone(flat);
+    for (const t of beyond.tracks) for (const c of t.clips) if (Math.abs(c.start - (40 + 105 / fps)) < 1e-6) c.in = 99999;
+    const short = keptCuts(beyond, first.dir, mc.takes, clips, fps);
+    check('an edit with too much that isn\'t in the sync isn\'t followed', short === null);
+    for (const t of beyond.tracks) for (const c of t.clips) if (c.in === 99999) c.length = 3 / fps;
+    const bit = keptCuts(beyond, first.dir, mc.takes, clips, fps);
+    check('a little that isn\'t there is a gap, and it says where', !!bit && bit.lost === 3 && bit.lostAt[0].at === 105 && bit.lostAt[0].files.length === 2, bit && JSON.stringify(bit.lostAt));
     check('a layout with every camera whole is no edit', keptCuts(whole, first.dir, mc.takes, clips, fps) === null && keptCuts(null, first.dir, mc.takes, clips, fps) === null);
 
     // ---- as Studio asks for it, with no window

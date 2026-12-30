@@ -55,7 +55,7 @@ async function exportWholeProject(project, { flat = null, autoCut = true, premie
   if (!count) throw new Error('None of this project\'s filming is on this computer.');
   let done = 0;
   for (const p of project.parts) {
-    const label = `${p.number}. ${p.name}${p.kind === 'freestyle' && !/freestyle/i.test(p.name) ? ' (freestyle)' : ''}`, recordings = [];
+    const label = `${numbered(p) ? '' : `${p.number}. `}${p.name}${p.kind === 'freestyle' && !/freestyle/i.test(p.name) ? ' (freestyle)' : ''}`, recordings = [];
     if (!p.recordings.length) notes.push(`${label} isn't filmed yet, so there is a gap for it.`);
     for (const r of [...p.recordings].sort((a, b) => (typeof a.started === 'number' ? a.started - b.started : String(a.started).localeCompare(String(b.started))))) {
       const called = `${label}, ${r.name || 'a recording'}`;
@@ -99,7 +99,7 @@ async function exportWholeProject(project, { flat = null, autoCut = true, premie
       const kept = keptCuts(flat, dir, mc.takes, synced.result.clips, fps);
       if (kept) {
         if (kept.black) notes.push(`${called}: no camera has a picture for ${seconds(kept.black / fps)} of its edit.`);
-        if (kept.lost) notes.push(`${called}: ${seconds(kept.lost / fps)} of its edit couldn't be found in its sync, so there is a gap.`);
+        if (kept.lost) notes.push(`${called}: ${seconds(kept.lost / fps)} of its edit couldn't be found in its sync, so there is a gap: ${kept.lostAt.slice(0, 3).map((x) => `${clock((x.at + lengthF) / fps)} into the part, where ${x.files.join(' and ')} plays`).join('; ')}.`);
         add(kept);
       } else {
         const levels = autoCut ? await engine.multicamLevels(synced, { cacheDir, onProgress: (n, total) => onProgress({ stage: 'Finding the pauses for auto cut', detail: called, fraction: n / total }) }) : null;
@@ -150,6 +150,9 @@ async function exportProject(project, flat, { editors, dir, proxies, onProgress 
   return { ...joined, premiere, files: [...(premiere ? [{ file: premiere, editors: ['premiere'] }] : []), ...joined.files], notes };
 }
 
+/** Whether a part's own name has its number in it already, as "Part 1 BATS" and "1. Intro" do. */
+const numbered = (p) => new RegExp(`^(part\\s*)?0*${p.number}(?!\\d)`, 'i').test(p.name.trim());
+const clock = (n) => `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2, '0')}`;
 const seconds = (n) => (n < 1 ? 'less than a second' : `${Math.round(n)} second${Math.round(n) === 1 ? '' : 's'}`);
 
 /** A voiceover's edit, made of its files: { pieces, lengthF, footage }, or null when it has none. */
