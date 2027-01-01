@@ -104,12 +104,12 @@ function run(args, onTime, isCancelled, gate) {
 
 /**
  * Renders one sequence of the timelines to an .mp4.
- * options: { sequence: 'tight'|'full', size: '720'|'540'|'1080', proxies: {orig: proxy}, out }
+ * options: { sequence: 'tight'|'full', size: '720'|'540'|'1080', proxies: {orig: proxy}, out, gate? }
  * Returns { promise, cancel, pause, resume }.
  */
 function renderReview(timelines, options, onEventRaw = () => {}) {
   let cancelled = false;
-  const gate = new Gate();
+  const gate = options.gate || new Gate();
   const onEvent = (ev) => { try { onEventRaw(ev); } catch (_) { /* a listener must never stop the job */ } };
   let work = null;
   let stills = null;

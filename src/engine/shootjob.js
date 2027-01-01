@@ -2,6 +2,7 @@
 // Syncs and exports one shoot folder with nobody watching: no window and no questions.
 // Used by --sync (src/cli.js), for example as a step in PiPrompter's after-shoot queue.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const engine = require('./index');
 const { Gate } = require('./jobs');
@@ -13,6 +14,8 @@ const { applyMoves } = require('./moves');
 const { isShoot } = require('./shootfolder');
 
 const EDITORS = ['premiere', 'resolve', 'finalcut'];
+const REVIEW_SIZES = ['540', '720', '1080'];
+const REVIEW_BYTES = { 540: 0.6e6, 720: 0.9e6, 1080: 1.8e6 };   // for each second of a review video, while it is made
 const NEEDS_BYTES = 200e6;   // timelines, reports and project files are small; this is plenty
 
 /** Is this a camera's memory card? Those are only ever read. */
@@ -27,11 +30,14 @@ const isCard = (dir) => ['DCIM', path.join('PRIVATE', 'M4ROOT'), path.join('PRIV
  *   premiereYear the Premiere the person edits with (default: worked out)
  *   again        sync even when the shoot already holds an up-to-date sync
  *   moves        tracks and clips to move by hand once it is synced, from readMove() (moves.js). Kept with the sync
+ *   keep         keep the sync in a folder that isn't a shared shoot too, for its next export, move or review video
+ *   review       { size: '540' | '720' | '1080', sequence: 'tight' | 'full' }: also make the review video
  *   cacheDir, appVersion, studioDir
  *   openShoot    the folder open in AnySync's window, or null
- *   onStep       gets { step: 'sync' | 'conform', progress: 0..1, paused?: app id }
+ *   onStep       gets { step: 'sync' | 'conform' | 'review', progress: 0..1, paused?: app id, left?: seconds }
  *   signal       AbortSignal: stops cleanly
- * Returns { result: 'ready' | 'check' | 'stopped', notes: [text], files: [paths], timings: [text] }. Never throws.
+ * Returns { result: 'ready' | 'check' | 'stopped', notes: [text], files: [paths], timings: [text],
+ *   tracks: [{ name, kind: 'camera' | 'sound', clips, synced, seconds }], review: path | null }. Never throws.
  */
 async function runShoot(folder, options = {}) {
   const notes = [];
@@ -44,7 +50,8 @@ async function runShoot(folder, options = {}) {
     state = { ...state, ...s }; if (options.onStep) options.onStep(state);
   };
   const stopping = () => options.signal && options.signal.aborted;
-  const onAbort = () => gate.stop();
+  let reviewing = null;
+  const onAbort = () => { if (reviewing) reviewing.cancel(); gate.stop(); };
   if (options.signal) options.signal.addEventListener('abort', onAbort);
   try {
     const root = path.resolve(folder);
@@ -64,7 +71,7 @@ async function runShoot(folder, options = {}) {
     for (const s of scan.skipped) notes.push(`${path.basename(s.path)}${s.track ? ` (${s.track})` : ''} was left out: ${s.reason}`);
     if (!scan.devices.length) return stop('No video or audio files were found in that folder.');
 
-    const saved = options.again ? null : readSync(root, scan.files);
+    const saved = options.again ? null : readSync(root, scan.files, { anywhere: options.keep });
     let synced, removed = [];
     if (saved) ({ synced, removed } = saved);
     else {
@@ -73,12 +80,12 @@ async function runShoot(folder, options = {}) {
         onProgress: (p) => step({ progress: p.step === 1 ? 0.05 + 0.75 * (p.fraction || 0) : 0.8 + 0.05 * ((p.step || 2) - 2) }),
       });
       if (stopping()) return stop('Stopped before it finished. What was already listened to is kept.');
-      writeSync(root, synced, { files: scan.files, appVersion: options.appVersion });
+      writeSync(root, synced, { files: scan.files, appVersion: options.appVersion, anywhere: options.keep });
     }
     if (options.moves && options.moves.length) {
       synced = applyMoves(synced, options.moves);
-      writeSync(root, synced, { files: scan.files, removed, appVersion: options.appVersion });
-      if (!isShoot(root)) notes.push('This folder isn\'t a shared shoot, so the move is in these timelines only. Syncing again starts without it.');
+      const kept = writeSync(root, synced, { files: scan.files, removed, appVersion: options.appVersion, anywhere: options.keep });
+      if (!kept && !isShoot(root)) notes.push('This folder isn\'t a shared shoot, so the move is in these timelines only. Syncing again starts without it.');
     }
     step({ progress: 1 });
 
@@ -116,10 +123,39 @@ async function runShoot(folder, options = {}) {
       if (out.multicamSkipped) notes.push('No multicam timelines: two cameras were never confirmed rolling at the same time.');
       step({ progress: 1 });
     }
+    let review = null;
+    if (options.review) {
+      if (!saved && !editors.length) notes.push('It was synced afresh for this, and no timelines were made. Sync it to make them.');
+      await gate.wait();
+      if (stopping()) return stop('Stopped before the review video was made. The sync is kept.');
+      const { timelines } = engine.applyEdits(synced, { removed });
+      const sequence = options.review.sequence === 'full' ? 'full' : 'tight';
+      const seq = timelines.sequences.find((s) => s.key === sequence) || timelines.sequences[0];
+      const seconds = seq ? Math.max(0, ...seq.items.map((i) => i.startF + i.durF)) / timelines.rate.fps : 0;
+      const out = path.join(engine.defaultExportDir(root), 'Review videos', `${engine.safeName(timelines.projectName)} - ${sequence === 'full' ? 'Full day' : 'Tight'} review.mp4`);
+      const needs = seconds * REVIEW_BYTES[options.review.size];
+      for (const dir of [os.tmpdir(), out]) {
+        const room = freeBytes(dir);
+        if (room != null && room < needs) { notes.push(`The review video wasn't made: it needs about ${(needs / 1e9).toFixed(1)} GB free while it is made, and there is ${(room / 1e9).toFixed(1)} GB where ${dir === out ? 'the footage is' : 'this machine keeps temporary files'}.`); return { ...stop('The sync and timelines are kept.'), files }; }
+      }
+      step({ step: 'review', progress: 0 });
+      reviewing = engine.renderReview(timelines, { sequence, size: options.review.size, out, gate }, (e) => {
+        if (e.type === 'progress') step({ progress: e.fraction, left: e.joining ? undefined : e.etaSeconds || undefined });
+      });
+      if (stopping()) reviewing.cancel();
+      try { review = (await reviewing.promise).out; }
+      catch (e) { return { ...stop(stopping() ? 'Stopped before the review video was finished. The sync and timelines are kept.' : `The review video couldn't be made: ${(e && e.message) || e}. The sync and timelines are kept.`), files }; }
+      files = [...files, review];
+      step({ progress: 1, left: undefined });
+    }
+    const tracks = synced.result.devices.map((d) => {
+      const clips = synced.result.clips.filter((c) => c.deviceId === d.id), lost = unsynced.filter((c) => c.deviceId === d.id).length;
+      return { name: d.name, kind: d.type === 'audio' ? 'sound' : 'camera', clips: clips.length, synced: Math.max(0, clips.length - lost), seconds: Math.round(clips.reduce((s, c) => s + (c.duration || 0), 0)) };
+    });
     // a mic test that was too short is worth a note, but nobody has to look at it
     const broken = scan.skipped.some((s) => !s.short);
     const check = broken || scan.note || unsynced.length || report.uncertain || report.warnings.length;
-    return { result: check ? 'check' : 'ready', notes, files, timings: saved ? [] : report.timings.map((t) => `${t.label}: ${t.text}${t.note ? ` (${t.note})` : ''}`) };
+    return { result: check ? 'check' : 'ready', notes, files, tracks, review, timings: saved ? [] : report.timings.map((t) => `${t.label}: ${t.text}${t.note ? ` (${t.note})` : ''}`) };
   } catch (e) {
     return stop(stopping() ? 'Stopped before it finished.' : String((e && e.message) || e));
   } finally {
@@ -128,4 +164,4 @@ async function runShoot(folder, options = {}) {
   }
 }
 
-module.exports = { runShoot, isCard, EDITORS };
+module.exports = { runShoot, isCard, EDITORS, REVIEW_SIZES };
