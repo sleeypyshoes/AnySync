@@ -174,6 +174,29 @@ const until = async (ok, ms = 20000) => { for (let t = 0; t < ms; t += 50) { if 
   check('any other folder gets a SYNCS folder as before, and no sync.json', files(plain).includes('SYNCS/XML/plain.xml') && files(plain).includes('Premiere/plain.prproj') && !files(plain).some((f) => /sync\.json|Misc/.test(f)));
   check('a broken clip is listed and the rest is finished', p.code === 0 && p.last.result === 'check' && p.last.notes.some((n) => /BROKEN\.MP4 \(Wide\) was left out/.test(n)), JSON.stringify(p.last));
 
+  // ---- the sync of such a folder kept, and the review video
+  const plainCache = { XDG_CACHE_HOME: path.join(work, 'plain cache') };
+  const video = path.join(plain, 'SYNCS', 'Review videos', 'plain - Tight review.mp4');
+  const kept1 = await sync(plain, ['--keep', '--editors', 'premiere'], plainCache).done;
+  check('--keep: the sync is kept in SYNCS, and the last line says what was made and of what', files(plain).includes('SYNCS/AnySync/sync.json') && kept1.last.files.every((f) => fs.existsSync(f)) && kept1.last.review === null
+    && JSON.stringify(kept1.last.tracks.map((t) => [t.name, t.kind, t.clips, t.synced])) === JSON.stringify([['Close', 'camera', 2, 2], ['Wide', 'camera', 3, 3]]) && kept1.last.tracks.every((t) => t.seconds > 0), JSON.stringify(kept1.last));
+  fs.rmSync(plainCache.XDG_CACHE_HOME, { recursive: true });
+  const moveKept = await sync(plain, ['--keep', '--move', 'Wide=+5f', '--editors', 'premiere'], plainCache).done;
+  check('a move there is kept too, and said nothing about', !moveKept.last.notes.some((n) => /shared shoot/.test(n)) && /by hand/.test(fs.readFileSync(path.join(plain, 'SYNCS', 'Reports', 'plain sync report.csv'), 'utf8')), JSON.stringify(moveKept.last));
+  // below, no cache of AnySync's means it didn't listen again. The system may keep its list of fonts beside it
+  const timeline = fs.statSync(path.join(plain, 'SYNCS', 'XML', 'plain.xml')).mtimeMs;
+  const filmed = await sync(plain, ['--keep', '--editors', 'none', '--review', '540'], plainCache).done;
+  const told = filmed.lines.filter((l) => l.step === 'review').map((l) => l.progress);
+  check('--review makes the review video from the kept sync, and leaves the timelines alone', filmed.last.review === video && fs.statSync(video).size > 10000 && fs.statSync(path.join(plain, 'SYNCS', 'XML', 'plain.xml')).mtimeMs === timeline && !fs.existsSync(path.join(plainCache.XDG_CACHE_HOME, 'anysync')), JSON.stringify(filmed.last) + filmed.err);
+  check('its progress goes forward to the end', told.length > 1 && told[told.length - 1] === 1 && told.every((x, i) => !i || x >= told[i - 1]), told.join());
+  const before = fs.statSync(video).mtimeMs, stopFile = path.join(work, 'stop');
+  const ended = sync(plain, ['--keep', '--editors', 'none', '--review', '1080', '--stop-file', stopFile], plainCache);
+  await until(() => ended.lines.some((l) => l.step === 'review'));
+  fs.writeFileSync(stopFile, '');
+  const end = await ended.done;
+  check('--stop-file stops it, and the video made before is still whole', end.code === 1 && /Stopped before the review video/.test(end.last.notes.join()) && fs.statSync(video).mtimeMs === before, JSON.stringify(end.last) + end.err);
+  for (const bad of [['--review', '400'], ['--review'], ['--review', '540', '--review-of', 'half']]) check(`${bad.join(' ')} is a plain answer`, (await sync(plain, bad).done).code === 2);
+
   // ---- which Premiere the project is for, on a machine that has none
   const { installedPremiere } = require('../src/engine/projectfiles');
   if (!installedPremiere()) {

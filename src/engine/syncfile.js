@@ -1,7 +1,8 @@
 'use strict';
 // The sync, kept in the shoot folder as Misc/AnySync/sync.json, so a shoot synced on one
 // machine (a Raspberry Pi overnight, say) can be carried on from on another. Every path in
-// it is relative to the shoot folder. Only shoots with a shoot.json get one.
+// it is relative to the shoot folder. Only shoots with a shoot.json get one, and any other folder of
+// footage when it is asked for (anywhere), in its SYNCS folder.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -15,7 +16,7 @@ const DIR = 'AnySync';
 
 /** Where AnySync's own files go inside a shoot folder. */
 const ownFolder = (root) => path.join(folderIn(root, 'misc') || path.join(root, 'Misc'), DIR);
-const syncFileOf = (root) => path.join(ownFolder(root), 'sync.json');
+const syncFileOf = (root) => path.join(isShoot(root) ? ownFolder(root) : path.join(root, 'SYNCS', DIR), 'sync.json');
 
 /** A file inside root as "Footage/Wide/C0001.MP4"; null when it is somewhere else. */
 function toRelative(root, file) {
@@ -33,9 +34,10 @@ function toAbsolute(root, rel) {
  *   more.removed   clips taken out on the Timeline tab
  *   more.files     every media file the scan found, [{ path, size }], used or not: how a
  *                  later scan can tell whether anything has been added since
+ *   more.anywhere  also in a folder with no shoot.json
  */
 function writeSync(root, synced, more = {}) {
-  if (!root || !isShoot(root)) return null;
+  if (!root || !(more.anywhere || isShoot(root))) return null;
   const { result, timelines } = synced;
   const clips = result.clips.map(({ proxyPath, ...c }) => ({ ...c, path: toRelative(root, c.path) }));
   if (!clips.length || clips.some((c) => !c.path)) return null;
@@ -65,11 +67,12 @@ function readRaw(file) {
 /**
  * The sync saved in a shoot folder, ready to use on this machine, or null when there is
  * none, it can't be read, or the shoot's files are not the ones it was made from.
- *   files   what a scan just found: [{ path, size }]
+ *   files      what a scan just found: [{ path, size }]
+ *   anywhere   also in a folder with no shoot.json
  * Returns { synced: { result, report, timelines }, removed, machine, at }.
  */
-function readSync(root, files) {
-  const data = isShoot(root) ? readRaw(syncFileOf(root)) : null;
+function readSync(root, files, { anywhere } = {}) {
+  const data = anywhere || isShoot(root) ? readRaw(syncFileOf(root)) : null;
   if (!data) return null;
   const list = (l) => l.map((f) => `${f.path}|${f.size}`).sort().join('\n');
   const here = files.map((f) => ({ path: toRelative(root, f.path), size: f.size }));

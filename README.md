@@ -219,6 +219,11 @@ syncs, and `--again` syncs afresh even when the shoot already holds an up-to-dat
 several. The move is kept with the shoot's sync, and moving it back the same amount undoes it.
 Syncing afresh, or after adding footage, starts without it.
 
+`--review 540`, `720` or `1080` also makes the review video, of the tight timeline or, with `--review-of full`, of the
+whole day. `--keep` keeps the sync in a folder with no `shoot.json` too, in `SYNCS/AnySync`, so that the next run, a move or a
+review video starts from it. With either, the last line also has `files`, `tracks` and `review`. `--stop-file <path>`
+stops cleanly once there is a file there, as Windows has no polite stop to send.
+
 `--auto-cut` also cuts the multicam timelines: it changes camera in the pauses, or as the live mix in
 Multicam did. `--no-multicam` leaves those timelines out. An option it doesn't know is ignored.
 
