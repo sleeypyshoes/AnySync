@@ -216,7 +216,7 @@ async function runShoot(folder, options = {}) {
       if (proxies.failed) notes.push(`${proxies.failed} clip${proxies.failed > 1 ? 's' : ''} got no proxy. ${proxies.problem}`);
       return { result: proxies.failed ? 'check' : 'ready', notes, files: [], proxies };
     }
-    for (const s of open.skipped) notes.push(`${path.basename(s.path)}${s.track ? ` (${s.track})` : ''} was left out: ${s.reason}`);
+    for (const s of open.skipped) notes.push(`${path.basename(s.path)}${s.track ? ` (${s.track})` : ''} ${s.clip ? `is ${s.reason}: it is only on the "All clips" timeline` : `was left out: ${s.reason}`}`);
 
     const saved = options.again ? null : source.saved();
     let synced, removed = source.removed ? source.removed() : [];   // clips taken out on the Timeline tab stay out
@@ -241,7 +241,7 @@ async function runShoot(folder, options = {}) {
     const unsynced = report.clips.filter((c) => c.status === 'unsynced');
     for (const d of new Set(unsynced.map((c) => c.device))) {
       const n = unsynced.filter((c) => c.device === d).length;
-      notes.push(`${d}: ${n} clip${n > 1 ? 's' : ''} could not be synced`);
+      notes.push(`${d}: ${n} clip${n > 1 ? 's' : ''} could not be synced. ${n > 1 ? 'They are' : 'It is'} on the "All clips" timeline, where the clock says`);
     }
 
     let files = [];
@@ -267,6 +267,7 @@ async function runShoot(folder, options = {}) {
         premiere: on.premiere || on.resolve, finalcut: on.finalcut, report: true, multicam, projects: { ...on, template: null, premiereYear: options.premiereYear },
       }, source.proxies(), { removed });
       files = out.files;
+      for (const f of out.projects.earlierSync) notes.push(`Open ${path.basename(out.projects.premiere)} in Premiere. ${path.basename(f)} has an earlier sync in it, and was left as it was in case somebody has worked in it`);
       if (out.multicamSkipped) notes.push('No multicam timelines: two cameras were never confirmed rolling at the same time.');
       step({ progress: 1 });
     }
@@ -296,7 +297,7 @@ async function runShoot(folder, options = {}) {
       step({ progress: 1, left: undefined });
     }
     const tracks = synced.result.devices.map((d) => {
-      const clips = synced.result.clips.filter((c) => c.deviceId === d.id), lost = unsynced.filter((c) => c.deviceId === d.id).length;
+      const clips = synced.result.clips.filter((c) => c.deviceId === d.id && c.status !== 'short'), lost = unsynced.filter((c) => c.deviceId === d.id).length;
       return { name: d.name, kind: d.type === 'audio' ? 'sound' : 'camera', clips: clips.length, synced: Math.max(0, clips.length - lost), seconds: Math.round(clips.reduce((s, c) => s + (c.duration || 0), 0)) };
     });
     // a mic test that was too short is worth a note, but nobody has to look at it

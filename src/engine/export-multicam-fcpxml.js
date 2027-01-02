@@ -9,6 +9,7 @@
 //
 // The multicam clip itself is in the event too, for cutting by hand in the angle viewer.
 const { esc } = require('./xml');
+const { levelFcpxml } = require('./peaklevel');
 const { fcpxResources, libraryOption, clipName } = require('./fcpx-resources');
 
 function exportMulticamFcpxml(mc, opts = {}) {
@@ -16,7 +17,7 @@ function exportMulticamFcpxml(mc, opts = {}) {
   const format = formatId(mc.width, mc.height, mc.rate);
 
   /** An asset-clip for frames startF to endF of a placed clip; null when the file is too short. */
-  function assetClip(p, startF, endF, attrs, inner = '') {
+  function assetClip(p, startF, endF, attrs, inner = levelFcpxml(p.clip)) {
     const a = asset(p.clip);
     const inF = p.inF + startF - p.startF;
     const durF = Math.min(endF - startF, a.durF - inF);
@@ -64,7 +65,7 @@ function exportMulticamFcpxml(mc, opts = {}) {
       const on = p.sound.filter((s) => s.on);
       const split = p.sound.length > 1 && on.length > 0;   // its sound plays for part of the clip only
       // camera sound that should not play is turned right down, so it can be brought back
-      const quiet = p.sound.length && !on.length ? '<adjust-volume amount="-96dB"/>' : '';
+      const quiet = p.sound.length && !on.length ? '<adjust-volume amount="-96dB"/>' : undefined;
       return [
         assetClip(p, p.startF, p.endF, `lane="${lane}" offset="${T(p.startF)}"${split ? ' srcEnable="video"' : ''}`, quiet),
         ...(split ? on.map((s) => assetClip(p, s.startF, s.endF, `lane="${-(take.recorders.length + lane)}" offset="${T(s.startF)}" srcEnable="audio"`)) : []),

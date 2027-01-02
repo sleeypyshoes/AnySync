@@ -159,7 +159,7 @@
   };
   for (const [name, channel] of Object.entries({
     pickFolder: 'pick-folder', startFolder: 'start-folder', findShoot: 'find-shoot', sharedTheme: 'shared-theme', studioProjects: 'studio-projects', studioProject: 'studio-project', exportStudioProject: 'studio-project-export', carrySettings: 'carry-settings', pickXml: 'pick-xml', pickOutDir: 'pick-outdir', scan: 'scan',
-    openSavedSync: 'open-saved-sync', probePaths: 'probe-paths', readAnchors: 'read-anchors', sync: 'sync', exportAll: 'export', defaultExportDir: 'default-export-dir',
+    openSavedSync: 'open-saved-sync', probePaths: 'probe-paths', readAnchors: 'read-anchors', sync: 'sync', renameSync: 'sync-rename', exportAll: 'export', defaultExportDir: 'default-export-dir',
     mainFolder: 'main-folder', showInFolder: 'show-in-folder', version: 'version', updateState: 'update-state', checkForUpdates: 'update-check', installUpdate: 'update-install',
     openDownloadPage: 'update-download-page', proxyOptions: 'proxy-options', pickProxyFolder: 'pick-proxy-folder', startProxies: 'proxies-start', cancelProxies: 'proxies-cancel',
     pauseProxies: 'proxies-pause', pauseDelivery: 'deliver-pause', pauseReview: 'review-pause', openLog: 'open-log', cloudFolders: 'cloud-folders', planDelivery: 'deliver-plan',

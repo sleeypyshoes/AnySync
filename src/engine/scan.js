@@ -6,7 +6,8 @@ const { probeFile, kindOf } = require('./probe');
 const { readShoot, deviceFor } = require('./shootfolder');
 const { soundVersion } = require('./soundversions');
 
-const SKIP_DIRS = /^(\.|__MACOSX$|\$RECYCLE\.BIN$|System Volume Information$|Adobe Premiere Pro Auto-Save$|Adobe Premiere Pro Audio Previews$|Adobe Premiere Pro Video Previews$|Proxies?$|Proxy$|CacheClip$|Render Files$|\.Trashes$|THMBNL$|TAKE$|GENERAL$)/i;
+const SKIP_DIRS = /^(\.|__MACOSX$|\$RECYCLE\.BIN$|System Volume Information$|Adobe Premiere Pro Auto-Save$|Adobe Premiere Pro Audio Previews$|Adobe Premiere Pro Video Previews$|Proxies?$|Proxy$|CacheClip$|Render Files$|\.Trashes$|THMBNL$|TAKE$|GENERAL$|.*drift[ _-]?corrected$)/i;
+// (drift corrected: PluralEyes' own copies of sound that is in the shoot already)
 const MADE_BY_ANYSYNC = /^(SYNCS|Review videos)$/i;   // exports and review videos are not footage
 // an editor's own folder, beside the footage: renders and media in there are not footage either
 const isEditorFolder = (name, dir) => /\.fcpbundle$/i.test(name)
@@ -81,7 +82,10 @@ async function probePaths(paths, onProgress) {
     done++;
     if (onProgress) onProgress(done, total, path.basename(f));
     if (!clip) { skipped.push({ path: f, reason: 'unreadable or empty' }); return null; }
-    if (clip.duration < MIN_SECONDS) { skipped.push({ path: f, short: true, reason: `only ${clip.duration.toFixed(1)} s long` }); return null; }
+    if (clip.duration < MIN_SECONDS) {
+      // too short to sync, but a camera's is still on the "All clips" timeline
+      skipped.push({ path: f, short: true, reason: `only ${clip.duration.toFixed(1)} s long`, ...(clip.kind === 'video' ? { clip } : {}) }); return null;
+    }
     return clip;
   })).filter(Boolean);
   const clips = await probeAll(unique);
@@ -103,10 +107,10 @@ function newDevice(name, type) {
  * Groups clips into devices. Clips in one folder that come from different camera
  * bodies (model or serial differs) are split, unless shoot.json says the folder is one
  * device. The PiPrompter's original and cleaned sound are split too: they cover the same
- * moments, which one recorder can't. The user can merge or split afterwards.
+ * moments, which one recorder can't. So are the folders inside a folder, when they do that. The user can merge or split afterwards.
  */
 function groupIntoDevices(clips, root, shoot = null) {
-  const groups = new Map();
+  const groups = new Map(), inner = new Map();   // clip -> the folder it is in, inside its device's
   for (const c of clips) {
     const folder = path.basename(path.dirname(c.path));
     const from = root ? deviceFor(root, c.path, shoot) : { key: folder, name: folder, listed: false };
@@ -118,13 +122,14 @@ function groupIntoDevices(clips, root, shoot = null) {
     const { byBody } = groups.get(key);
     if (!byBody.has(body)) byBody.set(body, []);
     byBody.get(body).push(c);
+    if (from.inner && !version) inner.set(c, from.inner);
   }
   const devices = [];
   for (const { kind, folder, byBody } of groups.values()) {
     const split = byBody.size > 1;
-    for (const [body, list] of byBody) {
+    for (const [body, whole] of byBody) for (const [within, list] of apart(whole, inner)) {
       const model = list.find((c) => c.model);
-      const name = split && body ? `${folder} ${(model && model.model) || body.replace('#', ' ')}`.trim() : folder;
+      const name = within || (split && body ? `${folder} ${(model && model.model) || body.replace('#', ' ')}`.trim() : folder);
       const dev = newDevice(name, kind === 'video' ? 'camera' : 'audio');
       dev.model = model ? model.model : null;
       dev.clips = list.sort((a, b) => a.clockStart - b.clockStart || a.name.localeCompare(b.name));
@@ -133,6 +138,25 @@ function groupIntoDevices(clips, root, shoot = null) {
   }
   devices.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.type === 'camera' ? -1 : 1));
   return devices;
+}
+
+/**
+ * Clips of one folder, by the folders inside it when those are devices of their own, such as Sound/MIC1 and Sound/MIC2: one device can't
+ * record two things at once. [[name, clips]], with the name null when they are all one device.
+ */
+function apart(clips, inner) {
+  const byFolder = new Map();
+  for (const c of clips) { const f = inner.get(c) || null; if (!byFolder.has(f)) byFolder.set(f, []); byFolder.get(f).push(c); }
+  const known = clips.filter((c) => c.clockStart != null).sort((a, b) => a.clockStart - b.clockStart);
+  const together = known.some((a, i) => {
+    for (let k = i + 1; k < known.length; k++) {
+      const b = known[k], shared = Math.min(a.clockStart + a.duration, b.clockStart + b.duration) - b.clockStart;
+      if (b.clockStart >= a.clockStart + a.duration) return false;
+      if (inner.get(a) !== inner.get(b) && shared > Math.min(a.duration, b.duration) / 2) return true;   // clocks are only so good
+    }
+    return false;
+  });
+  return byFolder.size > 1 && together ? [...byFolder] : [[null, clips]];
 }
 
 const sizeOf = (f) => { try { return fs.statSync(f).size; } catch (_) { return 0; } };

@@ -71,7 +71,7 @@ main { flex: 1; min-height: 0; position: relative; }
 .badge.confirmed { background: color-mix(in srgb, var(--green) 18%, var(--panel)); color: var(--green); }
 .badge.estimated { background: color-mix(in srgb, var(--orange) 18%, var(--panel)); color: var(--orange); }
 .badge.slowmo { background: var(--gg-raised-2); color: var(--text); }
-.badge.unsynced { background: var(--gg-raised-2); color: var(--muted); }
+.badge.unsynced, .badge.short { background: var(--gg-raised-2); color: var(--muted); }
 .anchor-note { background: var(--panel); border: 1px solid transparent; border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; display: flex; gap: 10px; align-items: center; }
 .anchor-note .grow { flex: 1; }
 

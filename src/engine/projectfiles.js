@@ -106,16 +106,51 @@ function clearBlanks(finished) {
 /**
  * Notes in the shoot (Misc/AnySync/made.json) the sum of each project just filled, beside those noted before. When the
  * shoot is deleted for good, PiPrompter takes a project away only if it is still exactly as made here: one that has
- * been saved since is somebody's work, and stays.
+ * been saved since is somebody's work, and stays. sums: what each holds (contentsOf), for whereProjectGoes to go by.
  */
-function noteProjects(ownDir, files) {
+function noteProjects(ownDir, files, sums = new Map()) {
   if (!files.length) return;
   const note = path.join(ownDir, 'made.json');
   const before = (readNote(note, 'made') || {}).projects;
-  const now = files.map((file) => ({ file: path.basename(file), sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') }));
+  const now = files.map((file) => ({ file: path.basename(file), sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex'), ...(sums.has(file) ? { of: sums.get(file) } : {}) }));
   const projects = [...(Array.isArray(before) ? before : []).filter((p) => p && !now.some((n) => n.sha256 === p.sha256)), ...now].slice(-50);
   fs.mkdirSync(ownDir, { recursive: true });
   writeWhole(note, JSON.stringify({ format: 'made', version: 1, projects }, null, 2));
+}
+
+/** What a project made here holds, as a sum: the same timelines give the same one, whenever and under whatever name they were made. */
+function contentsOf(xml) {
+  const ids = new Map();   // new ones are made up every time
+  return createHash('sha256').update(xml.replace(/(<project\.settings\.lastknown(?:goodprojectpath|parentdirectorypathaboveprojectpath)>)[^<>]*/g, '$1')
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (id) => { if (!ids.has(id)) ids.set(id, ids.size); return `#${ids.get(id)}`; })).digest('hex');
+}
+
+/**
+ * Where a finished project goes, when there may be earlier ones: { file, same, replaces, beside }. An old project must never pass for
+ * the new export, and nobody's work may be written over. name is the full path without .prproj.
+ *   same       this file holds exactly these timelines already, saved over since or not: nothing to write
+ *   replaces   file is there, as AnySync made it from an earlier sync: it is to be moved to Older exports first
+ *   beside     a project with an earlier sync that somebody may have worked in, so the new one has a number
+ */
+function whereProjectGoes(name, ownDir, contents) {
+  const noted = ((readNote(path.join(ownDir, 'made.json'), 'made') || {}).projects || []).filter(Boolean);
+  const numbered = (n) => `${name}${n > 1 ? ` ${n}` : ''}.prproj`;
+  const there = [];
+  for (let n = 1; n === 1 || fs.existsSync(numbered(n)); n++) if (fs.existsSync(numbered(n))) there.push(numbered(n));
+  const last = (file) => noted.filter((p) => p.file === path.basename(file)).pop();
+  const same = [...there].reverse().find((file) => (last(file) || {}).of === contents && !isEmpty(file));
+  if (same) return { file: same, same: true, replaces: false, beside: null };
+  const asMade = (file) => {
+    if (fs.existsSync(file.replace(/\.prproj$/i, '.prlock'))) return false;
+    try { const sum = createHash('sha256').update(fs.readFileSync(file)).digest('hex'); return noted.some((p) => p.sha256 === sum); } catch (_) { return false; }
+  };
+  const beside = [];
+  for (let n = 1; ; n++) {
+    const file = numbered(n);
+    if (!fs.existsSync(file) || isUntouchedBlank(file)) return { file, same: false, replaces: false, beside: beside.pop() || null };
+    if (asMade(file)) return { file, same: false, replaces: true, beside: beside.pop() || null };
+    if (!isEmpty(file)) beside.push(file);
+  }
 }
 
 /** Writes a blank Premiere Pro project at target. */
@@ -302,4 +337,4 @@ function makeProjectFolders(outDir, name, opts = {}) {
   return out;
 }
 
-module.exports = { makeProjectFolders, clearBlanks, noteProjects, isEmpty, partCut, blankProject, packProject, yearFor, writePremiereProject, installedPremiere, sharedPremiere, isYear, blankYear, findPrproj };
+module.exports = { makeProjectFolders, clearBlanks, noteProjects, contentsOf, whereProjectGoes, partCut, blankProject, packProject, yearFor, writePremiereProject, installedPremiere, sharedPremiere, isYear, blankYear, findPrproj };

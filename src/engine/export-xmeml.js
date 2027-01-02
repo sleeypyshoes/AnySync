@@ -3,6 +3,7 @@
 // DaVinci Resolve both import. Layout: Footage / Audio / Sequences bins, every
 // device on its own fixed track in every sequence.
 const { esc } = require('./xml');
+const { levelXmeml } = require('./peaklevel');
 const { xmemlMedia, deviceBins, bin, rateXml, tcString } = require('./xmeml-media');
 
 function exportXmeml(tl, result) {
@@ -42,10 +43,10 @@ function exportXmeml(tl, result) {
       const label = it.flag === 'estimated' ? '<labels><label2>Mango</label2></labels>' : '';
       const comment = it.note ? `<comments><mastercomment1>${esc(it.note)}</mastercomment1></comments>` : '';
       for (const p of parts) {
-        const src = p.type === 'audio' ? `<sourcetrack><mediatype>audio</mediatype><trackindex>${p.ch}</trackindex></sourcetrack>` : '';
+        const src = p.type === 'audio' ? `<sourcetrack><mediatype>audio</mediatype><trackindex>${p.ch}</trackindex></sourcetrack>${levelXmeml(c)}` : '';
         p.list.push(`<clipitem id="${p.id}"><masterclipid>${masterId(c)}</masterclipid><name>${esc(c.name)}</name><enabled>${p.off ? 'FALSE' : 'TRUE'}</enabled><duration>${clipFrames(c)}</duration>${rateXml(seqRate)}<start>${it.startF}</start><end>${it.startF + it.durF}</end><in>${inF}</in><out>${outF}</out>${fileXml(c)}${src}${links}${label}${comment}</clipitem>`);
       }
-      if (it.flag === 'estimated') markers.push(`<marker><comment>${esc(it.note || '')}</comment><name>${esc((it.uncertain ? 'Check sync: ' : 'Estimated: ') + c.name)}</name><in>${it.startF}</in><out>-1</out></marker>`);
+      if (it.flag === 'estimated') markers.push(`<marker><comment>${esc(it.note || '')}</comment><name>${esc(`${it.mark || (it.uncertain ? 'Check sync' : 'Estimated')}: ${c.name}`)}</name><in>${it.startF}</in><out>-1</out></marker>`);
     }
     for (const m of seq.marks || []) markers.push(`<marker><comment></comment><name>${esc(m.name)}</name><in>${m.startF}</in><out>-1</out></marker>`);
     const duration = sorted.reduce((m, it) => Math.max(m, it.startF + it.durF), 0);
