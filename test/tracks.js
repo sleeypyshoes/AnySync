@@ -89,6 +89,12 @@ const tracks = (r) => JSON.stringify(((r.shoot && r.shoot.tracks) || []).map((t)
   const made = await held.done;
   check('and are made afterwards', made.code === 0 && made.proxies.made === 2 && !made.proxies.failed && fs.existsSync(path.join(day, 'Cam', 'Proxies', 'C20260824_0001.mp4')), JSON.stringify(made));
   check('they are known from then on, and not made twice', (await cli('--sync', day, '--show')).shoot.tracks.find((t) => t.name === 'Cam').clips.every((c) => c.proxy && c.proxy.endsWith(path.basename(c.file).replace(/\.\w+$/, '.mp4'))) && (await cli('--sync', day, '--proxies', '540')).proxies.reused === 2);
+  fs.writeFileSync(hold, '');
+  const end = path.join(work, 'end'), ended = start('--sync', day, '--proxies', '720', '--pause-file', hold, '--stop-file', end);
+  await until(() => ended.lines.some((l) => l.held));
+  fs.writeFileSync(end, '');
+  check('and can be stopped while they are held', (await ended.done).result !== undefined);
+  fs.rmSync(hold);
   check('a size there isn\'t is a plain answer', (await cli('--sync', day, '--proxies', '300')).code === 2);
 
   // ---- a shoot of AnySync's own, of folders from two places
