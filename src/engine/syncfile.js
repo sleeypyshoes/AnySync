@@ -35,6 +35,7 @@ function toAbsolute(root, rel) {
  *   more.files     every media file the scan found, [{ path, size }], used or not: how a
  *                  later scan can tell whether anything has been added since
  *   more.anywhere  also in a folder with no shoot.json
+ *   more.arranged  how its tracks were arranged by hand, from signature() in arrange.js
  */
 function writeSync(root, synced, more = {}) {
   if (!root || !(more.anywhere || isShoot(root))) return null;
@@ -52,6 +53,7 @@ function writeSync(root, synced, more = {}) {
     name: timelines.projectName,
     removed: (more.removed || []).map((p) => toRelative(root, p)).filter(Boolean),
     files: found,
+    ...(more.arranged ? { arranged: more.arranged } : {}),
     result: { ...result, clips },
   }));
   return file;
@@ -69,11 +71,12 @@ function readRaw(file) {
  * none, it can't be read, or the shoot's files are not the ones it was made from.
  *   files      what a scan just found: [{ path, size }]
  *   anywhere   also in a folder with no shoot.json
+ *   arranged   how the tracks are arranged now: null for not by hand. A sync of others is not used. Left out: any will do
  * Returns { synced: { result, report, timelines }, removed, machine, at }.
  */
-function readSync(root, files, { anywhere } = {}) {
+function readSync(root, files, { anywhere, arranged } = {}) {
   const data = anywhere || isShoot(root) ? readRaw(syncFileOf(root)) : null;
-  if (!data) return null;
+  if (!data || (arranged !== undefined && (data.arranged || null) !== arranged)) return null;
   const list = (l) => l.map((f) => `${f.path}|${f.size}`).sort().join('\n');
   const here = files.map((f) => ({ path: toRelative(root, f.path), size: f.size }));
   if (list(here) !== list(data.files)) return null;
@@ -102,4 +105,4 @@ function syncedAt(root) {
   return d && d.synced ? d.synced.at : null;
 }
 
-module.exports = { syncedAt, ownFolder, syncFileOf, writeSync, readSync };
+module.exports = { syncedAt, ownFolder, syncFileOf, toRelative, toAbsolute, writeSync, readSync };
