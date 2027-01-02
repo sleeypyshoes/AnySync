@@ -214,6 +214,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
       if (at.replaces) replaced.push(at.file);
       sums.set(at.file, contents);
       plan.push([at.file, () => packProject(at.file === `${name}.prproj` ? xml : make(at.file))]);
+      plan.push(...spare(at.file, tlDir, mc, v));
     }
   }
   const base = safeName(timelines.projectName);
@@ -266,6 +267,15 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     projects: { home: folders.home, cut: folders.cut, premiere: finished[0] || folders.premiere, finished, unchanged, replaced, earlierSync, premiereYear: folders.premiereYear, earlierPremiere: folders.earlierPremiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
 }
 
+/**
+ * The same cuts as a plain timeline to import, beside a finished Premiere project and under its name, for when Premiere won't open
+ * that. Not where the timelines themselves are kept: Studio picks a recording's timeline from there.
+ */
+function spare(target, xmlDir, mc, { result, timelines }) {
+  if (path.dirname(target) === xmlDir) return [];
+  return [[target.replace(/\.prproj$/i, '.xml'), () => (mc.takes.length ? exportMulticamXmeml(mc, result, timelines, { plainCuts: true }) : exportXmeml(timelines, result))]];
+}
+
 /** The PiPrompter's edit of this shoot, or null when there is none or it can't be read: the takes are still there to edit from. */
 function editIn(xmlDir, { result, timelines }) {
   const file = findCutdown(xmlDir, safeName(timelines.projectName));
@@ -279,4 +289,4 @@ function subtitles(edited, exported, options, onEvent) {
   return makeSubtitles(edited.timelines, { ...options, name: edited.timelines.projectName, files: { tight: file('Tight'), full: file('Full day') }, older: exported.olderDir }, onEvent);
 }
 
-module.exports = { safeName, isShoot, writeSync, readSync, syncedAt, buildMulticam, multicamLevels: levelsFor, applyEdits, recorders, projects, mainFolder, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, subtitles, speechEngines: heard.engines, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };
+module.exports = { safeName, stamp, isShoot, writeSync, readSync, syncedAt, buildMulticam, multicamLevels: levelsFor, applyEdits, recorders, projects, mainFolder, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, subtitles, speechEngines: heard.engines, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };

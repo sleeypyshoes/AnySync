@@ -12,6 +12,11 @@
 // --auto-cut also cuts the multicam timelines, changing camera in the pauses or as the live mix did.
 // --no-multicam leaves them out.
 //
+// --project <file.json> [--premiere-year 2027]: a whole Studio project for the editors. The file holds
+//   { project, flat, dir?, editors? }: the project and its edit laid out flat, as Studio's /api/sync/projects gives them, and where to
+//   save. editors is as above, and all three without it. The last line then has "files", all that was made, and "premiere", the finished
+//   Premiere project, or null when it could only be a timeline to import.
+//
 // --keep keeps the sync in a folder that isn't a shared shoot too, in its SYNCS folder, so that a later run starts from it.
 // --review 540|720|1080 also makes the review video for producers and directors, of the tight timeline or, with
 // --review-of full, of the whole day. Its progress has "left", the seconds still to go.
@@ -34,7 +39,7 @@ const path = require('path');
 
 const STARTS = ['--sync', '--shoot', '--shoots', '--new-shoot'];
 /** Do these arguments ask for work with no window? */
-const asked = (argv) => argv.some((a) => STARTS.includes(a));
+const asked = (argv) => argv.some((a) => a === '--project' || STARTS.includes(a));
 const USAGE = 'Use: --sync <shoot folder>, --shoot <id>, --shoots or --new-shoot <name> --folder <path>, with [--show] [--changes <file>] [--positions <xml>|none] [--add-folder <path>] [--proxies 1080|720|540|half|quarter] [--pause-file <path>] [--editors premiere,resolve,finalcut|none] [--premiere-year 2027] [--again] [--move "<track or file>=<seconds, or frames like 3f>"] [--keep] [--review 540|720|1080] [--review-of tight|full] [--stop-file <path>] [--time]';
 
 /** { folder, editors, multicam, autoCut, premiereYear, again, moves, keep, review, stopFile, time }, or null when none of STARTS is among the arguments. Throws on a mistake. */
@@ -90,6 +95,37 @@ function readArgs(argv) {
   return out;
 }
 
+/** { file, premiereYear } for --project, or null when it isn't among the arguments. Throws on a mistake. */
+function readProjectArgs(argv) {
+  const at = argv.indexOf('--project');
+  if (at < 0) return null;
+  const file = argv[at + 1];
+  if (!file || file.startsWith('--')) throw new Error('Which project? Use: --project <file.json> [--premiere-year 2027]');
+  const rest = argv.filter((_, i) => i !== at && i !== at + 1);
+  return { file, premiereYear: readArgs(['--sync', file, ...rest]).premiereYear };
+}
+
+/** Makes a whole project's files and returns the exit code. */
+async function wholeProject({ file, premiereYear }, say, { cacheDir }) {
+  const { exportProject } = require('./engine/wholeproject');
+  let job;
+  try { job = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch (_) { job = null; }
+  if (!job || !job.project || !Array.isArray(job.project.parts) || !job.flat || !Array.isArray(job.flat.tracks)) { say({ result: 'stopped', notes: [`${file} isn't a project.`] }); return 2; }
+  const wanted = job.editors || ['premiere', 'resolve', 'finalcut'];
+  try {
+    let last = '';
+    const made = await exportProject(job.project, job.flat, {
+      editors: Object.fromEntries(wanted.map((e) => [e, true])), dir: job.dir, premiereYear, cacheDir, appVersion: require('../package.json').version,
+      onProgress: ({ stage, fraction }) => {
+        const text = JSON.stringify({ step: stage, progress: Math.round((fraction || 0) * 100) / 100 });
+        if (text !== last) { last = text; say(JSON.parse(text)); }
+      },
+    });
+    say({ result: made.notes.length || made.missing.length ? 'check' : 'ready', notes: made.notes, missing: made.missing, files: made.files.map((f) => f.file), premiere: made.premiere, timeline: job.project.name });
+    return 0;
+  } catch (e) { say({ result: 'stopped', notes: [String((e && e.message) || e)] }); return 1; }
+}
+
 /** The folder open in AnySync's window on this machine, or null. */
 function openShoot(dataDir) {
   try {
@@ -103,7 +139,12 @@ function openShoot(dataDir) {
 async function main(argv, { dataDir, cacheDir } = {}) {
   // whoever started this may have gone: the work is finished all the same
   const say = (o) => { try { fs.writeSync(1, JSON.stringify(o) + '\n'); } catch (_) { /* nobody is reading */ } };
-  let args;
+  let args, whole;
+  try { whole = readProjectArgs(argv); } catch (e) { say({ result: 'stopped', notes: [e.message] }); return 2; }
+  if (whole) {
+    try { os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL); } catch (_) { /* somebody is waiting for this one, so not the lowest */ }
+    return wholeProject(whole, say, { cacheDir });
+  }
   try { args = readArgs(argv); if (!args) throw new Error(USAGE); }
   catch (e) { say({ result: 'stopped', notes: [e.message] }); return 2; }
   const projectsDir = dataDir ? path.join(dataDir, 'projects') : null;

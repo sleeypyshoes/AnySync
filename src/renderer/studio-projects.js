@@ -86,20 +86,23 @@ const Studio = (() => {
   }
   const HOW = {
     premiere: 'In Premiere, open your project, then File, Import.',
+    project: 'Open it in Premiere. Each part has its own folder in Sequences.',
     resolve: 'In Resolve, open your project, then File, Import, Timeline.',
     finalcut: 'On your Mac, open the .fcpxml with Final Cut.',
   };
   const last = (p) => p.split(/[\\/]/).pop();
+  const saved = (file) => `<div>Saved <a data-file="${esc(file)}">${esc(last(file))}</a></div>`;
   async function exportWhole() {
+    $('#wholeResult').innerHTML = '';
     busy('Reading the footage', '', null);
-    const made = await guard(() => api.exportStudioProject(state.whole.id, exportPrefs.editors));
+    const made = await guard(() => api.exportStudioProject(state.whole.id, exportPrefs.editors, { autoCut: !!exportPrefs.cut }));
     idle();
     if (!made) return;
     state.lastOutDir = made.dir;
     const n = made.missing.length;
-    const files = made.files.map(({ file, editors }) => `<div>Saved <a data-file="${esc(file)}">${esc(last(file))}</a></div><div class="muted">${editors.map((e) => HOW[e]).join(' ')}</div>`).join('');
+    const files = made.files.map(({ file, editors }) => `${saved(file)}<div class="muted">${file === made.premiere ? HOW.project : `${made.premiere && editors.includes('premiere') ? 'A spare, with no multicams. ' : ''}${editors.map((e) => HOW[e]).join(' ')}`}</div>`).join('');
     const lost = n ? `<div class="warn">${n === 1 ? 'One file couldn\'t be read, so it isn\'t' : `${n} files couldn't be read, so they aren't`} in it: ${esc(made.missing.slice(0, 3).map(last).join(', '))}${n > 3 ? ' and more' : ''}. Is a drive unplugged?</div>` : '';
-    $('#wholeResult').innerHTML = `${files}${lost}<div><a data-open="${esc(made.dir)}">Open the folder</a></div>`;
+    $('#wholeResult').innerHTML = `${files}${made.notes.map((x) => `<div class="muted">${esc(x)}</div>`).join('')}${lost}<div><a data-open="${esc(made.dir)}">Open the folder</a></div>`;
   }
   $('#wholePanel').addEventListener('click', (e) => {
     const chip = e.target.closest('.ed-chip'), { file, open } = e.target.dataset;

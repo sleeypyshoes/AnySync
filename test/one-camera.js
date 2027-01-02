@@ -75,7 +75,7 @@ function edit({ film, mic, rate = 25, off = 'TRUE' }) {
   // ---- what is already there
   const before = fs.readFileSync(target);
   await run();
-  check('a project with timelines in it is left alone', fs.readFileSync(target).equals(before) && fs.readdirSync(path.dirname(target)).length === 1);
+  check('a project with timelines in it is left alone', fs.readFileSync(target).equals(before) && fs.readdirSync(path.dirname(target)).join() === `${name}.prproj,${name}.xml`);
   const blank = (where = target) => { fs.rmSync(target); const made = at('elsewhere', 'x.prproj'); fs.rmSync(made, { force: true }); writePremiereProject(where === target ? target : made, 2026); if (where !== target) fs.copyFileSync(made, target); };
   blank('made on another machine');
   await run();
