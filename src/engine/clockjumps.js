@@ -10,7 +10,8 @@ const median = (xs) => { const s = [...xs].sort((a, b) => a - b), m = s.length >
 
 /** How far two matched clips of a device may disagree (seconds) before its clock must have jumped between them. */
 function allowance(device, a, b) {
-  if (device.timeBase !== 'timecode') return 1.5;            // clocks only record whole seconds
+  // clocks only record whole seconds, and timecode that was set again in between was tied back to the clock
+  if (device.timeBase !== 'timecode' || a.tcSession !== b.tcSession) return 1.5;
   // a camera's own drift; and timecode at 23.976 or 29.97 counts whole frames, so it runs 0.1% slow
   const rate = [a, b].some((c) => c.fps && Math.abs(c.fps - Math.round(c.fps)) > 0.01) ? 0.00105 : 0.00002;
   return 0.12 + rate * Math.abs(b.deviceTime - a.deviceTime);
@@ -81,7 +82,12 @@ function placeUnmatched(device, clips, matched, fallback, elsewhere = []) {
   function between(d, all, i, c) {
     const steady = d.timeBase === 'timecode' ? steadyOffset(all, jumpAfter, i) : stretchOffset(d, all, jumpAfter, i);
     if (steady != null) return steady;
-    const a = all[i - 1], b = all[i], span = b.deviceTime - a.deviceTime;
+    const a = all[i - 1], b = all[i];
+    if (a.tcSession !== b.tcSession) {
+      if (a.tcSession === c.tcSession) return offsetOf(a);
+      if (b.tcSession === c.tcSession) return offsetOf(b);
+    }
+    const span = b.deviceTime - a.deviceTime;
     const share = span > 0 ? (c.deviceTime - a.deviceTime) / span : 0;
     return offsetOf(a) + (offsetOf(b) - offsetOf(a)) * share;
   }
