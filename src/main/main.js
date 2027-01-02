@@ -1,8 +1,8 @@
 'use strict';
 const host = require('./host');
 const { app, BrowserWindow, ipcMain: realIpc, shell } = host;
-// --sync <folder>: sync and export with no window, then leave (src/cli.js)
-if (app.isPackaged && process.argv.includes('--sync')) {
+// --sync <folder> and the like: work with no window, then leave (src/cli.js)
+if (app.isPackaged && require('../cli').asked(process.argv)) {
   const dataDir = app.getPath('userData');
   if (app.dock) app.dock.hide();
   require('../cli').main(process.argv.slice(1), { dataDir, cacheDir: require('path').join(dataDir, 'fingerprints') }).then((code) => app.exit(code));

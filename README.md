@@ -225,6 +225,22 @@ whole day. `--keep` keeps the sync in a folder with no `shoot.json` too, in `SYN
 review video starts from it. With either, the last line also has `files`, `tracks` and `review`. `--stop-file <path>`
 stops cleanly once there is a file there, as Windows has no polite stop to send.
 
+In place of `--sync <folder>`:
+
+- `--shoots` lists AnySync's own shoots, the ones on its Shoots page, and `--shoot <id>` works on one of them.
+- `--new-shoot "Day 1" --folder <cameras> --folder <sound>` makes one of the footage in several folders. `--add-folder <path>`
+  adds more to it later.
+
+A shoot that is open in AnySync's window can be looked at, but not changed.
+
+`--show` syncs nothing and ends with `shoot`: its tracks, each clip, and how each was synced. `--changes <file.json>` keeps a list
+of changes to the tracks, for every sync from then on (`changeTracks` in `src/engine/arrange.js`): rename, merge, split, leave out,
+put back, and the offset of a device whose clock was wrong. `--positions <timeline.xml>` keeps clips where a timeline that was
+synced already has them, and `--positions none` forgets that. For a folder these are kept in `tracks.json`, beside the sync.
+
+`--proxies 1080` (or `720`, `540`, `half`, `quarter`) makes proxies and nothing else. They wait while there is a file at
+`--pause-file <path>`, and carry on from there.
+
 `--auto-cut` also cuts the multicam timelines: it changes camera in the pauses, or as the live mix in
 Multicam did. `--no-multicam` leaves those timelines out. An option it doesn't know is ignored.
 
@@ -271,6 +287,7 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | `tools/build-pi.js` | Packs the Raspberry Pi version, which has no window |
 | `src/engine/syncfile.js` | The sync kept in a shared shoot folder |
 | `src/cli.js`, `src/engine/shootjob.js` | Sync and export with no window |
+| `src/engine/arrange.js`, `src/engine/savedshoots.js` | Tracks arranged, and AnySync's own shoots worked on, with no window |
 | `src/engine/busy.js` | Wait while another studio app is recording |
 | `src/engine/audio.js` | Turn audio into compact fingerprints (cached on disk) |
 | `src/engine/correlate.js` | Find where one fingerprint fits inside another |
