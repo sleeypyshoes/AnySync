@@ -59,7 +59,7 @@ const Menu = (() => {
   function over(list, match, open) {
     list.addEventListener('contextmenu', (e) => {
       const el = e.target.closest(match);
-      if (!el || e.shiftKey || e.target.closest('input, textarea, select')) return;
+      if (!el || e.target.closest('input, textarea, select')) return;
       e.preventDefault();
       open(el, e.clientX, e.clientY);
     });

@@ -69,6 +69,7 @@ async function fromAfar(port) {
     const far = { 'X-Studio-Away': '1' };
     const call = (channel, ...body) => ask(port, 'POST', `/api/call/${channel}`, { Origin: `http://127.0.0.1:${port}`, ...far, body });
     const media = (p) => ask(port, 'GET', `/media?path=${encodeURIComponent(p)}`, far);
+    check('the page keeps the browser\'s own right-click menu away', (await ask(port, 'GET', '/')).text.includes('<script src="right-click.js"></script>') && (await ask(port, 'GET', '/right-click.js')).status === 200);
     check('from another device: the ping says it may, through Studio', (await ask(port, 'GET', '/api/ping')).json.through_studio === true);
     check('its page knows, and which machine this is', (await ask(port, 'GET', '/start.js', far)).text.includes(`"away":true,"machine":${JSON.stringify(os.hostname())}`) && (await ask(port, 'GET', '/start.js')).text.includes('"away":false'));
     const starts = await call('page-starts');
