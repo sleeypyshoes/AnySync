@@ -139,6 +139,7 @@ function reportText(rep, projectName) {
     L.push(`  ${d.name} (${d.type})`);
     L.push(`    clock difference   : ${d.isClockMaster ? 'sets the time of day' : d.locked ? `${d.clockDifferenceTc}  (${d.clockDifferenceWords})` : d.clipByClip ? 'not the same for every clip' : 'not found'}`);
     if (d.timecodeDifference != null) L.push(`    timecode difference: ${d.timecodeDifferenceTc}  (free-run timecode)`);
+    else if (d.tcMode === 'free run, set again') L.push('    timecode           : free run, but set again part way through, so each part goes by its own');
     else if (d.tcMode === 'record run') L.push('    timecode           : record run, not usable for sync');
     L.push(`    locked by          : ${d.lockMethod}${d.lockStage ? `, found ${d.lockStage}` : ''}${d.lockMs ? `, took ${took(d.lockMs)}` : ''}`);
     L.push(`    clips              : ${d.counts.confirmed} confirmed, ${d.counts.estimated} estimated, ${d.counts.slowmo} slow motion, ${d.counts.unsynced} unsynced${d.counts.short ? `, ${d.counts.short} very short` : ''}`);

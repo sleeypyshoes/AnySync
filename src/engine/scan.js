@@ -18,18 +18,23 @@ const PROXY_FILE = /(_proxy|_prx|\.lrv$|S03\.MP4$)/i;
 const PREVIEW_FILE = /S03\.MP4$/i;
 const MIN_SECONDS = 2.5; // shorter than this is a mic test or a mis-press
 
-function walk(dir, out, previews, depth = 0) {
+// a Sony camera's clip until it is closed. It stays this way when the battery goes or the card comes out mid-recording
+const UNFINISHED_FILE = /\.RSV$/i;
+
+function walk(dir, out, previews, unfinished, depth = 0) {
   if (depth > 8) return;
   let entries;
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
   for (const e of entries) {
     const full = path.join(dir, e.name);
     if (e.isDirectory()) {
-      if (!SKIP_DIRS.test(e.name) && !MADE_BY_ANYSYNC.test(e.name) && !isEditorFolder(e.name, full)) walk(full, out, previews, depth + 1);
+      if (!SKIP_DIRS.test(e.name) && !MADE_BY_ANYSYNC.test(e.name) && !isEditorFolder(e.name, full)) walk(full, out, previews, unfinished, depth + 1);
     } else if (e.isFile() && !e.name.startsWith('._') && kindOf(e.name) && !PROXY_FILE.test(e.name)) {
       out.push(full);
     } else if (e.isFile() && !e.name.startsWith('._') && PREVIEW_FILE.test(e.name)) {
       previews.push(full);
+    } else if (e.isFile() && !e.name.startsWith('._') && UNFINISHED_FILE.test(e.name)) {
+      unfinished.push(full);
     }
   }
 }
@@ -60,12 +65,13 @@ function isClipOf(preview, full) {
 
 /** Probes a list of files or folders and returns clip records plus what was skipped. */
 async function probePaths(paths, onProgress) {
-  const files = [], previews = [];
+  const files = [], previews = [], unfinished = [];
   for (const p of paths) {
     let st;
     try { st = fs.statSync(p); } catch (_) { continue; }
-    if (st.isDirectory()) walk(p, files, previews);
+    if (st.isDirectory()) walk(p, files, previews, unfinished);
     else if (kindOf(p)) files.push(p);
+    else if (UNFINISHED_FILE.test(p)) unfinished.push(p);
   }
   const unique = [...new Set(files)].sort();
   let done = 0;
@@ -88,6 +94,7 @@ async function probePaths(paths, onProgress) {
   const alone = previews.filter((f) => !unique.includes(f) && !clips.some((c) => isClipOf(f, c)) && !skipped.some((s) => s.short && isClipOf(f, s)));
   total += alone.length;
   for (const c of await probeAll(alone)) clips.push({ ...c, preview: true });
+  for (const f of new Set(unfinished)) skipped.push({ path: f, unfinished: true, reason: 'the camera never finished this recording, so it can\'t be played yet. Rescue footage in GORILLAGEAR Studio can often repair it' });
   return { clips, skipped };
 }
 
@@ -158,7 +165,7 @@ async function scanFolder(root, onProgress) {
   const { clips, skipped } = await probePaths([root], onProgress);
   const shoot = readShoot(root);
   return {
-    root, files: [...clips, ...skipped].map((c) => ({ path: c.path, size: sizeOf(c.path) })), name: shoot.name, note: shoot.note, filmedFor: shoot.filmedFor, devices: groupIntoDevices(clips, root, shoot),
+    root, files: [...clips, ...skipped.filter((s) => !s.unfinished)].map((c) => ({ path: c.path, size: sizeOf(c.path) })), name: shoot.name, note: shoot.note, filmedFor: shoot.filmedFor, devices: groupIntoDevices(clips, root, shoot),
     skipped: skipped.map((s) => ({ ...s, track: deviceFor(root, s.path, shoot).name })),
   };
 }

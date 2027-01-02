@@ -31,11 +31,14 @@ function correlate(probe, pStart, pLen, ref, lagMin, lagMax) {
   const im = new Float64Array(size);
   const pr = [];
   const pi = [];
-  for (let b = 0; b < BANDS; b++) {
+  // Two bands go through each transform, one as the real part and one as the imaginary: the real
+  // part of what comes back is then both bands' matches added up, which is all that is wanted here.
+  for (let b = 0; b < BANDS; b += 2) {
     const r = new Float64Array(size);
     const i = new Float64Array(size);
-    const src = probe.bands[b];
+    const src = probe.bands[b], src2 = probe.bands[b + 1];
     for (let t = 0; t < m; t++) r[t] = src[pStart + t];
+    if (src2) for (let t = 0; t < m; t++) i[t] = src2[pStart + t];
     fft(r, i, false);
     pr.push(r); pi.push(i);
   }
@@ -46,14 +49,15 @@ function correlate(probe, pStart, pLen, ref, lagMin, lagMax) {
     const last = Math.min(lagMax, first + step - 1);
     const s = first; // block origin in ref frames (may be negative)
     accR.fill(0); accI.fill(0);
-    for (let b = 0; b < BANDS; b++) {
+    for (let b = 0; b < BANDS; b += 2) {
       re.fill(0); im.fill(0);
-      const src = ref.bands[b];
+      const src = ref.bands[b], src2 = ref.bands[b + 1];
       const from = Math.max(0, s);
       const to = Math.min(n, s + span);
       for (let t = from; t < to; t++) re[t - s] = src[t];
+      if (src2) for (let t = from; t < to; t++) im[t - s] = src2[t];
       fft(re, im, false);
-      const qr = pr[b], qi = pi[b];
+      const qr = pr[b / 2], qi = pi[b / 2];
       for (let k = 0; k < size; k++) {
         // conj(P) * R
         accR[k] += qr[k] * re[k] + qi[k] * im[k];
