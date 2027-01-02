@@ -84,7 +84,8 @@
   <button id="btnProxies" role="menuitem" title="Proxy settings">Proxies</button>
   <button id="btnAnchors" role="menuitem" title="Use a timeline you already synced by hand in Premiere, Resolve or Final Cut">Import synced XML</button>
   <hr>
-  <button id="btnScanOther" role="menuitem">Scan another folder</button>
+  <button id="btnAddFootage" role="menuitem" title="Adds another folder's clips to the shoot that is open">Add a folder to this shoot</button>
+  <button id="btnScanOther" role="menuitem" title="Opens a folder as a shoot of its own. This one stays saved">Scan a different shoot</button>
   <button id="btnShowMe" role="menuitem" title="Practise on a made-up shoot">Show me how</button>
 </div>
 
@@ -121,6 +122,7 @@
       <div id="mcOneCam" class="muted small-text">This shoot has one camera, so there is nothing to switch between.</div>
     </div>
     <div class="save-to"><span class="muted">Saves to</span> <span id="exportDir" class="path"></span> <button id="btnExportChange" class="btn small">Change</button></div>
+    <div id="exportAlso" class="muted small-text hidden"></div>
     <details id="exMore" class="more-opts">
       <summary>More options <span id="exMoreSum" class="muted"></span></summary>
       <div class="opt-grid">
@@ -145,7 +147,7 @@
             <select id="fmtReviewSeq"><option value="tight">Tight timeline</option><option value="full">Full day timeline</option></select>
             <select id="fmtReviewSize"><option value="720">720p</option><option value="540">540p</option><option value="1080">1080p</option></select></div></div>
       </div>
-      <div class="muted small-text">Each timeline file holds four sequences: Tight, Full day, Slow Motion and Unsynced. Anything an export would overwrite is moved to Older exports first. Avid needs AAF files, which AnySync can't write yet.</div>
+      <div class="muted small-text">Each timeline file holds five sequences: Tight, Full day, All clips, Slow Motion and Unsynced. Anything an export would overwrite is moved to Older exports first. Avid needs AAF files, which AnySync can't write yet.</div>
     </details>
     <div id="exportResult" class="export-result"></div>
     <div class="dialog-actions">

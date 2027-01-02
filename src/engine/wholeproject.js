@@ -13,7 +13,7 @@ const { rateInfo } = require('./timeline');
 const { writeWhole } = require('./jobs');
 const { editFolder, exportJoined } = require('./joined');
 const { multicamOn } = require('./features');
-const { blankProject, packProject, yearFor } = require('./projectfiles');
+const { blankProject, packProject, yearFor, contentsOf, whereProjectGoes, noteProjects } = require('./projectfiles');
 const { exportPremiereProject, CAN_WRITE } = require('./export-premiere-project');
 const { keptCuts, keptSound, keyOf } = require('./keptcuts');
 const { probePaths } = require('./scan');
@@ -118,11 +118,23 @@ async function exportWholeProject(project, { flat = null, autoCut = true, premie
   if (!full.length) throw new Error(`There was nothing to put in it. ${notes.join(' ')}`);
   onProgress({ stage: 'Writing the Premiere project', detail: '', fraction: 1 });
   const dir = outDir || editFolder(foldersOf(project));
-  const file = engine.freeProject(path.join(dir, engine.safeName(project.name)));
-  fs.mkdirSync(dir, { recursive: true });
-  writeWhole(file, packProject(exportPremiereProject({ ...shape, autoCut, takes: full.flatMap((p) => p.takes) }, null, null, {
-    blank: blankProject(file, year), target: file, project: { name: project.name, parts: laid, footage },
-  })));
+  const name = path.join(dir, engine.safeName(project.name)), noteDir = path.join(dir, 'AnySync');
+  const make = (target) => exportPremiereProject({ ...shape, autoCut, takes: full.flatMap((p) => p.takes) }, null, null, {
+    blank: blankProject(target, year), target, project: { name: project.name, parts: laid, footage },
+  });
+  // as for a single shoot (index.js): one AnySync made that nobody saved is set aside, and one that may hold an edit stays
+  const xml = make(`${name}.prproj`), contents = contentsOf(xml), { file, same, replaces } = whereProjectGoes(name, noteDir, contents);
+  if (!same) {
+    const packed = packProject(file === `${name}.prproj` ? xml : make(file));
+    fs.mkdirSync(dir, { recursive: true });
+    if (replaces) {
+      const older = path.join(dir, 'Older exports', engine.stamp());
+      fs.mkdirSync(older, { recursive: true });
+      fs.renameSync(file, path.join(older, path.basename(file)));
+    }
+    writeWhole(file, packed);
+    noteProjects(noteDir, [file], new Map([[file, contents]]));
+  }
   return { file, dir, parts: full.length, takes: full.reduce((n, p) => n + p.takes.length, 0), notes };
 }
 

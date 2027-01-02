@@ -81,6 +81,8 @@ app.whenReady().then(async () => {
     }
     await js(`document.querySelector('#btnScan').click()`); await sleep(500); await waitIdle();
     console.log('after scan:', await js(`document.querySelector('#statusLine').textContent + ' | toast: ' + document.querySelector('#toast').textContent`));
+    if (!/Proxies stopped/.test(await js(`document.querySelector('#proxyText').textContent`))) errors.push('a scan started the proxies again after Stop');
+    await js(`startProxies()`);
     await js(`document.querySelector('[data-act=toggle]').click()`); await sleep(200);
     await shot('1-tracks');
     await js(`document.querySelector('#btnSync').click()`);
@@ -95,6 +97,15 @@ app.whenReady().then(async () => {
     await js(`document.querySelector('[data-tab=timeline]').click()`); await sleep(200); await shot('2-timeline');
     await js(`document.querySelector('[data-tab=report]').click()`); await sleep(200); await shot('3-report');
     await js(`document.querySelector('#view-report').scrollTop = 620`); await sleep(200); await shot('4-report-clips');
+    // a new name needs no new sync, and a folder that is in the shoot already adds nothing to it
+    const named = (to) => js(`(async () => { const f = document.querySelector('#projectName'); f.value = ${JSON.stringify(to)}; f.dispatchEvent(new Event('input')); await new Promise((r) => setTimeout(r, 900)); return state.stale + '|' + state.synced.sequences.map((s) => s.name).join(); })()`);
+    const was = await js(`state.name`), renamed = await named('Renamed');
+    if (!/^false\|Renamed - Tight,Renamed - Full day,Renamed - All clips/.test(renamed)) errors.push('renaming the shoot: ' + renamed);
+    await named(was);
+    const again = await js(`(async () => { const n = clipCount(); await addDropped({ dirs: [state.root], files: [] }); return [clipCount() - n, state.stale, document.querySelector('#toast').textContent].join('|'); })()`);
+    if (again !== '0|false|Everything in there is in this shoot already.') errors.push('adding the same folder again: ' + again);
+    const left = await js(`(() => { const keep = [state.devices, state.skipped], d = state.devices[0], other = state.devices[1], dir = (c) => c.path.replace(/[^\\\\/]*$/, ''); state.skipped = [{ path: dir(d.clips[0]) + 'x.MP4', track: d.name }, { path: dir(other.clips[0]) + 'y.MP4', track: other.name }]; state.devices = state.devices.slice(1); forgetSkipped(d); const n = state.skipped.length; [state.devices, state.skipped] = keep; return n; })()`);
+    if (left !== 1) errors.push('files of a track that was taken out stay in the report');
     // wait for the background proxies, then check one plays in the app's own player
     for (let i = 0; i < 240; i++) { await sleep(500); if (await js(`document.querySelector('#proxyText').textContent.startsWith('Proxies ready')`)) break; }
     const proxyText = await js(`document.querySelector('#proxyText').textContent`);

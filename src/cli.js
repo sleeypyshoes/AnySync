@@ -22,22 +22,36 @@
 // --review-of full, of the whole day. Its progress has "left", the seconds still to go.
 // --stop-file <path>: stops cleanly once there is a file there. Windows has no polite stop to send.
 //
+// In place of --sync <folder>:
+// --shoot <id>: one of AnySync's own shoots, from its Shoots page. --shoots lists them, as "shoots" in the one line it writes.
+// --new-shoot <name> --folder <path> [--folder <path>]: makes one of the footage in some folders.
+// --add-folder <path>: adds footage to one of AnySync's own.
+// --changes <file.json>: a list of changes to the tracks, kept for every later sync (changeTracks in engine/arrange.js).
+// --positions <timeline.xml>|none: keeps clips where a timeline that was synced already has them.
+// --show: only those changes, and then what the shoot has, as "shoot". Nothing is synced.
+// --proxies 1080|720|540|half|quarter: only makes proxies. They wait while there is a file at --pause-file.
+//
 // Runs on plain Node, so a Raspberry Pi needs no Electron. The installed app takes the same
 // options (src/main/main.js).
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const USAGE = 'Use: --sync <shoot folder> [--editors premiere,resolve,finalcut|none] [--premiere-year 2027] [--again] [--move "<track or file>=<seconds, or frames like 3f>"] [--keep] [--review 540|720|1080] [--review-of tight|full] [--stop-file <path>] [--time]';
+const STARTS = ['--sync', '--shoot', '--shoots', '--new-shoot'];
+/** Do these arguments ask for work with no window? */
+const asked = (argv) => argv.some((a) => a === '--project' || STARTS.includes(a));
+const USAGE = 'Use: --sync <shoot folder>, --shoot <id>, --shoots or --new-shoot <name> --folder <path>, with [--show] [--changes <file>] [--positions <xml>|none] [--add-folder <path>] [--proxies 1080|720|540|half|quarter] [--pause-file <path>] [--editors premiere,resolve,finalcut|none] [--premiere-year 2027] [--again] [--move "<track or file>=<seconds, or frames like 3f>"] [--keep] [--review 540|720|1080] [--review-of tight|full] [--stop-file <path>] [--time]';
 
-/** { folder, editors, multicam, autoCut, premiereYear, again, moves, keep, review, stopFile, time }, or null when --sync isn't among the arguments. Throws on a mistake. */
+/** { folder, editors, multicam, autoCut, premiereYear, again, moves, keep, review, stopFile, time }, or null when none of STARTS is among the arguments. Throws on a mistake. */
 function readArgs(argv) {
-  const at = argv.indexOf('--sync');
-  if (at < 0) return null;
-  const folder = argv[at + 1];
-  if (!folder || folder.startsWith('--')) throw new Error(`Which folder? ${USAGE}`);
+  const which = STARTS.find((a) => argv.includes(a));
+  if (!which) return null;
+  const value = (name) => { const v = argv[argv.indexOf(name) + 1]; return v && !v.startsWith('--') ? v : null; };
+  const every = (name) => argv.flatMap((a, i) => (a === name ? [argv[i + 1]] : [])).filter((v) => v && !v.startsWith('--'));
+  if (which !== '--shoots' && !value(which)) throw new Error(`${which === '--sync' ? 'Which folder?' : 'Which shoot?'} ${USAGE}`);
   const out = {
-    folder, editors: undefined, multicam: !argv.includes('--no-multicam'), autoCut: argv.includes('--auto-cut'),
+    folder: which === '--sync' ? value(which) : undefined, shoot: which === '--shoot' ? value(which) : undefined, list: which === '--shoots', show: argv.includes('--show'),
+    editors: undefined, multicam: !argv.includes('--no-multicam'), autoCut: argv.includes('--auto-cut'),
     again: argv.includes('--again'), time: argv.includes('--time'), keep: argv.includes('--keep'),
   };
   if (out.autoCut && !out.multicam && require('./engine/features').multicamOn()) throw new Error(`Auto cut is made in the multicam timelines, so it can't go with --no-multicam. ${USAGE}`);
@@ -62,6 +76,22 @@ function readArgs(argv) {
     out.review = { size, sequence: of || 'tight' };
   }
   out.stopFile = after('--stop-file');
+  out.pauseFile = after('--pause-file');
+  if (which === '--new-shoot') {
+    out.newShoot = { name: value(which).trim().slice(0, 120), folders: every('--folder') };
+    if (!out.newShoot.folders.length) throw new Error(`Which folders is it made of? ${USAGE}`);
+  }
+  if (argv.includes('--add-folder')) out.addFolders = every('--add-folder');
+  if (argv.includes('--positions') && !(out.positions = value('--positions'))) throw new Error(`Which timeline? ${USAGE}`);
+  if (argv.includes('--changes')) {
+    try { out.changes = JSON.parse(fs.readFileSync(value('--changes'), 'utf8')); } catch (_) { throw new Error(`The file of changes couldn't be read. ${USAGE}`); }
+  }
+  if (argv.includes('--proxies')) {
+    out.proxies = value('--proxies') || '1080';
+    if (!['1080', '720', '540', 'half', 'quarter'].includes(out.proxies)) throw new Error(`Proxies are 1080, 720, 540, half or quarter. ${USAGE}`);
+  }
+  // what is kept in the footage's folder is kept there for good, so the sync it is for is too
+  if (out.changes || out.positions || out.show || out.proxies) out.keep = true;
   return out;
 }
 
@@ -117,6 +147,8 @@ async function main(argv, { dataDir, cacheDir } = {}) {
   }
   try { args = readArgs(argv); if (!args) throw new Error(USAGE); }
   catch (e) { say({ result: 'stopped', notes: [e.message] }); return 2; }
+  const projectsDir = dataDir ? path.join(dataDir, 'projects') : null;
+  if (args.list) { say({ result: 'ready', shoots: require('./engine/savedshoots').listShoots(projectsDir) }); return 0; }
   // the machine's other work comes first; ffmpeg inherits this
   try { os.setPriority(os.constants.priority.PRIORITY_LOW); } catch (_) { /* only slower for others */ }
   const stopper = new AbortController();
@@ -126,10 +158,10 @@ async function main(argv, { dataDir, cacheDir } = {}) {
   let last = '';
   const { runShoot } = require('./engine/shootjob');
   const r = await runShoot(args.folder, {
-    ...args, cacheDir, signal: stopper.signal, appVersion: require('../package.json').version,
+    ...args, cacheDir, projectsDir, signal: stopper.signal, appVersion: require('../package.json').version,
     openShoot: dataDir ? openShoot(dataDir) : null,
-    onStep: ({ step, progress, paused, left }) => {
-      const line = { step, progress: Math.round(progress * 100) / 100, ...(paused ? { paused } : {}) };
+    onStep: ({ step, progress, paused, held, left }) => {
+      const line = { step, progress: Math.round(progress * 100) / 100, ...(paused ? { paused } : {}), ...(held ? { held } : {}) };
       const text = JSON.stringify(line);   // the time left changes all the time, and isn't news by itself
       if (text !== last) { last = text; say(left ? { ...line, left: Math.round(left) } : line); }
     },
@@ -137,15 +169,16 @@ async function main(argv, { dataDir, cacheDir } = {}) {
   const time = args.time ? {
     time: { seconds: Math.round((Date.now() - began) / 100) / 10, parts: r.timings || [], memoryMB: Math.round(process.resourceUsage().maxRSS / 1024) },
   } : {};
-  const more = args.keep || args.review ? { files: r.files, tracks: r.tracks || [], review: r.review || null } : {};
+  if (r.shoot || r.proxies) { say({ result: r.result, notes: r.notes, ...(r.shoot ? { shoot: r.shoot } : {}), ...(r.proxies ? { proxies: r.proxies } : {}) }); return r.result === 'stopped' ? 1 : 0; }
+  const more = args.shoot || args.newShoot || args.keep || args.review ? { files: r.files, tracks: r.tracks || [], review: r.review || null } : {};
   say({ result: r.result, notes: r.notes, ...more, ...time });
   return r.result === 'stopped' ? 1 : 0;
 }
 
-module.exports = { main, readArgs };
+module.exports = { main, readArgs, asked };
 
 if (require.main === module && process.argv.includes('--no-window')) require('./main/main.js');   // the page, for Studio's window
 else if (require.main === module) {
   const cache = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache');
-  main(process.argv.slice(2), { cacheDir: path.join(cache, 'anysync', 'fingerprints') }).then((code) => process.exit(code));
+  main(process.argv.slice(2), { dataDir: require('./engine/settingsfolder').settingsFolder(), cacheDir: path.join(cache, 'anysync', 'fingerprints') }).then((code) => process.exit(code));
 }

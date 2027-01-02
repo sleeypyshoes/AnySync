@@ -26,7 +26,7 @@ const projects = require('./projects');
 const { writeWhole } = require('./jobs');
 const { isShoot } = require('./shootfolder');
 const { ownFolder, writeSync, readSync, syncedAt } = require('./syncfile');
-const { makeProjectFolders, clearBlanks, noteProjects, isEmpty, blankProject, packProject, yearFor } = require('./projectfiles');
+const { makeProjectFolders, clearBlanks, noteProjects, contentsOf, whereProjectGoes, blankProject, packProject, yearFor } = require('./projectfiles');
 const { finalCutTakes } = require('./fcpx-proxy');
 const { findCutdown, readCutdown } = require('./cutdown');
 
@@ -38,10 +38,35 @@ async function sync(project, options) {
     const small = d.clips.filter((c) => c.preview);
     if (small.length) result.warnings.push(`${d.name}: only the camera's small preview cop${small.length > 1 ? 'ies are' : 'y is'} here for ${small.map((c) => c.name.replace(/S03(\.\w+)$/i, '$1')).join(', ')}, so ${small.length > 1 ? 'those were' : 'that was'} used. Copy in the full clip${small.length > 1 ? 's' : ''} and sync again before you edit.`);
   }
-  result.skipped = (project.skipped || []).map((s) => ({ track: s.track || '', name: path.basename(s.path), reason: s.reason }));
+  addShortClips(result, project);
+  result.skipped = (project.skipped || []).filter((s) => !s.clip).map((s) => ({ track: s.track || '', name: path.basename(s.path), reason: s.reason }));
   const timelines = buildTimelines(result, project.name || 'Untitled shoot');
   const report = buildReport(result, timelines.rate.fps);
   return { result, report, timelines };
+}
+
+/**
+ * Camera clips too short to sync, which the scan kept aside, added to the sync as 'short': on the track of the camera whose
+ * folder they are in, or one of their own. They are on no timeline but "All clips".
+ */
+function addShortClips(result, project) {
+  const known = new Set(result.clips.map((c) => c.path));
+  for (const { path: file, clip, track, reason } of project.skipped || []) {
+    if (!clip || known.has(file)) continue;
+    const folder = path.dirname(file);
+    const near = result.clips.filter((c) => c.kind === 'video' && path.dirname(c.path) === folder);
+    const from = near.find((c) => c.model === clip.model && c.serial === clip.serial) || near[0];
+    let d = result.devices.find((x) => (from ? x.id === from.deviceId : x.type === 'camera' && x.name === (track || path.basename(folder))));
+    if (!d) {
+      d = { ...newDevice(track || path.basename(folder), 'camera'), model: clip.model || null, isReference: false, isClockMaster: false, locked: false, clipByClip: false, syncGroup: 0,
+        offset: null, clockDifference: null, timecodeDifference: null, lockMethod: null, probes: [], driftPpm: null, residualSpread: null, counts: { confirmed: 0, estimated: 0, slowmo: 0, unsynced: 0 } };
+      delete d.clips;
+      result.devices.push(d);
+    }
+    result.clips.push({ ...clip, path: file, deviceId: d.id, deviceName: d.name, status: 'short', start: null, method: null, reason, uncertain: false });
+    result.counts.short = (result.counts.short || 0) + 1;
+    d.counts = { ...d.counts, short: (d.counts.short || 0) + 1 };
+  }
 }
 
 const safeName = (s) => String(s).replace(/[\\/:*?"<>|]+/g, '_').trim() || 'AnySync';
@@ -146,21 +171,20 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   // multicam timelines, in files of their own so the everyday ones stay as they are
   const multicam = (multicamOn() && formats.multicam) || {};
   let multicamSkipped = false, multicamTakes = null;
-  const finished = [];   // Premiere projects with the cuts already in them
+  const finished = [];                       // Premiere projects with the timelines already in them
+  const unchanged = [], replaced = [];       // of those: already there with these very timelines, and there from an earlier sync
+  const earlierSync = [], sums = new Map();  // projects of an earlier sync that were left, as somebody may have worked in them
+  const noteDir = shared ? ownDir : path.join(outDir, 'AnySync');
+  const { template, premiereYear } = formats.projects || {};
+  const year = folders.premiereYear || yearFor(premiereYear);
+  const canFinish = multicamOn() && !!(multicam.premiere || folders.premiere) && CAN_WRITE.includes(year);
   if (multicam.premiere || multicam.resolve || multicam.finalcut) {
     for (const v of variants) {
       const mc = buildMulticam(v, multicam);
       if (!isMulticam(mc)) { multicamSkipped = true; continue; }
       if (!multicamTakes) multicamTakes = { takes: mc.takes.filter((t) => !t.gathered).length, short: Math.max(0, ...mc.takes.map((t) => t.gathered || 0)) };
       const file = (label) => path.join(tlDir, `${safeName(v.timelines.projectName)}${shared ? ' synced' : ''} ${label}`);
-      const year = multicam.premiere ? yearFor(formats.projects && formats.projects.premiereYear) : null;
-      if (CAN_WRITE.includes(year)) {
-        // the finished project: in place of the blank one just made, or beside a project that may hold an edit
-        const target = freeProject(path.join(folders.premiere ? path.dirname(folders.premiere) : tlDir, folders.cut ? folders.cut.name + (v === variants[0] ? '' : ` ${safeName(v.timelines.projectName.slice(timelines.projectName.length).trim())}`) : safeName(v.timelines.projectName)), folders.premiereYear ? folders.premiere : null);
-        plan.push([target, () => packProject(exportPremiereProject(mc, v.result, v.timelines, { blank: blankProject(target, year), target }))]);
-        plan.push(...spare(target, tlDir, mc, v));
-        finished.push(target);
-      } else if (multicam.premiere) plan.push([file('multicam.xml'), () => exportMulticamXmeml(mc, v.result, v.timelines)]);
+      if (multicam.premiere && !canFinish) plan.push([file('multicam.xml'), () => exportMulticamXmeml(mc, v.result, v.timelines)]);
       if (multicam.finalcut) plan.push([file('multicam.fcpxml'), () => exportMulticamFcpxml(mc, {
         libraryPath: formats.fcpLibrary !== false && process.platform === 'darwin' ? path.join(libDir, `${safeName(timelines.projectName)}.fcpbundle`) : null,
       })]);
@@ -172,15 +196,25 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
       }
     }
   }
-  // one camera has nothing to switch between, but its project comes with the timelines in it all the same
-  const single = multicamOn() && !finished.length ? forOneCamera(folders, formats.projects || {}) : null;
-  if (single) {
-    const v = variants[0], mc = buildMulticam(v), { target, year } = single;
-    if (mc.takes.length && !isMulticam(mc)) {
-      const cutdown = shared ? editIn(tlDir, v) : null;
-      plan.push([target, () => packProject(exportPremiereProject(mc, v.result, v.timelines, { blank: blankProject(target, year), target, cutdown }))]);
-      plan.push(...spare(target, tlDir, mc, v));
-      finished.push(target);
+  // The finished Premiere project: every timeline in it, and the multicam ones when they are wanted. A template's own project is left
+  // alone unless there is a multicam to show.
+  if (canFinish) {
+    for (const v of multicam.premiere ? variants : variants.slice(0, 1)) {
+      let mc = buildMulticam(v, multicam);
+      if (isMulticam(mc) ? !multicam.premiere : template) { if (template) continue; mc = { ...mc, takes: [] }; }
+      if (!mc.takes.length && !v.timelines.sequences.length) continue;
+      const own = folders.cut ? folders.cut.name : safeName(timelines.projectName), more = safeName(v.timelines.projectName.slice(timelines.projectName.length).trim() || ' ');
+      const name = path.join(folders.premiere ? path.dirname(folders.premiere) : tlDir, v === variants[0] && folders.cut ? own : folders.cut ? `${own} ${more}` : safeName(v.timelines.projectName));
+      const cutdown = shared && !isMulticam(mc) ? editIn(tlDir, v) : null;
+      const make = (target) => exportPremiereProject(mc, v.result, v.timelines, { blank: blankProject(target, year), target, cutdown });
+      const xml = make(`${name}.prproj`), contents = contentsOf(xml), at = whereProjectGoes(name, noteDir, contents);
+      finished.push(at.file);
+      if (at.beside) earlierSync.push(at.beside);
+      if (at.same) { unchanged.push(at.file); continue; }
+      if (at.replaces) replaced.push(at.file);
+      sums.set(at.file, contents);
+      plan.push([at.file, () => packProject(at.file === `${name}.prproj` ? xml : make(at.file))]);
+      plan.push(...spare(at.file, tlDir, mc, v));
     }
   }
   const base = safeName(timelines.projectName);
@@ -189,18 +223,23 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     plan.push([path.join(ownDir, 'Reports', `${base} sync report.txt`), () => reportText(report, timelines.projectName)]);
   }
   const older = path.join(ownDir, 'Older exports', stamp());
+  // where a file was, so it can be put back; a part's cut is at the top of its project, outside the recording
+  const inside = (file) => {
+    const rel = path.relative([ownDir, outDir].find((d) => file.startsWith(d + path.sep)) || folders.home, file);
+    return rel.startsWith('..') ? path.join(path.basename(path.dirname(file)), path.basename(file)) : rel;
+  };
   const kept = [];
   const made = plan.map(([file, make]) => [file, make()]);   // nothing is moved aside until everything is ready
   for (const [file] of made) {
-    if (!fs.existsSync(file) || finished.includes(file)) continue;
-    const to = path.join(older, path.relative([ownDir, outDir].find((d) => file.startsWith(d + path.sep)) || folders.home, file));
+    if (!fs.existsSync(file) || (finished.includes(file) && !replaced.includes(file))) continue;
+    const to = path.join(older, inside(file));
     try { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(file, to); kept.push(to); } catch (_) { /* overwritten instead */ }
   }
   // multicam files a test version left beside these are set aside, so nobody imports them by mistake
   if (!multicamOn()) for (const v of variants) for (const label of ['multicam.xml', 'multicam.fcpxml', 'multicam for Resolve.fcpxml', 'cuts for Resolve.xml']) {
     const file = path.join(tlDir, `${safeName(v.timelines.projectName)}${shared ? ' synced' : ''} ${label}`);
     if (!fs.existsSync(file)) continue;
-    const to = path.join(older, path.relative([ownDir, outDir].find((d) => file.startsWith(d + path.sep)) || folders.home, file));
+    const to = path.join(older, inside(file));
     try { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(file, to); kept.push(to); } catch (_) { /* it stays where it is */ }
   }
   const written = [];
@@ -210,7 +249,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
   }
   // only inside a shoot's own folder: any other may hold projects of several shoots
   if (finished.length && (shared || folders.home !== outDir) && finished[0].startsWith(folders.home + path.sep)) clearBlanks(finished[0]);
-  if (shared) noteProjects(ownDir, finished);
+  noteProjects(noteDir, finished.filter((f) => !unchanged.includes(f)), sums);
   // Filmed for a part of a Studio project: the part's timeline for Resolve and for Final Cut is also put, as a copy, in
   // that editor's folder at the top of the project, under the part's name. The ones in the recording stay the ones
   // Studio reads. A timeline holds the whole path of each clip, so the copy works from there.
@@ -225,7 +264,7 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
     }
   }
   return { files: written, dir: outDir, proxiesLeftOut, multicamSkipped, multicamTakes, older: kept.length ? older : null, olderDir: older, xmlDir: tlDir, ms: Date.now() - t0,
-    projects: { home: folders.home, cut: folders.cut, premiere: finished[0] || folders.premiere, finished, premiereYear: folders.premiereYear, earlierPremiere: folders.earlierPremiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
+    projects: { home: folders.home, cut: folders.cut, premiere: finished[0] || folders.premiere, finished, unchanged, replaced, earlierSync, premiereYear: folders.premiereYear, earlierPremiere: folders.earlierPremiere, resolve: folders.resolveDir, finalcut: folders.finalcutDir, made: folders.made, kept: folders.kept } };
 }
 
 /**
@@ -234,35 +273,13 @@ function exportAll(synced, outDir, formats = { premiere: true, finalcut: true, r
  */
 function spare(target, xmlDir, mc, { result, timelines }) {
   if (path.dirname(target) === xmlDir) return [];
-  return [[target.replace(/\.prproj$/i, '.xml'), () => exportMulticamXmeml(mc, result, timelines, { plainCuts: true })]];
+  return [[target.replace(/\.prproj$/i, '.xml'), () => (mc.takes.length ? exportMulticamXmeml(mc, result, timelines, { plainCuts: true }) : exportXmeml(timelines, result))]];
 }
 
 /** The PiPrompter's edit of this shoot, or null when there is none or it can't be read: the takes are still there to edit from. */
 function editIn(xmlDir, { result, timelines }) {
   const file = findCutdown(xmlDir, safeName(timelines.projectName));
   try { return file && readCutdown(file, result.clips, timelines.rate); } catch (_) { return null; }
-}
-
-/** name.prproj, or "name 2.prproj" and so on where that is taken: a Premiere project may already hold an edit. mine is one that may be written over. */
-function freeProject(name, mine) {
-  for (let n = 1; ; n++) {
-    const file = `${name}${n > 1 ? ` ${n}` : ''}.prproj`;
-    if (file === mine || !fs.existsSync(file)) return file;
-  }
-}
-
-/**
- * Where a one-camera shoot's finished Premiere project goes, and for which Premiere: { target, year }, or null for none.
- * It goes in place of the blank one just made. Somebody may have opened a blank one and saved it with nothing in it: that
- * is theirs and stays, and the finished one goes beside it with a number, once. Studio opens the one with something in it.
- */
-function forOneCamera(folders, { template, premiereYear }) {
-  if (folders.premiereYear) return CAN_WRITE.includes(folders.premiereYear) ? { target: folders.premiere, year: folders.premiereYear } : null;
-  const year = yearFor(premiereYear);
-  if (template || !folders.premiere || !CAN_WRITE.includes(year) || !isEmpty(folders.premiere)) return null;
-  const target = freeProject(folders.premiere.replace(/\.prproj$/i, ''), null);
-  const before = target.replace(/ (\d+)\.prproj$/, (_, n) => (n > 2 ? ` ${n - 1}.prproj` : '.prproj'));
-  return isEmpty(before) ? { target, year } : null;
 }
 
 /** Makes the subtitle files for an export that was just made (what exportAll returned). See subtitles.js. */
@@ -272,4 +289,4 @@ function subtitles(edited, exported, options, onEvent) {
   return makeSubtitles(edited.timelines, { ...options, name: edited.timelines.projectName, files: { tight: file('Tight'), full: file('Full day') }, older: exported.olderDir }, onEvent);
 }
 
-module.exports = { safeName, freeProject, isShoot, writeSync, readSync, syncedAt, buildMulticam, multicamLevels: levelsFor, applyEdits, recorders, projects, mainFolder, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, subtitles, speechEngines: heard.engines, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };
+module.exports = { safeName, stamp, isShoot, writeSync, readSync, syncedAt, buildMulticam, multicamLevels: levelsFor, applyEdits, recorders, projects, mainFolder, proxyTools: { info: proxy.proxyInfo, remove: proxy.deleteProxies, link: proxy.linkProxy, relink: proxy.relinkFromFolder, madeByAnySync: proxy.madeByAnySync }, defaultExportDir, commonFolder, renderReview, subtitles, speechEngines: heard.engines, deliver, planDelivery, findCloudFolders, makeProxies: proxy.makeProxies, proxyOptions: { resolutions: proxy.RESOLUTIONS, codecs: proxy.CODECS, quality: proxy.QUALITY, defaults: proxy.DEFAULTS }, scanFolder, probePaths, groupIntoDevices, newDevice, readAnchors, sync, exportAll, buildTimelines, buildReport };

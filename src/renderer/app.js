@@ -219,12 +219,14 @@ async function scanRoot(root) {
   showFilmedFor(res.filmedFor);
   const kept = await openSavedSync(res);
   render();
-  if (proxySettings.auto) startProxies();
+  const held = autoProxies();
   if (kept) toast(kept, true);
   else if (!res.devices.length) toast('No video or audio files were found in that folder.');
   else if (res.note) toast(res.note, true);
-  else if (res.skipped.length) toast(`${res.skipped.length} file${res.skipped.length > 1 ? 's were' : ' was'} skipped (too short, empty or unreadable).`, true);
+  else if (res.skipped.length) toast(skippedText(res.skipped.length), true);
+  else if (held) toast(held, true);
 }
+const skippedText = (n) => `${n} file${n > 1 ? 's are' : ' is'} too short, empty or unreadable to sync. The Report says which.`;
 
 /** Carries on from the sync kept in a shared shoot folder. Returns what to tell the person, or null when there is none. */
 async function openSavedSync(res) {
@@ -263,15 +265,29 @@ async function addDropped(dropped, type) {
   if (lost) { idle(); toast(lost > 1 || files.length + dirs.length ? 'Some of that could not be found on this computer. Press Scan folder and choose it there.' : 'That could not be found on this computer. Press Scan folder and choose it there.'); }
   if (!dirs.length && !files.length) return;
   const fresh = !clipCount();
-  let added = 0, skipped = 0, note = null, kept = null;
+  let added = 0, found = 0, skipped = 0, note = null, kept = null;
+  /** Adds what isn't in the shoot yet: new clips of a folder that is go on its track. */
+  const addNew = (devices, forceType) => {
+    let n = 0;
+    for (const d of devices) {
+      found += d.clips.length;
+      const of = (c) => state.devices.find((q) => q.clips.some((x) => x.path === c.path));
+      const track = d.clips.map(of).find(Boolean), clips = d.clips.filter((c) => !of(c));
+      if (!clips.length) continue;
+      n++;
+      if (track) track.clips = [...track.clips, ...clips].sort((a, b) => a.clockStart - b.clockStart || a.name.localeCompare(b.name));
+      else addDevices([{ ...d, clips }], forceType);
+    }
+    return n;
+  };
   for (const dir of dirs) {
     busy('Reading files', dir, 0);
     const res = await guard(() => api.scan(dir));
     if (!res) continue;
-    addDevices(res.devices);
+    added += addNew(res.devices);
     noteSkipped(res.skipped);
     note = note || res.note;
-    added += res.devices.length; skipped += res.skipped.length;
+    skipped += res.skipped.length;
     if (!state.root) state.root = dir;
     if (fresh && (!state.name || state.nameAuto)) { state.name = res.name || dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop(); state.nameAuto = true; $('#projectName').value = state.name; }
     if (fresh) showFilmedFor(dirs.length === 1 && !files.length ? res.filmedFor : null);
@@ -280,7 +296,7 @@ async function addDropped(dropped, type) {
   if (files.length) {
     busy('Reading files', '', 0);
     const res = await guard(() => api.probePaths(files));
-    if (res) { noteSkipped(res.skipped); addDevices(res.devices, type || undefined); added += res.devices.length; skipped += res.skipped.length; }
+    if (res) { noteSkipped(res.skipped); added += addNew(res.devices, type || undefined); skipped += res.skipped.length; }
   }
   if (added && state.root) {
     // cameras dropped in one by one belong to the folder that holds them all
@@ -291,12 +307,13 @@ async function addDropped(dropped, type) {
     }
   }
   idle();
-  if (kept) { render(); toast(kept, true); if (proxySettings.auto) startProxies(); return; }
-  if (!added) { toast('No video or audio files were found in what you dropped.'); return; }
+  if (kept) { render(); toast(kept, true); autoProxies(); return; }
+  if (!added) { toast(found ? 'Everything in there is in this shoot already.' : 'No video or audio files were found there.'); return; }
   changed();
   if (note) toast(note, true);
-  else if (skipped) toast(`${skipped} file${skipped > 1 ? 's were' : ' was'} skipped (too short, empty or unreadable).`, true);
-  if (proxySettings.auto) startProxies();
+  else if (skipped) toast(skippedText(skipped), true);
+  const held = autoProxies();
+  if (held && !note && !skipped) toast(held, true);
 }
 
 async function importAnchors() {
@@ -445,7 +462,7 @@ function updateExportSummary() {
 async function openExportPanel() {
   $('#exportResult').innerHTML = '';
   showExportForm();
-  $('#exportDir').textContent = (await exportDir()) || 'Choose a folder';
+  showExportDir(await exportDir());
   $('#exportPanel').classList.remove('hidden');
   const list = await guard(() => api.speechEngines());
   if (list) { state.engines = list; showEngines(); updateExportSummary(); }
@@ -454,10 +471,29 @@ async function changeExportDir() {
   const dir = await api.pickOutDir(await exportDir());
   if (!dir) return;
   state.exportDir = dir;
-  $('#exportDir').textContent = dir;
+  showExportDir(dir);
+}
+/** Where the export goes. Beside a SYNCS folder, the editors' own folders are in the shoot's main folder, so that is said too. */
+function showExportDir(dir) {
+  $('#exportDir').textContent = dir || 'Choose a folder';
+  const main = dir && /^(.*)[\\/]SYNCS[\\/]*$/i.exec(dir), ed = exportPrefs.editors;
+  const folders = [ed.premiere && 'Premiere', ed.resolve && 'DaVinci Resolve', ed.finalcut && 'Final Cut Pro'].filter(Boolean);
+  const say = main && exportPrefs.projectFolders && folders.length;
+  $('#exportAlso').classList.toggle('hidden', !say);
+  if (say) $('#exportAlso').textContent = `The timelines go there. ${folders.length > 1 ? 'The project folders' : 'The project folder'} (${folders.join(', ')}) ${folders.length > 1 ? 'go' : 'goes'} beside it, in ${main[1]}.`;
+}
+let nameTimer = null;
+/** The timelines carry the shoot's name. A new name is given to the sync there is: nothing has to be synced again. */
+async function nameSync() {
+  clearTimeout(nameTimer); nameTimer = null;
+  const was = state.synced, name = state.name || 'Untitled shoot';
+  if (!was || state.whole || was.name === name) return;
+  const res = await guard(() => api.renameSync(name));
+  if (res && state.synced === was && (state.name || 'Untitled shoot') === name) { state.synced = res; if (window.TL) window.TL.built = null; renderTimeline(); renderReport(); }
 }
 async function runExport() {
   readExportForm();
+  await nameSync();
   const ed = exportPrefs.editors;
   const sound = exportPrefs.sound;
   const lavDevices = ((state.synced && state.synced.recorders) || []).filter((r) => state.lavPick && state.lavPick[r.id] !== false).map((r) => r.id);
@@ -482,12 +518,16 @@ async function runExport() {
   if (exportPrefs.review) startReview(dir.replace(/[\\/]+$/, '') + sep + 'Review videos', $('#fmtReviewSeq').value, $('#fmtReviewSize').value);
   if (exportPrefs.subtitles) startSubtitles($('#fmtSubsFrom').value || null, $('#fmtSubsEngine').value, exportPrefs.subsNames !== false);
   const box = $('#exportResult');
-  // a path as it is inside the export folder, or inside the shoot when it is beside that folder
-  const shown = (f) => { const base = [dir, res.projects.home].find((d) => d && f.startsWith(d.replace(/[\\/]+$/, '') + sep)); return base ? f.slice(base.length).replace(/^[\\/]/, '') : f; };
+  // every path from the shoot's main folder on, that folder's name included, so it is plain which folder each file is in
+  const home = (res.projects.home || dir).replace(/[\\/]+$/, ''), above = home.slice(0, home.length - home.split(/[\\/]/).pop().length);
+  const shown = (f) => (above && f.startsWith(home + sep) ? f.slice(above.length) : f);
+  const P = res.projects, left = (P.unchanged || []).includes(P.premiere);
   box.innerHTML = `<div>Saved ${res.files.length} file${res.files.length === 1 ? '' : 's'}<a data-open="${esc(dir)}"> · Open the folder</a></div>` +
     res.files.map((f) => `<div><a data-file="${esc(f)}">${esc(shown(f))}</a></div>`).join('') +
     (res.projects && (res.projects.made.length || res.projects.kept.length) ? `<div class="muted">${[
-      res.projects.premiere ? `Premiere project: <a data-file="${esc(res.projects.premiere)}">${esc(shown(res.projects.premiere))}</a>${res.projects.kept.includes(res.projects.premiere) ? ' (already there, left as it was)' : res.projects.premiereYear ? `, for Premiere ${res.projects.premiereYear}` : ''}. ${res.projects.finished.length ? 'Open it: the timelines are already in it, in the Sequences bin.' : 'Open it and import the .xml.'}` : '',
+      res.projects.premiere ? `Premiere project: <a data-file="${esc(res.projects.premiere)}">${esc(shown(res.projects.premiere))}</a>${left ? ' (this same sync is already in it, so it was left as it was)' : !P.finished.length && P.kept.includes(P.premiere) ? ' (already there, left as it was)' : P.premiereYear ? `, for Premiere ${res.projects.premiereYear}` : ''}. ${res.projects.finished.length ? 'Open it: the timelines are already in it, in the Sequences bin.' : 'Open it and import the .xml.'}` : '',
+      (P.replaced || []).length ? 'The project from the sync before is in Older exports.' : '',
+      ...(P.earlierSync || []).map((f) => `<b><a data-file="${esc(f)}">${esc(shown(f))}</a> has an earlier sync in it.</b> It was left as it was, in case you have worked in it.`),
       res.projects.earlierPremiere ? `An earlier project is still in <a data-file="${esc(res.projects.earlierPremiere)}">${esc(shown(res.projects.earlierPremiere))}</a>, untouched.` : '',
       res.projects.resolve ? 'Resolve folder made, with how to open it.' : '',
       res.projects.finalcut ? 'Final Cut folder made: open the .fcpxml on your Mac and the library is made there.' : '',
@@ -504,12 +544,12 @@ async function runExport() {
     (exportPrefs.subtitles ? `<div class="muted">The subtitles go beside the timelines when they are ready; their progress is at the bottom of the window. Import the .srt for the timeline you cut with, and put it at the very start of it before you cut.</div>` : '') +
     (exportPrefs.review ? `<div class="muted">The review video is rendering into Review videos; its progress is at the bottom of the window.</div>` : '');
   const ps = state.proxy && state.proxy.summary;
-  const left = ed.finalcut ? res.proxiesLeftOut : 0;
-  if (left) {
-    box.innerHTML += `<div class="muted" style="margin-top:8px">${left} prox${left === 1 ? 'y is' : 'ies are'} in a format Final Cut can't open, so ${left === 1 ? 'that clip uses its' : 'those clips use their'} original file${left === 1 ? '' : 's'} there. To get proxies for ${left === 1 ? 'it' : 'them'} in Final Cut, open Proxies, untick "Use proxies that already exist" and make them again.</div>`;
+  const refused = ed.finalcut ? res.proxiesLeftOut : 0;
+  if (refused) {
+    box.innerHTML += `<div class="muted" style="margin-top:8px">${refused} prox${refused === 1 ? 'y is' : 'ies are'} in a format Final Cut can't open, so ${refused === 1 ? 'that clip uses its' : 'those clips use their'} original file${refused === 1 ? '' : 's'} there. To get proxies for ${refused === 1 ? 'it' : 'them'} in Final Cut, open Proxies, untick "Use proxies that already exist" and make them again.</div>`;
   }
   if (ps && (ps.made || ps.reused || ps.found)) {
-    box.innerHTML += `<div class="muted" style="margin-top:8px">Proxies: Final Cut attaches ${left ? 'the ones it can open' : 'them'} automatically. In Resolve, select the clips and use Link Proxy Media. In Premiere, select the clips, choose Proxy > Attach Proxies and point it at the first proxy.</div>`;
+    box.innerHTML += `<div class="muted" style="margin-top:8px">Proxies: Final Cut attaches ${refused ? 'the ones it can open' : 'them'} automatically. In Resolve, select the clips and use Link Proxy Media. In Premiere, select the clips, choose Proxy > Attach Proxies and point it at the first proxy.</div>`;
   }
 }
 
@@ -519,7 +559,17 @@ function allVideoClips() {
   for (const d of state.devices) for (const c of d.clips) if (c.kind === 'video') out.push({ ...c, deviceName: d.name });
   return out;
 }
+/** Makes proxies for what was just added, if that is on. Not once somebody has paused or stopped them: that holds until they carry on. Returns what to tell them then. */
+function autoProxies() {
+  const p = state.proxy;
+  if (!proxySettings.auto) return null;
+  if (p && p.running && p.paused) { p.more = true; return 'Proxies are still paused. Press Resume to make them for these clips too.'; }
+  if (state.proxiesStopped) return 'Proxies were stopped, so none are being made for these clips. Press Proxies to carry on.';
+  startProxies();
+  return null;
+}
 async function startProxies() {
+  state.proxiesStopped = false;
   const clips = allVideoClips();
   if (!clips.length) { toast('There are no camera clips to make proxies for yet.', true); return; }
   if (proxySettings.location === 'folder' && !proxySettings.folder) { toast('Choose a folder for the proxies first.'); return; }
@@ -997,7 +1047,7 @@ function renderStatus() {
   else if (state.synced) {
     const c = state.synced.report.counts;
     const out = (state.synced.removed || []).length;
-    s.textContent = `${c.confirmed || 0} confirmed · ${c.estimated || 0} estimated${state.synced.report.uncertain ? ` (${state.synced.report.uncertain} to check)` : ''} · ${c.slowmo || 0} slow motion · ${c.unsynced || 0} unsynced${out ? ` · ${out} taken out` : ''}`;
+    s.textContent = `${c.confirmed || 0} confirmed · ${c.estimated || 0} estimated${state.synced.report.uncertain ? ` (${state.synced.report.uncertain} to check)` : ''} · ${c.slowmo || 0} slow motion · ${c.unsynced || 0} unsynced${c.short ? ` · ${c.short} very short` : ''}${out ? ` · ${out} taken out` : ''}`;
   } else s.textContent = `${state.devices.length} tracks · ${clipCount()} clips · not synced yet`;
 }
 
@@ -1138,7 +1188,7 @@ function proxyMark(c) {
   return '';
 }
 const syncBadge = (c) => (c.uncertain ? '<span class="badge estimated unsure">Check</span>' : `<span class="badge ${c.status}">${labelOf(c.status)}</span>`);
-const labelOf = (s) => ({ confirmed: 'Confirmed', estimated: 'Estimated', slowmo: 'Slow motion', unsynced: 'Unsynced' }[s] || s);
+const labelOf = (s) => ({ confirmed: 'Confirmed', estimated: 'Estimated', slowmo: 'Slow motion', unsynced: 'Unsynced', short: 'Very short' }[s] || s);
 
 function renderTimeline() {
   if (window.TL) window.TL.render();
@@ -1166,11 +1216,11 @@ function renderReport() {
     const probes = d.probes.map((p) => `<div class="probe">${p.agreed ? '<b>✓</b>' : '·'} ${esc(p.clip)}: ${p.agreed ? 'matched ' + esc(p.matchedTo) : p.strong ? 'matched ' + esc(p.matchedTo) + ' but disagreed with the other probes, so it was ignored' : 'no match'}${p.score != null ? `, score ${fmt(p.score)}, strength ${fmt(p.z, 1)}` : ''}</div>`).join('');
     html += `<tr><td><b>${esc(d.name)}</b><div class="probe">${d.type}${d.isReference ? ' · audio reference' : ''}</div></td>
       <td class="mono">${d.isClockMaster ? 'sets the time of day' : d.locked ? `${esc(d.clockDifferenceTc)}<div class="probe">${esc(d.clockDifferenceWords)}</div>` : d.clipByClip ? '<span class="probe">not the same for every clip</span>' : '<span class="badge unsynced">not found</span>'}</td>
-      <td class="mono">${d.timecodeDifference != null ? esc(d.timecodeDifferenceTc) + '<div class="probe">free-run timecode</div>' : d.tcMode === 'record run' ? '<span class="probe">record run, not usable</span>' : '<span class="probe">no timecode</span>'}</td>
+      <td class="mono">${d.timecodeDifference != null ? esc(d.timecodeDifferenceTc) + '<div class="probe">free-run timecode</div>' : d.tcMode === 'free run, set again' ? '<span class="probe">free run, set again part way through</span>' : d.tcMode === 'record run' ? '<span class="probe">record run, not usable</span>' : '<span class="probe">no timecode</span>'}</td>
       <td>${esc(d.lockMethod || '')}${d.lockStage ? `<div class="probe">found ${esc(d.lockStage)}</div>` : ''}${probes}</td>
       <td class="num">${d.lockMs ? esc(took(d.lockMs)) : ''}</td>
       <td class="num">${d.driftPpm != null ? `${fmt(d.driftPpm, 1)} ppm<div class="probe">${fmt(d.driftPpm * 3.6, 1)} ms per hour</div>` : ''}</td>
-      <td>${['confirmed', 'estimated', 'slowmo', 'unsynced'].filter((k) => d.counts[k]).map((k) => `<span class="badge ${k}">${d.counts[k]} ${labelOf(k).toLowerCase()}</span>`).join(' ')}</td></tr>`;
+      <td>${['confirmed', 'estimated', 'slowmo', 'unsynced', 'short'].filter((k) => d.counts[k]).map((k) => `<span class="badge ${k}">${d.counts[k]} ${labelOf(k).toLowerCase()}</span>`).join(' ')}</td></tr>`;
   }
   html += '</table>';
 
@@ -1202,7 +1252,7 @@ function renderReport() {
       <tr><td>Failed</td><td class="num">${ps.failed}</td><td class="muted">${failed.map((r) => esc(r.name + ': ' + r.error)).join('<br>')}</td></tr>
       <tr><td>Time taken</td><td class="num">${esc(took(ps.ms))}</td><td class="muted">using the ${esc(encoderLabel(ps.encoder))}</td></tr></table>`;
   }
-  const filters = ['all', 'confirmed', 'estimated', 'slowmo', 'unsynced'];
+  const filters = ['all', 'confirmed', 'estimated', 'slowmo', 'unsynced', ...(c.short ? ['short'] : [])];
   const rows = rep.clips.filter((x) => state.filter === 'all' || x.status === state.filter)
     .sort((a, b) => (a.start == null) - (b.start == null) || (a.start || 0) - (b.start || 0));
   html += `<h3 class="sec">Clips</h3><p class="sub">"Moved" is how far the clip sits from where its own clock put it. "Off device offset" is how far it sits from the device's single offset, in frames: large values on a clock-based camera are normal, because camera clocks only record whole seconds.</p>
@@ -1227,6 +1277,7 @@ function took(ms) {
 // ---------- events
 $('#btnScan').addEventListener('click', scanFolder);
 $('#btnScanOther').addEventListener('click', scanFolder);
+$('#btnAddFootage').addEventListener('click', async () => { const dir = await api.pickFolder(); if (dir) { Shoots.leave(); await addDropped({ dirs: [dir], files: [] }); } });
 $('#btnAnchors').addEventListener('click', importAnchors);
 $('#btnSync').addEventListener('click', runSync);
 $('#btnExport').addEventListener('click', () => (state.whole ? Studio.openExport() : openExportPanel()));
@@ -1305,7 +1356,10 @@ $('#pxPickFolder').addEventListener('click', async () => {
   $('#pxFolder').textContent = dir;
   $$('input[name=pxLoc]').forEach((r) => { r.checked = r.value === 'folder'; });
 });
-$('#btnProxyPause').addEventListener('click', async () => { await togglePause(state.proxy, api.pauseProxies, 'Proxies'); renderProxyBar(); });
+$('#btnProxyPause').addEventListener('click', async () => {
+  if (state.proxy && state.proxy.running && state.proxy.paused && state.proxy.more) { await startProxies(); return; }   // clips came while it was paused: what is made is kept
+  await togglePause(state.proxy, api.pauseProxies, 'Proxies'); renderProxyBar();
+});
 $('#btnDeliverPause').addEventListener('click', async () => { await togglePause(state.delivery, api.pauseDelivery, 'The delivery'); renderDeliverBar(); });
 $('#btnReviewPause').addEventListener('click', async () => { await togglePause(state.review, api.pauseReview, 'The review video'); renderReviewBar(); });
 $('#pxPickExisting').addEventListener('click', async () => {
@@ -1318,11 +1372,12 @@ $('#pxPickExisting').addEventListener('click', async () => {
 $('#pxClearExisting').addEventListener('click', () => { proxySettings.existingFolder = null; showExistingFolder(); });
 api.onProblem((ev) => toast('Something went wrong, but AnySync is still running: ' + ev.message));
 $('#btnProxyCancel').addEventListener('click', () => {
-  if (state.proxy && state.proxy.running) api.cancelProxies();
+  if (state.proxy && state.proxy.running) { state.proxiesStopped = true; api.cancelProxies(); }
   else { state.proxy = null; renderProxyBar(); }
 });
 $('#exportResult').addEventListener('click', (e) => { const d = e.target.dataset || {}; if (d.file) api.showInFolder(d.file); else if (d.open) api.openPath(d.open); });
-$('#projectName').addEventListener('input', (e) => { state.name = e.target.value.trim(); state.nameAuto = false; if (state.synced) { state.stale = true; render(); } else persist(); });
+$('#projectName').addEventListener('input', (e) => { state.name = e.target.value.trim(); state.nameAuto = false; persist();
+  clearTimeout(nameTimer); nameTimer = setTimeout(nameSync, 400); });
 // any window closes with Escape or a click outside it (a drag that starts inside and ends outside doesn't count)
 let backdropDown = null;
 document.addEventListener('mousedown', (e) => { backdropDown = e.target.classList && e.target.classList.contains('overlay') ? e.target : null; }, true);
@@ -1349,8 +1404,14 @@ function trackMenu(d, x, y) {
     [d.open ? 'Hide its clips' : 'Show its clips', () => { d.open = !d.open; renderTracks(); }],
     ['Rename', () => { const f = $(`.card[data-device="${CSS.escape(d.id)}"] .card-name`); f.focus(); f.select(); }],
     i > 0 && ['Move up', () => shiftTrack(d, -1)], i < same.length - 1 && ['Move down', () => shiftTrack(d, 1)], null,
-    ['Take out of this shoot', () => { for (const c of d.clips) state.selected.delete(c.path); state.devices = state.devices.filter((q) => q !== d); changed(); }, 'bad'],
+    ['Take out of this shoot', () => { for (const c of d.clips) state.selected.delete(c.path); state.devices = state.devices.filter((q) => q !== d); forgetSkipped(d); changed(); }, 'bad'],
   ], x, y);
+}
+/** Files of a track that was taken out are no longer this shoot's, so the report needn't list the ones that couldn't be used. */
+function forgetSkipped(d) {
+  const dirOf = (p) => p.replace(/[\\/][^\\/]*$/, '');
+  const its = new Set(d.clips.map((c) => dirOf(c.path))), others = new Set(state.devices.flatMap((q) => q.clips.map((c) => dirOf(c.path))));
+  state.skipped = state.skipped.filter((s) => others.has(dirOf(s.path)) || !(its.has(dirOf(s.path)) || (s.track && s.track === d.name && !state.devices.some((q) => q.name === d.name))));
 }
 function shiftTrack(d, by) {
   const same = state.devices.filter((q) => q.type === d.type), other = same[same.indexOf(d) + by];

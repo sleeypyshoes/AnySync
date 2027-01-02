@@ -8,17 +8,10 @@ const path = require('path');
 
 const root = path.join(__dirname, '..', '..');
 const { version } = require('../../package.json');
-
-/** The settings folder Electron would use, so the same shoots are there either way. */
-function settingsFolder() {
-  const home = os.homedir();
-  if (process.platform === 'win32') return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'AnySync');
-  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'AnySync');
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'AnySync');
-}
+const { settingsFolder } = require('../engine/settingsfolder');
 
 const app = new EventEmitter();
-let userData = process.env.ANYSYNC_SETTINGS || settingsFolder(), leaving = false;
+let userData = settingsFolder(), leaving = false;
 Object.assign(app, {
   isPackaged: false,
   getPath: (name) => (name === 'userData' ? userData : name === 'temp' ? os.tmpdir() : os.homedir()),

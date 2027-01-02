@@ -10,6 +10,7 @@ const { mapLimit } = require('./scan');
 const { takeNames } = require('./takenames');
 const { readTakeLogs } = require('./takelogs');
 const { lesserVersions } = require('./soundversions');
+const { piecesOf, endOf } = require('./pieces');
 
 const SPARE_SECONDS = 10;   // recorder sound kept either side of a take, so a cut can be stretched
 const TURN_SECONDS = 2;     // kept off a slider's camera either side of the moment it turns round
@@ -42,7 +43,6 @@ function buildMulticam(synced, options = {}) {
   const fps = tl.rate.fps;
   const levels = options.levels || new Map();
   const confirmed = result.clips.filter((c) => c.status === 'confirmed' && c.start != null);
-  const endOf = (c) => c.start + c.duration;
 
   const stretches = [];
   for (const c of confirmed.filter((x) => x.kind === 'video').sort((a, b) => a.start - b.start)) {
@@ -76,14 +76,15 @@ function buildMulticam(synced, options = {}) {
     const lastF = endF + Math.round(spare * fps);
     const place = (t) => {
       const clips = [];
-      for (const c of touching.filter((x) => x.deviceId === t.deviceId).sort((a, b) => a.start - b.start)) {
-        const at = F(c.start);
-        const p = { clip: c, startF: Math.max(baseF, at), endF: c.kind === 'video' ? F(endOf(c)) : Math.min(lastF, F(endOf(c))), sound: [] };
+      for (const { clip: c, start, inSec, duration } of touching.filter((x) => x.deviceId === t.deviceId).flatMap(piecesOf).sort((a, b) => a.start - b.start)) {
+        const at = F(start), end = F(start + duration);
+        if (end <= baseF || at >= (c.kind === 'video' ? endF : lastF)) continue;
+        const p = { clip: c, startF: Math.max(baseF, at), endF: c.kind === 'video' ? end : Math.min(lastF, end), sound: [] };
         const prev = clips[clips.length - 1];
         // one device cannot record two clips at once, so one of the two positions is slightly off
         if (prev && prev.endF > p.startF) prev.endF = p.startF;
         if (prev && prev.endF <= prev.startF) clips.pop();
-        p.inF = p.startF - at;
+        p.inF = p.startF - at + Math.round(inSec * fps);
         if (p.endF > p.startF) clips.push(p);
       }
       return { deviceId: t.deviceId, name: t.name, clips };

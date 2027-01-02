@@ -126,6 +126,11 @@ const lengthOf = (t) => Math.max(...t.video[0].clips.map((c) => c.end));
     fs.writeFileSync(job, '{}');
     check('a file that is no project is refused', cli('--project', job).status === 2 && cli('--project').status === 2);
 
+    const unchanged = fs.readFileSync(out.file), twice = await exportWholeProject(project, options);
+    check('made again with nothing new, the same one is used', twice.file === out.file && fs.readFileSync(out.file).equals(unchanged));
+    const renamed = { ...project, parts: [{ ...project.parts[0], name: 'Opening' }, ...project.parts.slice(1)] }, newer = await exportWholeProject(renamed, options);
+    const aside = fs.readdirSync(path.join(home, 'Edit', 'Older exports'), { recursive: true }).map(String).filter((f) => f.endsWith('.prproj'));
+    check('made again after a change, the new one takes its place and the one nobody saved is kept aside', newer.file === out.file && !fs.readFileSync(out.file).equals(unchanged) && aside.length === 1, aside.join());
     fs.writeFileSync(out.file, 'somebody\'s edit');
     const again = await exportWholeProject(project, options);
     check('made again, it goes beside the one that may hold an edit', path.basename(again.file) === 'Bike review 2.prproj' && fs.readFileSync(out.file, 'utf8') === 'somebody\'s edit');

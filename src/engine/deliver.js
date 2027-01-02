@@ -147,7 +147,7 @@ function readMe(name, plan, report, sequences) {
     L.push('  The timelines use proxies, which share names, frame rates and timecode with the camera originals, so');
     L.push('  the edit can be relinked to the full files later for the final export.', '');
   }
-  L.push(`CLIPS: ${report.counts.confirmed || 0} confirmed by audio, ${report.counts.estimated || 0} estimated, ${report.counts.slowmo || 0} slow motion, ${report.counts.unsynced || 0} unsynced`);
+  L.push(`CLIPS: ${report.counts.confirmed || 0} confirmed by audio, ${report.counts.estimated || 0} estimated, ${report.counts.slowmo || 0} slow motion, ${report.counts.unsynced || 0} unsynced${report.counts.short ? `, ${report.counts.short} very short` : ''}`);
   L.push('');
   return L.join('\r\n');
 }

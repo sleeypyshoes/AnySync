@@ -146,7 +146,7 @@ function playBack(nodes, mc) {
 
   // ---- timelines and exports
   const keys = timelines.sequences.map((s) => s.key).join(',');
-  check('four sequences', keys === 'tight,full,slowmo,unsynced', keys);
+  check('five sequences', keys === 'tight,full,all,slowmo,unsynced', keys);
   for (const seq of timelines.sequences) {
     const per = new Map();
     let overlap = false;
@@ -168,7 +168,7 @@ function playBack(nodes, mc) {
   const all = [...walk(xmeml)];
   const bins = all.filter((n) => n.name === 'bin').map((n) => n.children.find((c) => c.name === 'name').text);
   check('xmeml has Footage, Audio and Sequences bins', ['Footage', 'Audio', 'Sequences', 'CAM1_A7IV', 'MIC1'].every((b) => bins.includes(b)), bins.join('|'));
-  check('xmeml has four sequences', all.filter((n) => n.name === 'sequence').length === 4);
+  check('xmeml has five sequences', all.filter((n) => n.name === 'sequence').length === 5);
   const defined = new Set(); let dangling = 0, bad = 0;
   for (const n of all) {
     if (n.name === 'file') { if (n.children.length) defined.add(n.attrs.id); else if (!defined.has(n.attrs.id)) dangling++; }
@@ -182,7 +182,7 @@ function playBack(nodes, mc) {
   const fcpx = parseXml(fs.readFileSync(out.files[1], 'utf8'));
   const fall = [...walk(fcpx)];
   const assetIds = new Set(fall.filter((n) => n.name === 'asset').map((n) => n.attrs.id));
-  check('fcpxml: four projects', fall.filter((n) => n.name === 'project').length === 4);
+  check('fcpxml: five projects', fall.filter((n) => n.name === 'project').length === 5);
   check('fcpxml: every clip points at an asset', fall.filter((n) => n.name === 'asset-clip').every((n) => assetIds.has(n.attrs.ref)));
   // ---- clean-up on the Timeline tab: clips taken out, lav-only sound
   {
@@ -308,7 +308,7 @@ function playBack(nodes, mc) {
     // Premiere 2027: the finished project instead of an XML
     {
       const pdir = path.join(mdir, 'project');
-      const make = (year, more = {}) => E.exportAll(synced, pdir, { report: false, multicam: { premiere: true, autoCut: true, levels }, projects: { premiere: true, premiereYear: year, ...more } });
+      const make = (year, more = {}, autoCut = true) => E.exportAll(synced, pdir, { report: false, multicam: { premiere: true, autoCut, levels }, projects: { premiere: true, premiereYear: year, ...more } });
       const open = (file) => readProject(zlib.gunzipSync(fs.readFileSync(file)).toString('utf8'));
       const p = make(2027), target = path.join(pdir, 'Premiere', 'TEST SHOOT.prproj');
       const spare = target.replace('.prproj', '.xml');
@@ -317,13 +317,16 @@ function playBack(nodes, mc) {
       check('Premiere project: every object is there once, and none is missing', project.twice === 0 && project.loose === 0, `${project.twice} twice, ${project.loose} missing`);
       check('Premiere project: the cuts show the right camera at the right moment', seen.ok, seen.text);
       const takes = project.panel.find((x) => x.Sequences).Sequences;
-      check('Premiere project: a bin per take, holding its timelines', JSON.stringify(takes) === JSON.stringify(mc.takes.map((t) => ({ [t.folder]: [`${t.name} - Auto cut`, ...(t.cameras.length > 1 ? [`${t.name} - Multicam`] : []), `${t.name} - Everything in sync`] }))), JSON.stringify(takes).slice(0, 200));
+      check('Premiere project: the whole shoot first, then a bin per take, holding its timelines', JSON.stringify(takes) === JSON.stringify(['All clips', 'Tight', 'Full day'].map((x) => `TEST SHOOT - ${x}`).concat(mc.takes.map((t) => ({ [t.folder]: [`${t.name} - Auto cut`, ...(t.cameras.length > 1 ? [`${t.name} - Multicam`] : []), `${t.name} - Everything in sync`] })))), JSON.stringify(takes).slice(0, 200));
       const inSync = mc.takes.every((t) => {
         const s = project.timelines.get(`${t.name} - Everything in sync`), clips = s.audio.flatMap((x) => x.clips);
         return [...t.cameras, ...t.recorders].flatMap((d) => d.clips).every((q) => q.sound.every((part) => clips.filter((c) => c.file === q.clip.path && Math.abs(c.start - part.startF / mc.rate.fps) < 1e-6 && c.on === part.on).flatMap((c) => c.channels).sort().join() === Array.from({ length: Math.min(q.clip.audioChannels, 8) }, (_, i) => i).join()));
       });
       check('Premiere project: every channel of every sound is there, off where a better one plays', inSync);
-      const before = fs.readFileSync(target), again = make(2027);
+      const same = make(2027);
+      check('Premiere project: the same sync again writes nothing', same.files.length === 0 && same.projects.unchanged[0] === target);
+      fs.writeFileSync(target, zlib.gzipSync(zlib.gunzipSync(fs.readFileSync(target)).toString('utf8').replace('</PremiereData>', '<!-- saved --></PremiereData>')));
+      const before = fs.readFileSync(target), again = make(2027, {}, false);
       check('Premiere project: one that is already there is never written over', fs.readFileSync(target).equals(before) && again.files.join('|') === ['prproj', 'xml'].map((x) => path.join(pdir, 'Premiere', `TEST SHOOT 2.${x}`)).join('|') && !fs.existsSync(path.join(pdir, 'Older exports')), again.files.join('|'));
       const old = E.exportAll(synced, path.join(pdir, 'older'), { report: false, multicam: { premiere: true }, projects: { premiere: true, premiereYear: 2026 } });
       check('Premiere project: an older Premiere gets the XML', old.files.map((f) => path.basename(f)).join('|') === 'TEST SHOOT multicam.xml' && old.projects.finished.length === 0);

@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('anysync', {
   probePaths: call('probe-paths'),
   readAnchors: call('read-anchors'),
   sync: call('sync'),
+  renameSync: call('sync-rename'),
   exportAll: call('export'),
   defaultExportDir: call('default-export-dir'),
   mainFolder: call('main-folder'),

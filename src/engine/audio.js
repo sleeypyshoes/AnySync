@@ -174,4 +174,29 @@ async function loadFeatures(file, opts = {}) {
   return feats;
 }
 
-module.exports = { loadFeatures, toFeatures, FRAME_RATE, BANDS };
+/**
+ * The loudest moment of a 32-bit float recording, over all its channels, in dB. Above 0 is fine in the file, but an
+ * editor clips it on the way out. null for any other kind of file, which can't go above 0, or when it can't be read.
+ */
+async function loudest(file, opts = {}) {
+  let keep = null;
+  try {
+    if (opts.cacheDir) keep = path.join(opts.cacheDir, cacheKey(file, fs.statSync(file)) + '.peak');
+    if (keep && fs.existsSync(keep)) return JSON.parse(fs.readFileSync(keep, 'utf8')).peakDb;
+  } catch (_) { /* measure it again */ }
+  const text = await new Promise((resolve) => {
+    const proc = spawn(tools().ffmpeg, ['-hide_banner', '-nostats', '-nostdin', '-i', file, '-map', '0:a:0', '-vn', '-af', 'astats=measure_perchannel=none:measure_overall=Peak_level', '-f', 'null', '-'], { stdio: ['ignore', 'ignore', 'pipe'] });
+    if (opts.gate) opts.gate.track(proc);
+    let said = '';
+    proc.stderr.on('data', (d) => { said += d; });
+    proc.on('error', () => resolve(null));
+    proc.on('close', (code) => resolve(code === 0 ? said : null));
+  });
+  if (text == null) return null;
+  const isFloat = /Audio: pcm_f(32|64)/.test(text), m = /Peak level dB: (-?[\d.]+)/.exec(text);
+  const peakDb = isFloat && m ? Math.round(Number(m[1]) * 100) / 100 : null;
+  if (keep) try { writeWhole(keep, JSON.stringify({ peakDb })); } catch (_) { /* cache is optional */ }
+  return peakDb;
+}
+
+module.exports = { loadFeatures, loudest, toFeatures, FRAME_RATE, BANDS };

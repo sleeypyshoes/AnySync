@@ -83,7 +83,7 @@ function buildReport(result, fps) {
   }));
   const clips = result.clips.map((c) => ({
     device: c.deviceName, deviceId: c.deviceId, name: c.name, kind: c.kind, status: c.status, method: [c.method, movedWords(c.movedBy)].filter(Boolean).join(', '),
-    reason: [c.check, c.reason].filter(Boolean).join('. '), uncertain: !!c.uncertain, duration: c.duration,
+    reason: [c.check, c.reason, ...(c.gaps || []).map(gapWords)].filter(Boolean).join('. '), gaps: c.gaps || null, uncertain: !!c.uncertain, duration: c.duration,
     clockTime: c.clockStart != null ? clock(secondsOfDay(c.clockStart)) : '', clockSource: c.clockSource || '',
     timecode: c.timecode || '',
     timelineTime: c.start != null ? clock(secondsOfDay(c.start)) : '',
@@ -103,6 +103,12 @@ function buildReport(result, fps) {
     ['Total', t.total, t.audioSeconds && t.total ? `${Math.round(t.audioSeconds / (t.total / 1000))}x faster than real time` : ''],
   ].map(([label, ms, note]) => ({ label, ms, text: took(ms), note }));
   return { fps, reference: ref ? ref.name : null, clockMaster: master ? master.name : null, counts: result.counts, uncertain: result.uncertain || 0, devices, matrix, clips, byHand: result.counts.unsynced ? BY_HAND : [], skipped: result.skipped || [], timings, warnings: result.warnings, anchorPairs: result.anchorPairs };
+}
+
+/** "2.04 s of sound is missing 33:57 in" */
+function gapWords(g) {
+  const s = Math.round(g.at), when = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  return g.by > 0 ? `${g.by.toFixed(2)} s of sound is missing ${when} in, so it is laid down in pieces` : `it jumps back ${(-g.by).toFixed(2)} s ${when} in, so it is laid down in pieces`;
 }
 
 function csvCell(v) {
@@ -126,16 +132,17 @@ function reportCsv(rep) {
 function reportText(rep, projectName) {
   const L = [];
   L.push(`AnySync report: ${projectName}`, '');
-  L.push(`Clips: ${rep.counts.confirmed || 0} confirmed by audio, ${rep.counts.estimated || 0} estimated, ${rep.counts.slowmo || 0} slow motion, ${rep.counts.unsynced || 0} unsynced${rep.uncertain ? ` (${rep.uncertain} of the estimated to check by eye)` : ''}`);
+  L.push(`Clips: ${rep.counts.confirmed || 0} confirmed by audio, ${rep.counts.estimated || 0} estimated, ${rep.counts.slowmo || 0} slow motion, ${rep.counts.unsynced || 0} unsynced${rep.counts.short ? `, ${rep.counts.short} very short` : ''}${rep.uncertain ? ` (${rep.uncertain} of the estimated to check by eye)` : ''}`);
   L.push(`Audio reference: ${rep.reference || 'none'}. Time of day follows: ${rep.clockMaster || 'none'}`, '');
   L.push('TRACKS');
   for (const d of rep.devices) {
     L.push(`  ${d.name} (${d.type})`);
     L.push(`    clock difference   : ${d.isClockMaster ? 'sets the time of day' : d.locked ? `${d.clockDifferenceTc}  (${d.clockDifferenceWords})` : d.clipByClip ? 'not the same for every clip' : 'not found'}`);
     if (d.timecodeDifference != null) L.push(`    timecode difference: ${d.timecodeDifferenceTc}  (free-run timecode)`);
+    else if (d.tcMode === 'free run, set again') L.push('    timecode           : free run, but set again part way through, so each part goes by its own');
     else if (d.tcMode === 'record run') L.push('    timecode           : record run, not usable for sync');
     L.push(`    locked by          : ${d.lockMethod}${d.lockStage ? `, found ${d.lockStage}` : ''}${d.lockMs ? `, took ${took(d.lockMs)}` : ''}`);
-    L.push(`    clips              : ${d.counts.confirmed} confirmed, ${d.counts.estimated} estimated, ${d.counts.slowmo} slow motion, ${d.counts.unsynced} unsynced`);
+    L.push(`    clips              : ${d.counts.confirmed} confirmed, ${d.counts.estimated} estimated, ${d.counts.slowmo} slow motion, ${d.counts.unsynced} unsynced${d.counts.short ? `, ${d.counts.short} very short` : ''}`);
     if (d.driftPpm != null) L.push(`    drift              : ${d.driftPpm.toFixed(1)} ppm (${(d.driftPpm * 3.6).toFixed(1)} ms per hour)`);
     for (const p of d.probes) L.push(`      probe ${p.clip}: ${p.agreed ? 'matched ' + p.matchedTo : p.strong ? 'matched ' + p.matchedTo + ' but disagreed with the other probes, ignored' : 'no match'}${p.stage ? ` (${p.stage})` : ''}${p.score != null ? `, score ${p.score.toFixed(2)}, strength ${p.z.toFixed(1)}` : ''}${p.agreed ? ', agreed' : ''}`);
   }

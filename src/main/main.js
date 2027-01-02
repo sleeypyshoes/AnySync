@@ -1,8 +1,8 @@
 'use strict';
 const host = require('./host');
 const { app, BrowserWindow, ipcMain: realIpc, shell } = host;
-// --sync <folder>, --project <file>: sync and export with no window, then leave (src/cli.js)
-if (app.isPackaged && (process.argv.includes('--sync') || process.argv.includes('--project'))) {
+// --sync <folder>, --project <file> and the like: work with no window, then leave (src/cli.js)
+if (app.isPackaged && require('../cli').asked(process.argv)) {
   const dataDir = app.getPath('userData');
   if (app.dock) app.dock.hide();
   require('../cli').main(process.argv.slice(1), { dataDir, cacheDir: require('path').join(dataDir, 'fingerprints') }).then((code) => app.exit(code));
@@ -253,6 +253,7 @@ function summary() {
   if (!lastSynced) return null;
   const tl = current().timelines;
   return {
+    name: lastSynced.timelines.projectName,
     report: lastSynced.report,
     sequences: tl.sequences.map((s) => ({ key: s.key, name: s.name, clips: s.items.length, seconds: s.items.reduce((x, it) => Math.max(x, it.startF + it.durF), 0) / tl.rate.fps })),
     rate: tl.rate,
@@ -288,6 +289,13 @@ app.on('before-quit', () => { if (saveTimer) saveNow(); });
 
 ipcMain.handle('projects-list', () => engine.projects.listProjects(projectsDir()));
 ipcMain.handle('project-save', (_e, ui, stale) => { project.ui = ui; tellOpen(ui.root || null); project.stale = !!stale; saveSoon(); return project.id; });
+/** Gives the sync that is open the shoot's new name. Nothing else about it changes, so it needn't be done again. */
+ipcMain.handle('sync-rename', (_e, name) => {
+  if (!lastSynced) return null;
+  lastSynced = { ...lastSynced, timelines: engine.buildTimelines(lastSynced.result, name || 'Untitled shoot') };
+  saveToShoot(); saveSoon();
+  return summary();
+});
 ipcMain.handle('project-new', (_e, folderId) => {
   if (saveTimer) saveNow();
   lastSynced = null; edits = { removed: [] };
