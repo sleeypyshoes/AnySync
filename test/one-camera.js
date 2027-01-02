@@ -54,7 +54,7 @@ function edit({ film, mic, rate = 25, off = 'TRUE' }) {
   await run();
   const project = open(), whole = project.timelines.get(`${name} - Everything in sync`), cut = project.timelines.get(`${name} - Cutdown`);
   const bins = project.panel.find((x) => x.Sequences).Sequences;
-  check('the project holds the edit first, then the whole take', JSON.stringify(bins) === JSON.stringify([`${name} - Cutdown`, { [name]: [`${name} - Whole take`, `${name} - Everything in sync`] }]), JSON.stringify(bins));
+  check('the project holds the edit first, then every clip, Tight and Full day, then the whole take', JSON.stringify(bins) === JSON.stringify([`${name} - Cutdown`, `${name} - All clips`, `${name} - Tight`, `${name} - Full day`, { [name]: [`${name} - Whole take`, `${name} - Everything in sync`] }]), JSON.stringify(bins));
   check('every object is there once, and none is missing', project.twice === 0 && project.loose === 0);
   check('the whole take has the camera and the microphone', whole.video.length === 1 && whole.video[0].clips[0].file === film && whole.audio.flatMap((t) => t.clips).some((c) => c.file === mic && c.on));
   const pictures = cut.video.flatMap((t) => t.clips);
@@ -79,7 +79,7 @@ function edit({ film, mic, rate = 25, off = 'TRUE' }) {
   const blank = (where = target) => { fs.rmSync(target); const made = at('elsewhere', 'x.prproj'); fs.rmSync(made, { force: true }); writePremiereProject(where === target ? target : made, 2026); if (where !== target) fs.copyFileSync(made, target); };
   blank('made on another machine');
   await run();
-  check('an untouched blank one from before is filled in', open().timelines.size === 3);
+  check('an untouched blank one from before is filled in', open().timelines.size === 6);
   blank();
   fs.writeFileSync(at('Premiere', `${name}.prlock`), '');
   const held = fs.readFileSync(target);
@@ -102,7 +102,7 @@ function edit({ film, mic, rate = 25, off = 'TRUE' }) {
   check('and while Premiere has it open', !fs.existsSync(beside));
   fs.rmSync(at('Premiere', `${name}.prlock`));
   await run();
-  check('otherwise it is kept, and the finished one goes beside it', fs.readFileSync(target).equals(saved) && open(beside).timelines.size === 3);
+  check('otherwise it is kept, and the finished one goes beside it', fs.readFileSync(target).equals(saved) && open(beside).timelines.size === 6);
   const first = fs.readFileSync(beside);
   await run();
   check('only once, however often it is synced', fs.readFileSync(beside).equals(first) && fs.readdirSync(path.dirname(target)).filter((f) => /\.prproj$/.test(f)).length === 2);
@@ -125,7 +125,7 @@ function edit({ film, mic, rate = 25, off = 'TRUE' }) {
   fs.rmSync(at('Premiere', 'Before.prlock'));
   fs.rmSync(target);
   await run();
-  check('it goes once there is a finished one, and nobody else\'s does', !fs.existsSync(old) && fs.readFileSync(theirs).equals(edited) && open().timelines.size === 3);
+  check('it goes once there is a finished one, and nobody else\'s does', !fs.existsSync(old) && fs.readFileSync(theirs).equals(edited) && open().timelines.size === 6);
   fs.rmSync(theirs);
 
   // ---- the edit itself
@@ -135,11 +135,11 @@ function edit({ film, mic, rate = 25, off = 'TRUE' }) {
   check('an edit that can\'t be followed whole is left out', !read({ film: '/gone/C9.MP4' }) && !read({ rate: 30 }) && !read({ off: 'FALSE' }));
   fs.rmSync(target);
   await run();
-  check('and the project still has the take', [...open().timelines.keys()].sort().join('|') === `${name} - Everything in sync|${name} - Whole take`);
+  check('and the project still has the take', [...open().timelines.keys()].sort().join('|') === `${name} - All clips|${name} - Everything in sync|${name} - Full day|${name} - Tight|${name} - Whole take`);
   fs.writeFileSync(xml, 'not an edit');
   fs.rmSync(target);
   await run();
-  check('so has one whose edit can\'t be read', open().timelines.size === 2);
+  check('so has one whose edit can\'t be read', open().timelines.size === 5);
   check('the edit named after the shoot is used, or else the only one', findCutdown(path.dirname(xml), 'dawn') === xml && findCutdown(path.dirname(xml), 'Other') === xml && findCutdown(path.join(root, 'none'), name) === null);
 
   // ---- filmed for a part of a Studio project: the same, in the project's own Premiere folder

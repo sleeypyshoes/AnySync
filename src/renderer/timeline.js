@@ -53,11 +53,21 @@
   // What is shown: this shoot's sync, or the whole of a Studio project (studio-projects.js), which is only looked at
   const shown = () => state.whole || state.synced;
   const keyOf = (c) => c.key || c.path;                  // a file can be on a project's timeline many times
-  const into = (c, t) => t - c.start + (c.inSec || 0);   // where in its file a clip is at that moment
+  // where in its file a clip is at that moment: later parts of a file with sound missing from its middle sit further on
+  const into = (c, t) => {
+    let at = t - c.start;
+    for (const g of [...(c.gaps || [])].reverse()) {
+      const before = c.gaps.slice(0, c.gaps.indexOf(g)).reduce((n, x) => n + x.by, 0);
+      if (at >= g.at + before + g.by) { at -= before + g.by; break; }
+      if (at > g.at + before) { at = g.at; break; }
+    }
+    return at + (c.inSec || 0);
+  };
+  const lengthOf = (c) => c.duration + (c.gaps || []).reduce((n, g) => n + g.by, 0);
   const removedSet = () => new Set((shown() && shown().removed) || []);
   const isRemoved = (c) => removedSet().has(c.path);
   // removed clips are skipped by the viewer, just as they are left out of the exports
-  const clipAt = (devId, t) => { const out = removedSet(); return tl.clips.find((c) => c.deviceId === devId && t >= c.start && t < c.start + c.duration && !out.has(c.path)) || null; };
+  const clipAt = (devId, t) => { const out = removedSet(); return tl.clips.find((c) => c.deviceId === devId && t >= c.start && t < c.start + lengthOf(c) && !out.has(c.path)) || null; };
   const lanesW = () => Math.max(100, ($('#tlLanes') || { clientWidth: 800 }).clientWidth);
 
   function build() {
@@ -66,7 +76,7 @@
     tl.clips = rep.clips.filter((c) => c.start != null && (c.status === 'confirmed' || c.status === 'estimated'));
     tl.devs = rep.devices.filter((d) => tl.clips.some((c) => c.deviceId === d.id));
     tl.t0 = tl.clips.length ? Math.min(...tl.clips.map((c) => c.start)) : 0;
-    tl.t1 = tl.clips.length ? Math.max(...tl.clips.map((c) => c.start + c.duration)) : 1;
+    tl.t1 = tl.clips.length ? Math.max(...tl.clips.map((c) => c.start + lengthOf(c))) : 1;
     tl.pps = null;
     // start where the first camera is rolling, so there is a picture straight away
     const firstCam = tl.clips.filter((c) => c.kind === 'video').sort((a, b) => a.start - b.start)[0];
@@ -278,8 +288,8 @@
     tl.devs.forEach((d, row) => {
       html += `<div class="lane2" style="top:${(row + first) * LANE_H}px">`;
       for (const c of tl.clips) {
-        if (c.deviceId !== d.id || c.start > b || c.start + c.duration < a) continue;
-        const x = xOf(c.start), w = Math.max(2, c.duration * tl.pps);
+        if (c.deviceId !== d.id || c.start > b || c.start + lengthOf(c) < a) continue;
+        const x = xOf(c.start), w = Math.max(2, lengthOf(c) * tl.pps);
         const sel = tl.sel.has(keyOf(c)) ? ' sel' : '';
         const px = proxyOf(c) ? ' has-proxy' : '';
         const gone = out.has(c.path) ? ' removed' : '';
@@ -309,14 +319,14 @@
   function drawOthers() {
     const box = $('#tlOthers');
     if (!box) return;
-    const others = shown().report.clips.filter((c) => c.status === 'slowmo' || c.status === 'unsynced');
+    const others = shown().report.clips.filter((c) => ['slowmo', 'unsynced', 'short'].includes(c.status));
     box.classList.toggle('hidden', !others.length);
     if (!others.length) { box.innerHTML = ''; return; }
     const out = removedSet();
     const group = (st, label) => {
       const list = others.filter((c) => c.status === st);
       if (!list.length) return '';
-      return `<span class="tlo-label">${label} (${list.length})</span>` + list.map((c) => `<span class="chip clickable${out.has(c.path) ? ' removed' : ''}" data-path="${esc(c.path)}" title="${out.has(c.path) ? 'Taken out of the exports. Click to put it back.' : 'In its own sequence in the exports. Click to take it out.'} ${esc(c.reason || c.method || '')}">${esc(c.device)} · ${esc(c.name)}</span>`).join('');
+      return `<span class="tlo-label">${label} (${list.length})</span>` + list.map((c) => `<span class="chip clickable${out.has(c.path) ? ' removed' : ''}" data-path="${esc(c.path)}" title="${out.has(c.path) ? 'Taken out of the exports. Click to put it back.' : 'On the All clips timeline in the exports. Click to take it out.'} ${esc(c.reason || c.method || '')}">${esc(c.device)} · ${esc(c.name)}</span>`).join('');
     };
     box.onclick = (e) => {
       const chip = e.target.closest('.chip[data-path]');
@@ -325,7 +335,7 @@
       if (set.has(chip.dataset.path)) set.delete(chip.dataset.path); else set.add(chip.dataset.path);
       setRemoved([...set]);
     };
-    box.innerHTML = `<span class="tlo-title">Not on the timeline:</span>${group('slowmo', 'Slow Motion')}${group('unsynced', 'Unsynced')}`;
+    box.innerHTML = `<span class="tlo-title">Not on the timeline:</span>${group('slowmo', 'Slow Motion')}${group('unsynced', 'Unsynced')}${group('short', 'Very short')}`;
   }
 
   function showInfo(c) {

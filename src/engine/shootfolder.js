@@ -56,7 +56,7 @@ function readShoot(root) {
 
 /**
  * The device a file belongs to: { key, name, listed }, and its id in shoot.json when listed. Files with the same key are from the
- * same folder; listed means shoot.json says that folder is one device.
+ * same folder; listed means shoot.json says that folder is one device. inner is the folder inside it that the file is in, if any.
  */
 function deviceFor(root, file, shoot) {
   const rel = path.relative(root, path.dirname(file));
@@ -77,7 +77,7 @@ function deviceFor(root, file, shoot) {
   if (best) return { key: best.key.join('/'), name: best.name, listed: true, id: best.id };
   const depth = meaningful.length > 1 && HOLDERS.test(meaningful[0]) ? 2 : 1;
   const used = meaningful.length ? meaningful.slice(0, depth) : parts.slice(0, 1);
-  return { key: used.join('/'), name: used[used.length - 1], listed: false };
+  return { key: used.join('/'), name: used[used.length - 1], listed: false, inner: meaningful[used.length] || null };
 }
 
 /** Is this a shared shoot folder, with a shoot.json? */

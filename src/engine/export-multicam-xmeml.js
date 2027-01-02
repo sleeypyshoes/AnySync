@@ -29,6 +29,7 @@
 //     moment, and nothing at all past the middle of its film
 //   - of several clips in one angle it keeps only the first, so all later cuts are black
 //   - a track cannot be muted, so sounds that should not play are switched off clip by clip
+const { levelXmeml } = require('./peaklevel');
 const { esc } = require('./xml');
 const { xmemlMedia, deviceBins, bin, rateXml, tcString } = require('./xmeml-media');
 
@@ -83,7 +84,7 @@ function exportMulticamXmeml(mc, result, tl, opts = {}) {
     const inF = Math.min(clipFrames(c) - 1, p.inF + startF - p.startF);
     const outF = Math.min(clipFrames(c), Math.max(inF + 1, p.inF + endF - p.startF));
     return `<masterclipid>${masterId(c)}</masterclipid><name>${esc(c.name)}</name><enabled>${bool(enabled)}</enabled><duration>${clipFrames(c)}</duration>${rateXml(rate)}` +
-      `<start>${startF - shiftF}</start><end>${endF - shiftF}</end><in>${inF}</in><out>${outF}</out>${fileXml(c)}${extra}`;
+      `<start>${startF - shiftF}</start><end>${endF - shiftF}</end><in>${inF}</in><out>${outF}</out>${fileXml(c)}${extra}${extra ? levelXmeml(c) : ''}`;
   }
 
   const cutName = mc.autoCut ? 'Auto cut' : 'Multicam';

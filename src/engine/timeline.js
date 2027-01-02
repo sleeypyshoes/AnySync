@@ -1,6 +1,8 @@
 'use strict';
-// Lays the sync result out as the four sequences every export contains.
+// Lays the sync result out as the sequences every export contains.
 const { secondsOfDay } = require('./sync');
+const { allClips } = require('./allclips');
+const { piecesOf } = require('./pieces');
 
 const NTSC = [[23.976, 24], [29.97, 30], [59.94, 60], [47.952, 48], [119.88, 120]];
 
@@ -52,10 +54,10 @@ function buildTimelines(result, projectName) {
     const t0 = Math.floor(Math.min(...dayClips.map((c) => c.start)));
     const items = [];
     for (const tr of tracks) {
-      const list = dayClips.filter((c) => c.deviceId === tr.deviceId).sort((a, b) => a.start - b.start);
+      const list = dayClips.filter((c) => c.deviceId === tr.deviceId).flatMap(piecesOf).sort((a, b) => a.start - b.start);
       let prev = null;
-      for (const c of list) {
-        const it = { clip: c, deviceId: tr.deviceId, startF: F(c.start - t0), durF: Math.max(1, F(c.duration)), inSec: 0,
+      for (const { clip: c, start, inSec, duration } of list) {
+        const it = { clip: c, deviceId: tr.deviceId, startF: F(start - t0), durF: Math.max(1, F(duration)), inSec,
           flag: c.status === 'estimated' ? 'estimated' : null, uncertain: !!c.uncertain,
           note: c.status === 'estimated' ? `${c.uncertain ? 'Check the sync' : 'Estimated'}: placed by ${c.method}. ${[c.check, c.reason].filter(Boolean).join('. ')}`.trim() : null };
         if (prev && it.startF < prev.startF + prev.durF) {
@@ -74,7 +76,8 @@ function buildTimelines(result, projectName) {
   const conf = clips.filter((c) => c.status === 'confirmed');
   if (conf.length) {
     const cams = conf.filter((c) => c.kind === 'video');
-    const basis = (cams.length ? cams : conf).map((c) => [c.start, c.start + c.duration]).sort((a, b) => a[0] - b[0]);
+    const pieces = conf.flatMap(piecesOf);
+    const basis = (cams.length ? cams : conf).flatMap(piecesOf).map((p) => [p.start, p.start + p.duration]).sort((a, b) => a[0] - b[0]);
     const segs = [];
     for (const [s, e] of basis) {
       const last = segs[segs.length - 1];
@@ -86,14 +89,14 @@ function buildTimelines(result, projectName) {
     for (const [s, e] of segs) {
       const segF = Math.max(1, F(e - s));
       for (const tr of tracks) {
-        for (const c of conf) {
+        for (const { clip: c, start, inSec, duration } of pieces) {
           if (c.deviceId !== tr.deviceId) continue;
-          const a = Math.max(s, c.start), b = Math.min(e, c.start + c.duration);
+          const a = Math.max(s, start), b = Math.min(e, start + duration);
           if (b - a < 1 / fps) continue;
           const startF = cursor + F(a - s);
           const durF = Math.min(Math.max(1, F(b - a)), cursor + segF - startF);
           if (durF < 1) continue;
-          items.push({ clip: c, deviceId: tr.deviceId, startF, durF, inSec: Math.max(0, a - c.start), flag: null, note: null });
+          items.push({ clip: c, deviceId: tr.deviceId, startF, durF, inSec: inSec + Math.max(0, a - start), flag: null, note: null });
         }
       }
       cursor += segF;
@@ -101,6 +104,10 @@ function buildTimelines(result, projectName) {
     trimOverlaps(items);
     sequences.unshift({ key: 'tight', name: `${projectName} - Tight`, startTod: 0, items });
   }
+
+  // ---- All clips: every camera file there is, in the order they were filmed
+  const all = allClips(result, tracks, fps);
+  if (all) sequences.push({ key: 'all', name: `${projectName} - All clips`, startTod: 0, items: all });
 
   // ---- Slow Motion and Unsynced: end to end, in the order they were shot
   for (const [key, label, status] of [['slowmo', 'Slow Motion', 'slowmo'], ['unsynced', 'Unsynced', 'unsynced']]) {

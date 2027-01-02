@@ -3,6 +3,7 @@
 // numbered tracks, so folders become keyword collections and each device gets a
 // fixed lane: cameras above the line, audio recorders below it.
 const { esc } = require('./xml');
+const { levelFcpxml } = require('./peaklevel');
 const { fcpxResources, libraryOption } = require('./fcpx-resources');
 
 function exportFcpxml(tl, result, opts = {}) {
@@ -27,6 +28,7 @@ function exportFcpxml(tl, result, opts = {}) {
       const tags = [t.name];
       if (c.status === 'slowmo') tags.push('Slow Motion');
       if (c.status === 'unsynced') tags.push('Unsynced');
+      if (c.status === 'short') tags.push('Very short');
       if (c.status === 'estimated') tags.push('Estimated', ...(c.uncertain ? ['Check sync'] : []));
       browser += `      <asset-clip ref="${a.id}" name="${esc(c.name.replace(/\.[^.]+$/, ''))}" start="${T(a.startF)}" duration="${T(a.durF)}"${c.kind === 'video' ? ' tcFormat="NDF"' : ' audioRole="dialogue"'}>` +
         tags.map((k) => `<keyword start="${T(a.startF)}" duration="${T(a.durF)}" value="${esc(k)}"/>`).join('') + '</asset-clip>\n';
@@ -50,7 +52,7 @@ function exportFcpxml(tl, result, opts = {}) {
       for (const only of apart) {
         const sound = only === 'audio', off = sound ? it.audioOff : it.videoOff;
         const extra = (c.kind === 'video' ? ' tcFormat="NDF"' : '') + (c.kind !== 'video' || sound ? ' audioRole="dialogue"' : '') + (only && c.kind === 'video' ? ` srcEnable="${only}"` : '') + (off ? ' enabled="0"' : '');
-        inner += `            <asset-clip ref="${a.id}" lane="${laneOf(sound && it.soundId ? it.soundId : it.deviceId)}" offset="${T(it.startF)}" name="${esc(c.name.replace(/\.[^.]+$/, ''))}" start="${T(a.startF + inF)}" duration="${T(durF)}"${extra}>${note}${marker}</asset-clip>\n`;
+        inner += `            <asset-clip ref="${a.id}" lane="${laneOf(sound && it.soundId ? it.soundId : it.deviceId)}" offset="${T(it.startF)}" name="${esc(c.name.replace(/\.[^.]+$/, ''))}" start="${T(a.startF + inF)}" duration="${T(durF)}"${extra}>${note}${only === 'video' ? '' : levelFcpxml(c)}${marker}</asset-clip>\n`;
       }
     }
     // in a gap, its markers come after the clips that hang from it
@@ -63,7 +65,7 @@ function exportFcpxml(tl, result, opts = {}) {
   const folders =
     (cams.length ? `      <collection-folder name="Footage">${kc(cams.map((t) => t.name))}</collection-folder>\n` : '') +
     (mics.length ? `      <collection-folder name="Audio">${kc(mics.map((t) => t.name))}</collection-folder>\n` : '') +
-    `      <collection-folder name="Status">${kc(['Estimated', 'Slow Motion', 'Unsynced'])}</collection-folder>\n`;
+    `      <collection-folder name="Status">${kc(['Estimated', 'Slow Motion', 'Unsynced', ...(result.clips.some((c) => c.status === 'short') ? ['Very short'] : [])])}</collection-folder>\n`;
 
   return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE fcpxml>\n<fcpxml version="1.10">\n` +
     libraryOption(opts.libraryPath) +
