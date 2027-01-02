@@ -650,7 +650,7 @@ async function runSync(project, options = {}) {
         const d = deviceById.get(c.deviceId), move = r.start - c.start;
         if (r.gaps.length) {
           c.gaps = r.gaps;
-          warnings.push(`${c.name}: ${r.gaps.map((g) => `${Math.abs(g.by).toFixed(2)} s of sound ${g.by > 0 ? 'is missing' : 'is there twice'} about ${clockOf(g.at)} in`).join(', and ')}. The recorder skipped there, so the two sides need lining up separately.`);
+          warnings.push(`${c.name}: ${r.gaps.map((g) => `${Math.abs(g.by).toFixed(2)} s of sound ${g.by > 0 ? 'is missing' : 'is there twice'} about ${clockOf(g.at)} in`).join(', and ')}. The recorder skipped there, so each side is placed by itself.`);
         }
         if (c.pinned) {
           // the user's own place stands. Editors only keep whole frames, so the sound may settle it within one
