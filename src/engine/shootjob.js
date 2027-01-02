@@ -62,7 +62,7 @@ function shootSource(id, options) {
     async open() {
       const clips = s.state.devices.flatMap((d) => d.clips), gone = clips.filter((c) => !fs.existsSync(c.path));
       if (!clips.length) throw new Error('That shoot has no footage in it.');
-      if (gone.length) throw new Error(`${gone.length === clips.length ? 'None of that shoot\'s files' : `${gone.length} of that shoot's ${clips.length} files`} can be found, such as ${gone[0].path}. Is the drive plugged in?`);
+      if (gone.length) throw new Error(`${gone.length === clips.length ? 'None of that shoot\'s files can be found' : `${gone.length} of that shoot's ${clips.length} files can't be found`}, such as ${gone[0].path}. Is the drive plugged in?`);
       return { state: s.state, name: (s.project.ui && s.project.ui.name) || 'Untitled shoot', note: '', skipped: (s.project.ui && s.project.ui.skipped) || [] };
     },
     keepTracks(next, more) { const p = shoots.keepTracks(dir, withProxies(more && more.skipped ? { ...s.project, ui: { ...s.project.ui, skipped: [...(s.project.ui.skipped || []), ...more.skipped] } } : s.project), next); s = shoots.openShoot(dir, p.id); },

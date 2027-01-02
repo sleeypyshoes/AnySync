@@ -122,7 +122,7 @@ const tracks = (r) => JSON.stringify(((r.shoot && r.shoot.tracks) || []).map((t)
   check('open in the window it can be looked at, and not changed', (await cli('--shoot', id, '--show')).code === 0 && /open in AnySync/.test((await cli('--shoot', id, '--editors', 'premiere')).notes[0]));
   fs.rmSync(path.join(settings, 'open-shoot.json'));
   fs.renameSync(far, `${far} gone`);
-  check('with its drive gone it says so', /files can be found|drive/.test((await cli('--shoot', id, '--show')).notes[0]));
+  check('with its drive gone it says so', /files can't be found, such as .*drive/.test((await cli('--shoot', id, '--show')).notes[0]));
   check('an id there isn\'t is a plain answer', (await cli('--shoot', '../x')).code === 1);
 
   const clip = (p) => ({ path: p, name: path.basename(p), kind: 'audio', clockStart: 0 });
