@@ -22,6 +22,7 @@
 const path = require('path');
 const { randomUUID } = require('crypto');
 const { rateInfo } = require('./timeline');
+const { levelDb } = require('./peaklevel');
 
 const CAN_WRITE = [2027];
 const TICKS = 254016000000n;
@@ -154,11 +155,12 @@ function exportPremiereProject(mc, result, tl, { blank, target, cutdown = null }
     el(v('ComponentChain', 3), active ? properties(ACTIVE) : null, list('Components', 'Component', components)),
     ...(l === MONO ? [] : layoutOf(l))]);
 
-  /** A clip's own sound settings, at 0 dB. */
-  const clipSound = (l) => {
+  /** A clip's own sound settings, turned down by this much. 0 dB is a level of 0.1778. */
+  const clipSound = (l, db = 0) => {
+    const volume = db ? 0.17782799899578094 * 10 ** (db / 20) : null;
     const config = (way) => ({ layout: l.labels, name: `${l.name} ${way}`, type: 0 });
     return chainOf(l, [add('AudioFilterComponent', [
-      component(l, 0, 1, [mute(), level('Level', [el('StartKeyframe', '-91445760000000000,0.177827998996,0,0,0,0,0,0'), el('CurrentValue', '0.17782799899578094'), el('UnitsString', 'dB')])], { intrinsic: true }),
+      component(l, 0, 1, [mute(), level('Level', [el('StartKeyframe', `-91445760000000000,${volume ? volume.toFixed(12) : '0.177827998996'},0,0,0,0,0,0`), el('CurrentValue', volume ? String(volume) : '0.17782799899578094'), el('UnitsString', 'dB')])], { intrinsic: true }),
       el('FilterPreset', 0), el('FilterMatchName', `Internal Volume ${l.name}`), el('FilterIndex', -1),
       el('ChannelConfigData', JSON.stringify({ in: [config('In')], out: [config('Out')] }))])], true);
   };
@@ -265,8 +267,8 @@ function exportPremiereProject(mc, result, tl, { blank, target, cutdown = null }
       t.items.push({ a, ref });
       return ref;
     };
-    const heard = (t, a, b, clipRef, masterRef, label, layout, { linked, off, group } = {}) => {
-      const ref = add('AudioClipTrackItem', [trackItem(t, AUDIO, a, b, subClip(clipRef, masterRef, label, group), clipSound(layout), { linked, off }), el('ID', randomUUID())]);
+    const heard = (t, a, b, clipRef, masterRef, label, layout, { linked, off, group, db } = {}) => {
+      const ref = add('AudioClipTrackItem', [trackItem(t, AUDIO, a, b, subClip(clipRef, masterRef, label, group), clipSound(layout, db), { linked, off }), el('ID', randomUUID())]);
       t.items.push({ a, ref });
       return ref;
     };
@@ -358,7 +360,7 @@ function exportPremiereProject(mc, result, tl, { blank, target, cutdown = null }
           const end = lastFrame(p, s.startF, s.endF, f.soundTicks);
           refs.push(t.heard(sound.get(d)[i], s.startF, end,
             clip('AudioClip', f.sound, SOUND, { markers: f.markers, sound: one.channels, layout: one.layout, ...within(p, s.startF, end) }),
-            f.master, f.name, one.layout, { linked, off: !s.on, group: i }));
+            f.master, f.name, one.layout, { linked, off: !s.on, group: i, db: levelDb(p.clip) }));
         });
         t.link(refs);
       }
@@ -366,6 +368,29 @@ function exportPremiereProject(mc, result, tl, { blank, target, cutdown = null }
     take.recorders.forEach((d) => put(d, null));
     take.cameras.forEach((d, i) => put(d, films[i]));
     return t.done(take.lengthF);
+  }
+
+  /** One of the timelines every export has (timeline.js): each device on a track of its own. */
+  function everyday(seq) {
+    const t = timeline(seq.name), fps = mc.rate.fps;
+    const devices = tl.tracks.map((d) => ({ name: d.name, hasVideo: d.hasVideo, clips: seq.items.filter((i) => i.deviceId === d.deviceId)
+      .map((i) => ({ ...i, endF: i.startF + i.durF, inF: Math.round(i.inSec * fps) })) })).filter((d) => d.clips.length);
+    const cameras = devices.filter((d) => d.hasVideo), recorders = devices.filter((d) => !d.hasVideo);
+    const films = new Map(cameras.map((d) => [d, t.track('video', d.name)]));
+    const sound = soundTracks(t, [...recorders, ...cameras]);
+    for (const d of devices) for (const p of d.clips) {
+      const f = file(p.clip), film = p.clip.kind === 'video', linked = (film ? 1 : 0) + f.sounds.length > 1;
+      // Premiere shows a clip's name on the timeline, so that is where the ones to check say so
+      const label = p.mark ? `${p.mark.toUpperCase()} - ${f.name}` : f.name;
+      const refs = film ? [filmPiece(t, films.get(d), p, p.startF, p.endF, linked, 0, label)] : [];
+      f.sounds.forEach((one, i) => {
+        const end = lastFrame(p, p.startF, p.endF, f.soundTicks);
+        refs.push(t.heard(sound.get(d)[i], p.startF, end, clip('AudioClip', f.sound, SOUND, { markers: f.markers, sound: one.channels, layout: one.layout, ...within(p, p.startF, end) }),
+          f.master, label, one.layout, { linked, off: p.audioOff, group: i, db: levelDb(p.clip) }));
+      });
+      t.link(refs);
+    }
+    return t.done(Math.max(1, ...seq.items.map((i) => i.startF + i.durF)));
   }
 
   function multicam(take) {
@@ -407,7 +432,7 @@ function exportPremiereProject(mc, result, tl, { blank, target, cutdown = null }
         if (kind === 'video') { group.refs.push(filmPiece(t, track, i, i.startF, i.endF, linked, 0, i.label)); continue; }
         const f = file(i.clip), n = heardAs(i), one = f.sounds[n], end = lastFrame(i, i.startF, i.endF, f.soundTicks);
         group.refs.push(t.heard(track, i.startF, end, clip('AudioClip', f.sound, SOUND, { markers: f.markers, sound: one.channels, layout: one.layout, ...within(i, i.startF, end) }),
-          f.master, i.label, one.layout, { linked, off: !i.on, group: n }));
+          f.master, i.label, one.layout, { linked, off: !i.on, group: n, db: levelDb(i.clip) }));
       }
     }
     for (const { refs } of groups.values()) t.link(refs);
@@ -423,7 +448,8 @@ function exportPremiereProject(mc, result, tl, { blank, target, cutdown = null }
   const footage = devices(true), audio = devices(false);
   if (footage.length) top.push(bin('Footage', footage));
   if (audio.length) top.push(bin('Audio', audio));
-  top.push(bin('Sequences', [...(cutdown ? [edit(cutdown).item] : []), ...mc.takes.map((take) => {
+  const everydays = ['all', 'tight', 'full'].map((key) => tl.sequences.find((s) => s.key === key)).filter(Boolean).map((s) => everyday(s).item);
+  top.push(bin('Sequences', [...(cutdown ? [edit(cutdown).item] : []), ...everydays, ...mc.takes.map((take) => {
     const synced = everythingInSync(take), angles = take.cameras.length > 1 ? multicam(take) : null;
     return bin(take.folder, [cuts(take, synced, angles), ...(angles ? [angles] : []), synced].map((x) => x.item));
   })]));

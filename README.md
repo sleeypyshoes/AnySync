@@ -42,12 +42,13 @@ your editor opens directly, with every device on its own track.
 ## What you get
 
 One `.xml` for Premiere Pro and DaVinci Resolve and one `.fcpxml` for Final Cut
-Pro, each with Footage / Audio / Sequences folders and four sequences:
+Pro, each with Footage / Audio / Sequences folders and five sequences:
 
 | Sequence | Contents |
 | --- | --- |
 | Tight | Audio-confirmed clips only, gaps closed wherever no camera was rolling |
 | Full day | Real time with gaps, including estimated clips (flagged orange, with a marker; the ones to check by eye say so) |
+| All clips | Every camera file in the order it was filmed, with the recorders underneath and a second between clips. Nothing is left out: clips not matched by sound sit where their clock says, and are marked |
 | Slow Motion | Slow-motion clips end to end |
 | Unsynced | Anything that could not be placed |
 
@@ -275,7 +276,8 @@ Or push a `v*` tag and the GitHub Actions workflow builds both.
 | `src/engine/correlate.js` | Find where one fingerprint fits inside another |
 | `src/engine/sync.js` | Reference choice, probes, device offsets, fine-tune, refine |
 | `src/engine/anchors.js` | Read a timeline the user already synced |
-| `src/engine/timeline.js` | Build the four sequences |
+| `src/engine/timeline.js` | Build the five sequences |
+| `src/engine/allclips.js`, `pieces.js` | The "All clips" sequence, and recordings with sound missing from their middle |
 | `src/engine/export-xmeml.js`, `export-fcpxml.js` | Write the editor files |
 | `src/engine/multicam.js`, `autocut.js`, `levels.js` | Multicam takes, and choosing the cuts from the pauses. `ANYSYNC_MULTICAM=0` switches them off |
 | `src/engine/takenames.js` | What each take was called on the PiPrompter |
