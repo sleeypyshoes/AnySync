@@ -55,6 +55,8 @@ function folderSource(root, options) {
 function shootSource(id, options) {
   const dir = options.projectsDir;
   let s = shoots.openShoot(dir, id);
+  // Proxies can be made while the same shoot is synced or arranged by another AnySync with no window: neither may undo the other
+  const fresh = () => shoots.openShoot(dir, id).project, withProxies = (project) => ({ ...project, proxies: fresh().proxies });
   return {
     id, root: s.project.ui && s.project.ui.root, home: s.home, outDir: s.outDir, shared: !!s.outDir && isShoot(s.outDir),
     async open() {
@@ -63,12 +65,12 @@ function shootSource(id, options) {
       if (gone.length) throw new Error(`${gone.length === clips.length ? 'None of that shoot\'s files' : `${gone.length} of that shoot's ${clips.length} files`} can be found, such as ${gone[0].path}. Is the drive plugged in?`);
       return { state: s.state, name: (s.project.ui && s.project.ui.name) || 'Untitled shoot', note: '', skipped: (s.project.ui && s.project.ui.skipped) || [] };
     },
-    keepTracks(next, more) { const p = shoots.keepTracks(dir, more && more.skipped ? { ...s.project, ui: { ...s.project.ui, skipped: [...(s.project.ui.skipped || []), ...more.skipped] } } : s.project, next); s = shoots.openShoot(dir, p.id); },
+    keepTracks(next, more) { const p = shoots.keepTracks(dir, withProxies(more && more.skipped ? { ...s.project, ui: { ...s.project.ui, skipped: [...(s.project.ui.skipped || []), ...more.skipped] } } : s.project), next); s = shoots.openShoot(dir, p.id); },
     saved: () => shoots.syncOf(s.project),
-    keepSync(synced, removed) { s = { ...s, project: shoots.keepSync(dir, s.project, synced, removed) }; return true; },
+    keepSync(synced, removed) { s = { ...s, project: shoots.keepSync(dir, withProxies(s.project), synced, removed) }; return true; },
     removed: () => (s.project.edits && s.project.edits.removed) || [],
     proxies: () => Object.fromEntries(Object.entries(s.project.proxies || {}).filter(([, v]) => v && v.proxy && fs.existsSync(v.proxy)).map(([a, v]) => [a, v.proxy])),
-    keepProxies(found) { s = { ...s, project: engine.projects.saveProject(dir, { ...s.project, proxies: { ...s.project.proxies, ...Object.fromEntries(found.map((r) => [r.path, { proxy: r.proxy, status: r.status }])) } }) }; },
+    keepProxies(found) { const now = fresh(); s = { ...s, project: engine.projects.saveProject(dir, { ...now, proxies: { ...now.proxies, ...Object.fromEntries(found.map((r) => [r.path, { proxy: r.proxy, status: r.status }])) } }) }; },
   };
 }
 
@@ -105,7 +107,7 @@ function shown(source, { state, name, skipped }, saved) {
   const rows = new Map((saved ? saved.synced.report.clips : []).map((c) => [c.path, c])), proxies = source.proxies(), removed = new Set((saved && saved.removed) || []);
   const places = new Map((saved ? saved.synced.report.devices : []).map((d) => [d.id, d])), ids = new Map((saved ? saved.synced.result.clips : []).map((c) => [c.path, c.deviceId]));
   return {
-    id: source.id || null, name, folder: source.home, synced: !!saved,
+    id: source.id || null, name, folder: source.home, root: source.root, synced: !!saved,
     positions: state.positions ? { file: state.positions.source, pairs: state.positions.pairs.length } : null,
     left_out: state.leftOut.map((c) => rel(c.path)), skipped: skipped.map((s) => ({ name: path.basename(s.path), track: s.track || '', reason: s.reason })),
     tracks: state.devices.map((d) => {
@@ -114,7 +116,7 @@ function shown(source, { state, name, skipped }, saved) {
         name: d.name, kind: d.type === 'audio' ? 'sound' : 'camera', offset: d.offset || '', ...(at ? { placed_by: at.lockMethod } : {}), proxies: d.clips.filter((c) => proxies[c.path]).length,
         clips: d.clips.map((c) => {
           const r = rows.get(c.path), round = (x, n) => (x == null ? undefined : Math.round(x * n) / n);
-          return { file: rel(c.path), seconds: round(c.duration, 100), timecode: c.timecode || undefined,
+          return { file: rel(c.path), seconds: round(c.duration, 100), timecode: c.timecode || undefined, proxy: (proxies[c.path] && rel(proxies[c.path])) || undefined,
             ...(r ? { status: r.status, check: r.uncertain || undefined, time: r.timelineTime || undefined, off: round(r.residual, 1000), matched: r.matchedTo || undefined, score: round(r.score, 1000), note: r.reason || undefined, taken_out: removed.has(c.path) || undefined } : {}) };
         }),
       };
